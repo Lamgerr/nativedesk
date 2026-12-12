@@ -40,7 +40,7 @@ mkdir -p "$NATIVEDESK_ASSET_DIR" "$TMPDIR" "$HOME/.config/kitty" "$HOME/.local/b
 : >"$NATIVEDESK_LOG"
 
 ND_STAGE=0
-ND_TOTAL=8
+ND_TOTAL=9
 progress() {
     ND_STAGE=$((ND_STAGE + 1))
     printf '[ND_PROGRESS] %s/%s %s\n' "$ND_STAGE" "$ND_TOTAL" "$1"
@@ -76,6 +76,111 @@ check_termux() {
     fi
 }
 
+# Yapfast (aarch64) is not published as a Termux package or a GitHub release
+# asset; it is built by Lamgerr/yapfast's "Build Yapfast aarch64" workflow
+# and distributed as a CI artifact containing a single glibc binary. NativeDesk
+# always preinstalls it (even when editors/apps are skipped in setup): a
+# minimal Debian proot container holds the binary, the Termux X11 display
+# stays native. The aarch64 build is published as a public release asset
+# (tag termux-aarch64) on Lamgerr/yapfast so it downloads without GitHub
+# authentication; $YAPFAST_BINARY_URL overrides the source, and
+# $YAPFAST_GITHUB_TOKEN/$GITHUB_TOKEN can fetch the CI artifact zip instead.
+# A failed download is non-fatal: the launcher and desktop entry are
+# installed and explain how to complete it.
+install_yapfast() {
+    local rootfs="$PREFIX/var/lib/proot-distro/containers/debian/rootfs"
+    local dest="$rootfs/usr/local/bin/yapfast"
+    mkdir -p "$PREFIX/share/applications"
+    cat >"$PREFIX/bin/yapfast" <<'YAPLAUNCHER'
+#!/data/data/com.termux/files/usr/bin/bash
+# Yapfast launcher: minimal Debian proot used only as an app container.
+# The X11 display stays in Termux; only the app runs inside proot.
+set -e
+BIN="$PREFIX/var/lib/proot-distro/containers/debian/rootfs/usr/local/bin/yapfast"
+if [ ! -x "$BIN" ]; then
+    echo "Yapfast is not installed yet: its binary download during NativeDesk setup did not complete." >&2
+    echo "Re-run NativeDesk setup with network access, or set YAPFAST_BINARY_URL to a direct aarch64 yapfast binary URL and re-run setup." >&2
+    exit 127
+fi
+DISPLAY_NUM="${DISPLAY:-:0}"
+XDG_RUNTIME_DIR="$PREFIX/tmp"
+export DISPLAY="$DISPLAY_NUM" XDG_RUNTIME_DIR
+export MESA_NO_ERROR=1 GALLIUM_DRIVER=virpipe MESA_GL_VERSION_OVERRIDE=4.3COMPAT \
+       MESA_GLES_VERSION_OVERRIDE=3.2 LIBGL_DRI3_DISABLE=1 LIBGL_KOPPER_DISABLE=1
+exec proot-distro login debian --shared-x11 --shared-tmp \
+    --env "DISPLAY=$DISPLAY_NUM" \
+    --env "PULSE_SERVER=tcp:127.0.0.1" \
+    --env "XDG_RUNTIME_DIR=/run/user/0" \
+    -- bash -c '
+        export XDG_RUNTIME_DIR=/run/user/0
+        mkdir -m 700 -p "$XDG_RUNTIME_DIR/keyring"
+        dbus-daemon --session --fork --address=unix:path=$XDG_RUNTIME_DIR/bus 2>&1 &
+        sleep 2
+        export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
+        gnome-keyring-daemon --start --components=secrets --foreground 2>&1 &
+        sleep 3
+        export GNOME_KEYRING_CONTROL="$XDG_RUNTIME_DIR/keyring"
+        export SSH_AUTH_SOCK="$XDG_RUNTIME_DIR/keyring/ssh"
+        export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
+        exec /usr/local/bin/yapfast "$@"
+    ' -- "$@"
+YAPLAUNCHER
+    chmod +x "$PREFIX/bin/yapfast"
+    cat >"$PREFIX/share/applications/yapfast.desktop" <<'YAPDESKTOP'
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Yapfast
+GenericName=Discord Client
+Comment=Lightweight Discord client (preinstalled by NativeDesk)
+Exec=yapfast
+TryExec=yapfast
+Icon=yapfast
+Terminal=false
+Categories=Network;InstantMessaging;Chat;
+StartupWMClass=yapfast
+YAPDESKTOP
+    if [ -x "$dest" ]; then
+        log "Yapfast already installed."
+        return 0
+    fi
+    if ! command -v proot-distro >/dev/null 2>&1; then
+        pkg_install proot-distro || { log "WARNING: proot-distro unavailable; Yapfast launcher installed without the app."; return 0; }
+    fi
+    if [ ! -f "$rootfs/usr/bin/bash" ]; then
+        log "Installing minimal Debian container for Yapfast..."
+        proot-distro install debian >>"$NATIVEDESK_LOG" 2>&1 || {
+            log "WARNING: Debian container install failed; see $NATIVEDESK_LOG. Yapfast launcher installed without the app."
+            return 0
+        }
+    fi
+    mkdir -p "$(dirname "$dest")"
+    # Runtime libraries for the glibc binary inside Debian (best effort).
+    proot-distro login debian --shared-tmp -- bash -c 'export DEBIAN_FRONTEND=noninteractive; apt-get update -qq && apt-get install -y -qq --no-install-recommends ca-certificates dbus gnome-keyring libx11-6 libxcb1 libxkbcommon0 libwayland-client0 libwayland-cursor0 libegl1 libgl1 libasound2 libpulse0' >>"$NATIVEDESK_LOG" 2>&1 || \
+        log "WARNING: some Yapfast runtime libraries could not be installed; see $NATIVEDESK_LOG."
+    local zip="$TMPDIR/yapfast-aarch64.zip"
+    rm -f "$zip"
+    if [ -n "${YAPFAST_BINARY_URL:-}" ]; then
+        curl -fLsS -o "$zip" "$YAPFAST_BINARY_URL" >>"$NATIVEDESK_LOG" 2>&1 || true
+    else
+        curl -fLsS -o "$zip" "https://github.com/Lamgerr/yapfast/releases/download/termux-aarch64/yapfast-aarch64.zip" >>"$NATIVEDESK_LOG" 2>&1 || true
+        if [ ! -s "$zip" ] && [ -n "${YAPFAST_GITHUB_TOKEN:-${GITHUB_TOKEN:-}}" ]; then
+            local token="${YAPFAST_GITHUB_TOKEN:-$GITHUB_TOKEN}"
+            curl -fLsS -H "Authorization: Bearer $token" -H "Accept: application/vnd.github+json" -o "$zip" \
+                "https://api.github.com/repos/Lamgerr/yapfast/actions/artifacts/15980536450/zip" >>"$NATIVEDESK_LOG" 2>&1 || true
+        fi
+    fi
+    if [ -s "$zip" ] && unzip -p "$zip" yapfast >"$dest.tmp" 2>>"$NATIVEDESK_LOG"; then
+        chmod +x "$dest.tmp"
+        mv "$dest.tmp" "$dest"
+        log "Yapfast installed."
+    else
+        rm -f "$dest.tmp"
+        log "WARNING: Yapfast binary download did not complete. The yapfast launcher and menu entry are installed; set YAPFAST_BINARY_URL and re-run setup to finish."
+    fi
+    rm -f "$zip"
+}
+
 # --------------------------------------------------------------------------
 progress "Checking native Termux and updating package indexes"
 check_termux
@@ -87,7 +192,9 @@ base_packages=(
     git curl wget jq tar xz-utils gzip libpopt file
     termux-am termux-api x11-repo tur-repo
     kitty
+    zed
     termux-x11
+    proot-distro
     pulseaudio gnome-keyring
     fontconfig freetype
     otf-noto-sans-cjk
@@ -168,6 +275,12 @@ if [ -s "$NATIVEDESK_PACKAGES_FILE" ]; then
     done <"$NATIVEDESK_PACKAGES_FILE"
 fi
 if ((${#extra_packages[@]} > 0)); then pkg_install "${extra_packages[@]}"; fi
+
+# --------------------------------------------------------------------------
+progress "Installing mandatory Zed + Yapfast"
+# Zed is in the base package set above, so it is installed even when the
+# setup answers skip editors/apps; Yapfast is always attempted here.
+install_yapfast
 
 # --------------------------------------------------------------------------
 progress "Configuring Kitty translucent primary terminal + fonts"
@@ -357,6 +470,11 @@ fi
 # --------------------------------------------------------------------------
 progress "Verifying session"
 command -v kitty >/dev/null 2>&1 || fail "Kitty missing after installation."
+command -v zed >/dev/null 2>&1 || fail "Zed missing after installation."
+command -v yapfast >/dev/null 2>&1 || fail "Yapfast launcher missing after installation."
+if [ ! -x "$PREFIX/var/lib/proot-distro/containers/debian/rootfs/usr/local/bin/yapfast" ]; then
+    log "WARNING: Yapfast binary was not downloaded during setup (see warning above); its launcher is installed and will explain how to finish the install."
+fi
 command -v "${de_startup:-startxfce4}" >/dev/null 2>&1 || fail "Selected desktop startup ${de_startup:-startxfce4} missing after installation."
 command -v tx11start >/dev/null 2>&1 || fail "X11 startup missing after installation."
 

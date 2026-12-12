@@ -998,6 +998,10 @@ public final class TermuxConstants {
             /** Intent action to execute command with TERMUX_SERVICE */
             public static final String ACTION_SERVICE_EXECUTE = TERMUX_PACKAGE_NAME + ".service_execute"; // Default: "com.termux.service_execute"
 
+
+            /** Intent action to make TERMUX_SERVICE rebuild its single unified (Termux + X11) notification */
+            public static final String ACTION_REFRESH_NOTIFICATION = TERMUX_PACKAGE_NAME + ".service_refresh_notification"; // Default: "com.termux.service_refresh_notification"
+
             /** Uri scheme for paths sent via intent to TERMUX_SERVICE */
             public static final String URI_SCHEME_SERVICE_EXECUTE = TERMUX_PACKAGE_NAME + ".file"; // Default: "com.termux.file"
             /** Intent {@code String[]} extra for arguments to the executable of the command for the TERMUX_SERVICE.ACTION_SERVICE_EXECUTE intent */

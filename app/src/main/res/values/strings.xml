@@ -98,6 +98,7 @@
 
     <!-- Termux Notifications -->
     <string name="notification_action_exit">Exit</string>
+    <string name="notification_x11_display">X11 display running</string>
     <string name="notification_action_wake_lock">Acquire wakelock</string>
     <string name="notification_action_wake_unlock">Release wakelock</string>
 

@@ -17,8 +17,11 @@ import android.os.PowerManager;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.core.app.NotificationCompat;
 
 import com.termux.R;
+import com.termux.x11.MainActivity;
+import com.termux.x11.input.TouchInputHandler;
 import com.termux.app.event.SystemEventReceiver;
 import com.termux.app.terminal.TermuxTerminalSessionActivityClient;
 import com.termux.app.terminal.TermuxTerminalSessionServiceClient;
@@ -153,6 +156,16 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
                 case TERMUX_SERVICE.ACTION_SERVICE_EXECUTE:
                     Logger.logDebug(LOG_TAG, "ACTION_SERVICE_EXECUTE intent received");
                     actionServiceExecute(intent);
+                    break;
+                case TERMUX_SERVICE.ACTION_REFRESH_NOTIFICATION:
+                    // X11 display lifecycle/preference changes ask for a rebuild
+                    // of the single unified notification. runStartForeground()
+                    // above already rebuilt it; refresh the non-foreground copy
+                    // too while anything is running.
+                    Logger.logDebug(LOG_TAG, "ACTION_REFRESH_NOTIFICATION intent received");
+                    if (mWakeLock != null || !mShellManager.mTermuxSessions.isEmpty() ||
+                            !mShellManager.mTermuxTasks.isEmpty() || MainActivity.getFocusedOrAnyInstance() != null)
+                        updateNotification();
                     break;
                 default:
                     Logger.logError(LOG_TAG, "Invalid action: \"" + action + "\"");
@@ -779,17 +792,27 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
 
 
 
+    /**
+     * The single unified NativeDesk notification, posted only by this
+     * foreground service (id {@code TERMUX_APP_NOTIFICATION_ID}, channel
+     * {@code TERMUX_APP_NOTIFICATION_CHANNEL_ID}). It combines the Termux
+     * session/task counts and wake-lock toggle with, while an X11 display
+     * activity exists, the X11 content intent and buttons configured in the
+     * display preferences ({@link TouchInputHandler#setupNotification}).
+     * Would-be second posters (LorieApp) instead request a refresh via
+     * {@code ACTION_REFRESH_NOTIFICATION}.
+     */
     private Notification buildNotification() {
-        Resources res = getResources();
+        final int pendingIntentFlags = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
 
-        // Set pending intent to be launched when notification is clicked.
-        // Goes through the NativeDesk launcher router (boot screen, then the
-        // X11 display), not TermuxActivity: the default terminal is not shown
-        // on launch; the terminal lives inside the desktop (Kitty).
+        // Default content intent: NativeDesk launcher router (boot screen,
+        // then the X11 display), not TermuxActivity — the default terminal
+        // is not shown on launch; the terminal lives inside the desktop
+        // (Kitty). setupNotification() below replaces this with the
+        // configured X11 tap action while a display is present.
         Intent notificationIntent = new Intent(this, NativeDeskSetupActivity.class);
         notificationIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        PendingIntent contentIntent = PendingIntent.getActivity(this, 0, notificationIntent, 0);
-
+        PendingIntent contentIntent = PendingIntent.getActivity(this, 0, notificationIntent, pendingIntentFlags);
 
         // Set notification text
         int sessionCount = getTermuxSessionsSize();
@@ -802,45 +825,39 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
         final boolean wakeLockHeld = mWakeLock != null;
         if (wakeLockHeld) notificationText += " (wake lock held)";
 
+        MainActivity x11Activity = MainActivity.getFocusedOrAnyInstance();
+        if (x11Activity != null) notificationText += " • " + getString(R.string.notification_x11_display);
 
-        // Set notification priority
         // If holding a wake or wifi lock consider the notification of high priority since it's using power,
         // otherwise use a low priority
-        int priority = (wakeLockHeld) ? Notification.PRIORITY_HIGH : Notification.PRIORITY_LOW;
+        int priority = (wakeLockHeld) ? NotificationCompat.PRIORITY_HIGH : NotificationCompat.PRIORITY_LOW;
 
-
-        // Build the notification
-        Notification.Builder builder =  NotificationUtils.geNotificationBuilder(this,
-            TermuxConstants.TERMUX_APP_NOTIFICATION_CHANNEL_ID, priority,
-            TermuxConstants.TERMUX_APP_NAME, notificationText, null,
-            contentIntent, null, NotificationUtils.NOTIFICATION_MODE_SILENT);
-        if (builder == null)  return null;
-
-        // No need to show a timestamp:
-        builder.setShowWhen(false);
-
-        // Set notification icon
-        builder.setSmallIcon(R.drawable.ic_service_notification);
-
-        // Set background color for small notification icon
-        builder.setColor(0xFF607D8B);
-
-        // TermuxSessions are always ongoing
-        builder.setOngoing(true);
-
+        NotificationCompat.Builder builder = new NotificationCompat.Builder(this, TermuxConstants.TERMUX_APP_NOTIFICATION_CHANNEL_ID)
+            .setContentTitle(getString(R.string.application_name))
+            .setContentText(notificationText)
+            .setPriority(priority)
+            .setShowWhen(false)
+            .setSmallIcon(R.drawable.ic_service_notification)
+            .setColor(0xFF607D8B)
+            .setOngoing(true)
+            .setSilent(true)
+            .setContentIntent(contentIntent);
 
         // Set Exit button action
         Intent exitIntent = new Intent(this, TermuxService.class).setAction(TERMUX_SERVICE.ACTION_STOP_SERVICE);
-        builder.addAction(android.R.drawable.ic_delete, res.getString(R.string.notification_action_exit), PendingIntent.getService(this, 0, exitIntent, 0));
-
+        builder.addAction(android.R.drawable.ic_delete, getString(R.string.notification_action_exit),
+            PendingIntent.getService(this, 1, exitIntent, pendingIntentFlags));
 
         // Set Wakelock button actions
         String newWakeAction = wakeLockHeld ? TERMUX_SERVICE.ACTION_WAKE_UNLOCK : TERMUX_SERVICE.ACTION_WAKE_LOCK;
         Intent toggleWakeLockIntent = new Intent(this, TermuxService.class).setAction(newWakeAction);
-        String actionTitle = res.getString(wakeLockHeld ? R.string.notification_action_wake_unlock : R.string.notification_action_wake_lock);
+        String actionTitle = getString(wakeLockHeld ? R.string.notification_action_wake_unlock : R.string.notification_action_wake_lock);
         int actionIcon = wakeLockHeld ? android.R.drawable.ic_lock_idle_lock : android.R.drawable.ic_lock_lock;
-        builder.addAction(actionIcon, actionTitle, PendingIntent.getService(this, 0, toggleWakeLockIntent, 0));
+        builder.addAction(actionIcon, actionTitle, PendingIntent.getService(this, 2, toggleWakeLockIntent, pendingIntentFlags));
 
+        // X11 content intent and buttons on the same unified notification.
+        if (x11Activity != null && x11Activity.prefs != null)
+            TouchInputHandler.setupNotification(x11Activity, x11Activity.prefs, builder);
 
         return builder.build();
     }
@@ -854,7 +871,8 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
 
     /** Update the shown foreground service notification after making any changes that affect it. */
     private synchronized void updateNotification() {
-        if (mWakeLock == null && mShellManager.mTermuxSessions.isEmpty() && mShellManager.mTermuxTasks.isEmpty()) {
+        if (mWakeLock == null && mShellManager.mTermuxSessions.isEmpty() && mShellManager.mTermuxTasks.isEmpty() &&
+                MainActivity.getFocusedOrAnyInstance() == null) {
             // Exit if we are updating after the user disabled all locks with no sessions or tasks running.
             requestStopService();
         } else {

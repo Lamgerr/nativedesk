@@ -1,0 +1,512 @@
+package com.termux.app
+
+import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.termux.R
+import com.termux.x11.BuildConfig as X11BuildConfig
+import com.termux.x11.LorieApp
+import com.termux.x11.Prefs
+import com.termux.x11.utils.KeyInterceptor
+import com.termux.x11.utils.TermuxX11ExtraKeys
+import kotlin.math.roundToInt
+
+/**
+ * NativeDesk X11/display settings, redesigned in the same Compose/Material3
+ * language as the setup screens. Edits the exact same SharedPreferences keys
+ * as the legacy PreferenceFragment UI (which now forwards here), through the
+ * generated [Prefs] objects, and broadcasts ACTION_PREFERENCES_CHANGED after
+ * every change so a running display applies it immediately.
+ */
+class NativeDeskX11PreferencesActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: android.os.Bundle?) {
+        super.onCreate(savedInstanceState); enableEdgeToEdge()
+        val prefs = (applicationContext as LorieApp).getPrefs(this)
+        setContent {
+            NativeDeskSetupTheme {
+                NativeDeskX11SettingsScreen(prefs, onBack = { finish() })
+            }
+        }
+    }
+}
+
+@Composable
+private fun NativeDeskX11SettingsScreen(prefs: Prefs, onBack: () -> Unit) {
+    val context = LocalContext.current
+    var epoch by remember { mutableIntStateOf(0) }
+    var showA11yDialog by remember { mutableStateOf(false) }
+    val scheme = MaterialTheme.colorScheme
+
+    fun changed(key: String) {
+        val intent = Intent("com.termux.x11.ACTION_PREFERENCES_CHANGED")
+        intent.putExtra("key", key)
+        intent.putExtra("fromBroadcast", true)
+        intent.setPackage(context.packageName)
+        context.sendBroadcast(intent)
+        epoch++
+    }
+
+    // Read once per epoch so conditional rows recompose after any write.
+    @Suppress("UNUSED_EXPRESSION") val epochRead = epoch
+    val resMode = prefs.displayResolutionMode.get()
+    val touchMode = prefs.touchMode.get()
+    val exactOrCustom = resMode == "exact" || resMode == "custom"
+    val autoA11y = prefs.enableAccessibilityServiceAutomatically.get()
+    val dexCapture = prefs.dexMetaKeyCapture.get()
+    val intercepting = dexCapture || autoA11y || KeyInterceptor.isLaunched()
+    val notifPermissionDenied = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+        context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+    val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { epoch++ }
+    val systemTimeoutMs = remember(epoch) {
+        Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_OFF_TIMEOUT, 0)
+    }
+
+    Column(
+        Modifier.fillMaxSize().background(scheme.background).verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Column(Modifier.widthIn(max = 560.dp).fillMaxWidth()) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onBack, modifier = Modifier.size(48.dp).clip(RoundedCornerShape(24.dp)).background(scheme.surfaceVariant)) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = scheme.onSurface)
+                }
+                Spacer(Modifier.size(16.dp))
+                Image(painterResource(R.drawable.ic_nativedesk), null, Modifier.size(48.dp).clip(RoundedCornerShape(16.dp)), contentScale = ContentScale.Fit)
+                Spacer(Modifier.size(12.dp))
+                Text(stringResource(R.string.lorie_pref_main) + " settings", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Medium, color = scheme.onBackground)
+            }
+            Spacer(Modifier.height(8.dp))
+            Text("Display, pointer, keyboard and gesture settings for the built-in X11 display. Changes apply immediately.", color = scheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+            Spacer(Modifier.height(20.dp))
+
+            Section(stringResource(R.string.lorie_pref_output)) {
+                ChoiceRow(stringResource(R.string.lorie_pref_displayResolutionMode), prefs.displayResolutionMode.getEntries(), prefs.displayResolutionMode.getValues(), resMode) {
+                    prefs.displayResolutionMode.put(it); changed("displayResolutionMode")
+                }
+                if (resMode == "scaled") {
+                    key(epoch) {
+                        SliderRow(stringResource(R.string.lorie_pref_displayScale), prefs.displayScale.get(), 30, 300, 10) {
+                            val snapped = ((it + 5) / 10) * 10
+                            prefs.putInt("displayScale", snapped); changed("displayScale")
+                        }
+                    }
+                }
+                if (resMode == "exact") {
+                    ChoiceRow(stringResource(R.string.lorie_pref_displayResolutionExact), prefs.displayResolutionExact.getEntries(), prefs.displayResolutionExact.getValues(), prefs.displayResolutionExact.get()) {
+                        prefs.displayResolutionExact.put(it); changed("displayResolutionExact")
+                    }
+                }
+                if (resMode == "custom") {
+                    TextPrefRow(stringResource(R.string.lorie_pref_displayResolutionCustom), prefs.displayResolutionCustom.get(), singleLine = true) { value ->
+                        val parts = value.trim().split("x")
+                        val valid = parts.size == 2 && parts.all { it.trim().toIntOrNull()?.let { dim -> dim > 0 } == true }
+                        if (!valid) {
+                            Toast.makeText(context, "Wrong resolution format", Toast.LENGTH_SHORT).show()
+                            false
+                        } else {
+                            prefs.displayResolutionCustom.put(value.trim()); changed("displayResolutionCustom"); true
+                        }
+                    }
+                }
+                ChoiceRow(stringResource(R.string.lorie_pref_displayFilteringMode), prefs.displayFilteringMode.getEntries(), prefs.displayFilteringMode.getValues(), prefs.displayFilteringMode.get()) {
+                    prefs.displayFilteringMode.put(it); changed("displayFilteringMode")
+                }
+                SwitchRow(stringResource(R.string.lorie_pref_displayStretch), stringResource(R.string.lorie_pref_summary_requiresExactOrCustom), prefs.displayStretch.get(), exactOrCustom) {
+                    prefs.displayStretch.put(it); changed("displayStretch")
+                }
+                SwitchRow(stringResource(R.string.lorie_pref_adjustResolution), stringResource(R.string.lorie_pref_summary_requiresExactOrCustom), prefs.adjustResolution.get(), exactOrCustom) {
+                    prefs.adjustResolution.put(it); changed("adjustResolution")
+                }
+                SwitchRow(stringResource(R.string.lorie_pref_Reseed), stringResource(R.string.lorie_pref_Reseed_summary), prefs.Reseed.get()) {
+                    prefs.Reseed.put(it); changed("Reseed")
+                }
+                SwitchRow(stringResource(R.string.lorie_pref_PIP), stringResource(R.string.lorie_pref_PIP_summary), prefs.PIP.get()) {
+                    prefs.PIP.put(it); changed("PIP")
+                }
+                SwitchRow(stringResource(R.string.lorie_pref_fullscreen), stringResource(R.string.lorie_pref_fullscreen_summary), prefs.fullscreen.get()) {
+                    prefs.fullscreen.put(it); changed("fullscreen")
+                }
+                ChoiceRow(stringResource(R.string.lorie_pref_forceOrientation), prefs.forceOrientation.getEntries(), prefs.forceOrientation.getValues(), prefs.forceOrientation.get()) {
+                    prefs.forceOrientation.put(it); changed("forceOrientation")
+                }
+                SwitchRow(stringResource(R.string.lorie_pref_hideCutout), null, prefs.hideCutout.get()) {
+                    prefs.hideCutout.put(it); changed("hideCutout")
+                }
+                ChoiceRow(stringResource(R.string.lorie_pref_screenIdleTimeout), prefs.screenIdleTimeout.getEntries(), prefs.screenIdleTimeout.getValues(), prefs.screenIdleTimeout.get()) {
+                    prefs.screenIdleTimeout.put(it); changed("screenIdleTimeout")
+                }
+                val idleMode = prefs.screenIdleTimeout.get()
+                if (idleMode != "never" && idleMode != "system") {
+                    val idleMs = idleMode.toLongOrNull()?.times(60_000L)
+                    if (idleMs != null && systemTimeoutMs > idleMs) {
+                        Text(
+                            stringResource(R.string.lorie_pref_summary_screenIdleTimeoutConflict, formatTimeout(systemTimeoutMs)),
+                            Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                            color = scheme.error, style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                }
+            }
+
+            Section(stringResource(R.string.lorie_pref_pointer)) {
+                ChoiceRow(stringResource(R.string.lorie_pref_touchMode), prefs.touchMode.getEntries(), prefs.touchMode.getValues(), touchMode) {
+                    prefs.touchMode.put(it); changed("touchMode")
+                }
+                SwitchRow(stringResource(R.string.lorie_pref_scaleTouchpad), stringResource(R.string.lorie_pref_summary_requiresTrackpadAndNative), prefs.scaleTouchpad.get(), touchMode == "1" && resMode != "native") {
+                    prefs.scaleTouchpad.put(it); changed("scaleTouchpad")
+                }
+                SwitchRow(stringResource(R.string.lorie_pref_tapToMove), "Tap moves the cursor; press-and-hold then move drags (hold-to-move).", prefs.tapToMove.get()) {
+                    prefs.tapToMove.put(it); changed("tapToMove")
+                }
+                SwitchRow(stringResource(R.string.lorie_pref_zoomFollowsCursor), null, prefs.zoomFollowsCursor.get()) {
+                    prefs.zoomFollowsCursor.put(it); changed("zoomFollowsCursor")
+                }
+                SwitchRow(stringResource(R.string.lorie_pref_invertScrolling), stringResource(R.string.lorie_pref_invertScrolling_summary), prefs.invertScrolling.get()) {
+                    prefs.invertScrolling.put(it); changed("invertScrolling")
+                }
+                SwitchRow(stringResource(R.string.lorie_pref_showMouseHelper), stringResource(R.string.lorie_pref_showMouseHelper_summary), prefs.showMouseHelper.get(), touchMode == "1") {
+                    prefs.showMouseHelper.put(it); changed("showMouseHelper")
+                }
+                SwitchRow(stringResource(R.string.lorie_pref_pointerCapture), stringResource(R.string.lorie_pref_pointerCapture_summary), prefs.pointerCapture.get()) {
+                    prefs.pointerCapture.put(it); changed("pointerCapture")
+                }
+                ChoiceRow(stringResource(R.string.lorie_pref_transformCapturedPointer), prefs.transformCapturedPointer.getEntries(), prefs.transformCapturedPointer.getValues(), prefs.transformCapturedPointer.get()) {
+                    prefs.transformCapturedPointer.put(it); changed("transformCapturedPointer")
+                }
+                key(epoch) {
+                    SliderRow(stringResource(R.string.lorie_pref_capturedPointerSpeedFactor), prefs.capturedPointerSpeedFactor.get(), 1, 300) {
+                        prefs.putInt("capturedPointerSpeedFactor", it); changed("capturedPointerSpeedFactor")
+                    }
+                }
+                SwitchRow(stringResource(R.string.lorie_pref_showStylusClickOverride), stringResource(R.string.lorie_pref_showStylusClickOverride_summary), prefs.showStylusClickOverride.get()) {
+                    prefs.showStylusClickOverride.put(it); changed("showStylusClickOverride")
+                }
+                SwitchRow(stringResource(R.string.lorie_pref_stylusIsMouse), stringResource(R.string.lorie_pref_stylusIsMouse_summary), prefs.stylusIsMouse.get()) {
+                    prefs.stylusIsMouse.put(it); changed("stylusIsMouse")
+                }
+                SwitchRow(stringResource(R.string.lorie_pref_stylusButtonContactModifierMode), stringResource(R.string.lorie_pref_stylusButtonContactModifierMode_summary), prefs.stylusButtonContactModifierMode.get()) {
+                    prefs.stylusButtonContactModifierMode.put(it); changed("stylusButtonContactModifierMode")
+                }
+                SwitchRow(stringResource(R.string.lorie_pref_ignoreGamepadEvents), stringResource(R.string.lorie_pref_ignoreGamepadEvents_summary), prefs.ignoreGamepadEvents.get()) {
+                    prefs.ignoreGamepadEvents.put(it); changed("ignoreGamepadEvents")
+                }
+            }
+
+            Section(stringResource(R.string.lorie_pref_kbd)) {
+                SwitchRow(stringResource(R.string.lorie_pref_showAdditionalKbd), stringResource(R.string.lorie_pref_showAdditionalKbd_summary), prefs.showAdditionalKbd.get()) { value ->
+                    prefs.showAdditionalKbd.put(value)
+                    if (value) prefs.additionalKbdVisible.put(true)
+                    changed("showAdditionalKbd")
+                }
+                SwitchRow(stringResource(R.string.lorie_pref_showIMEWhileExternalConnected), stringResource(R.string.lorie_pref_showIMEWhileExternalConnected_summary), prefs.showIMEWhileExternalConnected.get()) {
+                    prefs.showIMEWhileExternalConnected.put(it); changed("showIMEWhileExternalConnected")
+                }
+                SwitchRow(stringResource(R.string.lorie_pref_preferScancodes), stringResource(R.string.lorie_pref_preferScancodes_summary), prefs.preferScancodes.get()) {
+                    prefs.preferScancodes.put(it); changed("preferScancodes")
+                }
+                SwitchRow(stringResource(R.string.lorie_pref_hardwareKbdScancodesWorkaround), stringResource(R.string.lorie_pref_hardwareKbdScancodesWorkaround_summary), prefs.hardwareKbdScancodesWorkaround.get()) {
+                    prefs.hardwareKbdScancodesWorkaround.put(it); changed("hardwareKbdScancodesWorkaround")
+                }
+                SwitchRow(stringResource(R.string.lorie_pref_dexMetaKeyCapture), stringResource(R.string.lorie_pref_dexMetaKeyCapture_summary), dexCapture, !autoA11y) {
+                    prefs.dexMetaKeyCapture.put(it); changed("dexMetaKeyCapture")
+                }
+                ActionRow(stringResource(R.string.lorie_pref_enableAccessibilityService), stringResource(R.string.lorie_pref_enableAccessibilityService_summary)) {
+                    context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                }
+                SwitchRow(stringResource(R.string.lorie_pref_enableAccessibilityServiceAutomatically), stringResource(R.string.lorie_pref_enableAccessibilityServiceAutomatically_summary), autoA11y, !dexCapture) { value ->
+                    if (!value) {
+                        KeyInterceptor.shutdown(false)
+                        prefs.enableAccessibilityServiceAutomatically.put(false); changed("enableAccessibilityServiceAutomatically")
+                    } else if (context.checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS) != PackageManager.PERMISSION_GRANTED) {
+                        showA11yDialog = true; epoch++
+                    } else {
+                        prefs.enableAccessibilityServiceAutomatically.put(true); changed("enableAccessibilityServiceAutomatically")
+                    }
+                }
+                SwitchRow(stringResource(R.string.lorie_pref_pauseKeyInterceptingWithEsc), null, prefs.pauseKeyInterceptingWithEsc.get(), intercepting) {
+                    prefs.pauseKeyInterceptingWithEsc.put(it); changed("pauseKeyInterceptingWithEsc")
+                }
+                SwitchRow(stringResource(R.string.lorie_pref_filterOutWinkey), stringResource(R.string.lorie_pref_filterOutWinkey_summary), prefs.filterOutWinkey.get(), autoA11y || KeyInterceptor.isLaunched()) {
+                    prefs.filterOutWinkey.put(it); changed("filterOutWinkey")
+                }
+                SwitchRow(stringResource(R.string.lorie_pref_enforceCharBasedInput), stringResource(R.string.lorie_pref_enforceCharBasedInput_summary), prefs.enforceCharBasedInput.get()) {
+                    prefs.enforceCharBasedInput.put(it); changed("enforceCharBasedInput")
+                }
+            }
+
+            Section(stringResource(R.string.lorie_pref_ekbar)) {
+                SwitchRow(stringResource(R.string.lorie_pref_adjustHeightForEK), null, prefs.adjustHeightForEK.get()) {
+                    prefs.adjustHeightForEK.put(it); changed("adjustHeightForEK")
+                }
+                SwitchRow(stringResource(R.string.lorie_pref_useTermuxEKBarBehaviour), stringResource(R.string.lorie_pref_useTermuxEKBarBehaviour_summary), prefs.useTermuxEKBarBehaviour.get()) {
+                    prefs.useTermuxEKBarBehaviour.put(it); changed("useTermuxEKBarBehaviour")
+                }
+                ChoiceRow(stringResource(R.string.lorie_pref_ekbarPosition), prefs.ekbarPosition.getEntries(), prefs.ekbarPosition.getValues(), prefs.ekbarPosition.get()) {
+                    prefs.ekbarPosition.put(it); changed("ekbarPosition")
+                }
+                SwitchRow(stringResource(R.string.lorie_pref_ekbarPositionIgnoreOrientation), null, prefs.ekbarPositionIgnoreOrientation.get()) {
+                    prefs.ekbarPositionIgnoreOrientation.put(it); changed("ekbarPositionIgnoreOrientation")
+                }
+                key(epoch) {
+                    SliderRow(stringResource(R.string.lorie_pref_opacityEKBar), prefs.opacityEKBar.get(), 1, 100) {
+                        prefs.putInt("opacityEKBar", it); changed("opacityEKBar")
+                    }
+                }
+                TextPrefRow(stringResource(R.string.lorie_pref_extra_keys_config), prefs.extra_keys_config.get(), singleLine = false) { value ->
+                    prefs.extra_keys_config.put(value.ifEmpty { TermuxX11ExtraKeys.DEFAULT_IVALUE_EXTRA_KEYS }); changed("extra_keys_config"); true
+                }
+                ActionRow("Reset extra keys config", null) {
+                    prefs.extra_keys_config.put(TermuxX11ExtraKeys.DEFAULT_IVALUE_EXTRA_KEYS); changed("extra_keys_config")
+                }
+            }
+
+            Section(stringResource(R.string.lorie_pref_userActions)) {
+                ChoiceRow(stringResource(R.string.lorie_pref_swipeUpAction), prefs.swipeUpAction.getEntries(), prefs.swipeUpAction.getValues(), prefs.swipeUpAction.get()) { prefs.swipeUpAction.put(it); changed("swipeUpAction") }
+                ChoiceRow(stringResource(R.string.lorie_pref_swipeDownAction), prefs.swipeDownAction.getEntries(), prefs.swipeDownAction.getValues(), prefs.swipeDownAction.get()) { prefs.swipeDownAction.put(it); changed("swipeDownAction") }
+                ChoiceRow(stringResource(R.string.lorie_pref_volumeUpAction), prefs.volumeUpAction.getEntries(), prefs.volumeUpAction.getValues(), prefs.volumeUpAction.get()) { prefs.volumeUpAction.put(it); changed("volumeUpAction") }
+                ChoiceRow(stringResource(R.string.lorie_pref_volumeDownAction), prefs.volumeDownAction.getEntries(), prefs.volumeDownAction.getValues(), prefs.volumeDownAction.get()) { prefs.volumeDownAction.put(it); changed("volumeDownAction") }
+                ChoiceRow(stringResource(R.string.lorie_pref_backButtonAction), prefs.backButtonAction.getEntries(), prefs.backButtonAction.getValues(), prefs.backButtonAction.get()) { prefs.backButtonAction.put(it); changed("backButtonAction") }
+                ChoiceRow(stringResource(R.string.lorie_pref_notificationTapAction), prefs.notificationTapAction.getEntries(), prefs.notificationTapAction.getValues(), prefs.notificationTapAction.get()) { prefs.notificationTapAction.put(it); changed("notificationTapAction") }
+                ChoiceRow(stringResource(R.string.lorie_pref_notificationButton0Action), prefs.notificationButton0Action.getEntries(), prefs.notificationButton0Action.getValues(), prefs.notificationButton0Action.get()) { prefs.notificationButton0Action.put(it); changed("notificationButton0Action") }
+                ChoiceRow(stringResource(R.string.lorie_pref_notificationButton1Action), prefs.notificationButton1Action.getEntries(), prefs.notificationButton1Action.getValues(), prefs.notificationButton1Action.get()) { prefs.notificationButton1Action.put(it); changed("notificationButton1Action") }
+                ChoiceRow(stringResource(R.string.lorie_pref_mediaKeysAction), prefs.mediaKeysAction.getEntries(), prefs.mediaKeysAction.getValues(), prefs.mediaKeysAction.get()) { prefs.mediaKeysAction.put(it); changed("mediaKeysAction") }
+            }
+
+            Section(stringResource(R.string.lorie_pref_other)) {
+                SwitchRow(stringResource(R.string.lorie_pref_clipboardEnable), null, prefs.clipboardEnable.get()) {
+                    prefs.clipboardEnable.put(it); changed("clipboardEnable")
+                }
+                if (notifPermissionDenied) {
+                    ActionRow(stringResource(R.string.lorie_pref_requestNotificationPermission), null) {
+                        notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    }
+                }
+                SwitchRow(stringResource(R.string.lorie_pref_storeSecondaryDisplayPreferencesSeparately), stringResource(R.string.lorie_pref_storeSecondaryDisplayPreferencesSeparately_summary), prefs.storeSecondaryDisplayPreferencesSeparately.get()) {
+                    prefs.storeSecondaryDisplayPreferencesSeparately.put(it); changed("storeSecondaryDisplayPreferencesSeparately")
+                }
+                ActionRow("NativeDesk app settings", "Terminal, shell and app preferences.") {
+                    context.startActivity(Intent().setComponent(ComponentName(context, "com.termux.app.activities.SettingsActivity")))
+                }
+            }
+
+            Section("About") {
+                val versionInfo = remember {
+                    val appVersion = try {
+                        context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: ""
+                    } catch (e: Exception) {
+                        ""
+                    }
+                    "NativeDesk $appVersion\nX11 display engine ${X11BuildConfig.VERSION_NAME} (${X11BuildConfig.COMMIT.take(12)})"
+                }
+                Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Image(painterResource(R.drawable.ic_nativedesk), null, Modifier.size(56.dp).clip(RoundedCornerShape(18.dp)), contentScale = ContentScale.Fit)
+                    Spacer(Modifier.size(16.dp))
+                    Column {
+                        Text("NativeDesk", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Medium, color = scheme.onSurface)
+                        Text(versionInfo, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
+                    }
+                }
+                ActionRow("Copy version info", null) {
+                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    clipboard.setPrimaryClip(ClipData.newPlainText("NativeDesk version", versionInfo))
+                    Toast.makeText(context, "Copied to clipboard", Toast.LENGTH_SHORT).show()
+                }
+                ActionRow("Documentation", null) {
+                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/Lamgerr/nativedesk")))
+                }
+                ActionRow("Report a bug", null) {
+                    context.startActivity(Intent().setComponent(ComponentName(context, "com.termux.shared.activities.ReportActivity")))
+                }
+            }
+            Spacer(Modifier.height(24.dp))
+        }
+    }
+
+    if (showA11yDialog) {
+        AlertDialog(
+            onDismissRequest = { showA11yDialog = false },
+            title = { Text("Permission denied") },
+            text = {
+                Text(
+                    "Android requires WRITE_SECURE_SETTINGS permission to start the accessibility service automatically.\n\n" +
+                        "Please launch this command using ADB:\n" +
+                        "adb shell pm grant ${context.packageName} android.permission.WRITE_SECURE_SETTINGS"
+                )
+            },
+            confirmButton = { TextButton(onClick = { showA11yDialog = false }) { Text("OK") } },
+        )
+    }
+}
+
+private fun formatTimeout(timeoutMs: Long): String =
+    if (timeoutMs < 60_000) "${timeoutMs / 1_000} sec" else "${timeoutMs / 60_000} min"
+
+@Composable
+private fun Section(title: String, content: @Composable ColumnScope.() -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    Spacer(Modifier.height(16.dp))
+    Text(title, Modifier.padding(horizontal = 8.dp), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium, color = scheme.primary)
+    Spacer(Modifier.height(8.dp))
+    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp), color = scheme.surfaceVariant) {
+        Column(Modifier.padding(vertical = 8.dp), content = content)
+    }
+}
+
+@Composable
+private fun SwitchRow(title: String, summary: String?, checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    Row(
+        Modifier.fillMaxWidth().alpha(if (enabled) 1f else 0.45f).padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge, color = scheme.onSurface)
+            if (!summary.isNullOrEmpty()) Text(summary, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+        }
+        Switch(checked = checked, onCheckedChange = if (enabled) onChange else null, enabled = enabled)
+    }
+}
+
+@Composable
+private fun ChoiceRow(title: String, entries: Array<String>, values: Array<String>, selected: String, onSelect: (String) -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    var expanded by remember { mutableStateOf(false) }
+    val selectedLabel = entries.indices.firstOrNull { values.getOrNull(it) == selected }?.let { entries[it] } ?: selected
+    Column(Modifier.fillMaxWidth()) {
+        Row(
+            Modifier.fillMaxWidth().clickable { expanded = !expanded }.padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.bodyLarge, color = scheme.onSurface)
+                Text(selectedLabel, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+            }
+            Icon(if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, contentDescription = null, tint = scheme.onSurfaceVariant)
+        }
+        if (expanded) {
+            entries.indices.forEach { index ->
+                val value = values.getOrNull(index) ?: entries[index]
+                Row(
+                    Modifier.fillMaxWidth().clickable { onSelect(value); expanded = false }.padding(horizontal = 16.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    RadioButton(selected = value == selected, onClick = { onSelect(value); expanded = false })
+                    Text(entries[index], style = MaterialTheme.typography.bodyLarge, color = scheme.onSurface)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SliderRow(title: String, value: Int, min: Int, max: Int, step: Int = 1, onFinished: (Int) -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    var sliderValue by remember { mutableIntStateOf(value) }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Row(Modifier.fillMaxWidth()) {
+            Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, color = scheme.onSurface)
+            Text("$sliderValue%", style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
+        }
+        Slider(
+            value = sliderValue.toFloat(),
+            onValueChange = { sliderValue = it.roundToInt().coerceIn(min, max) },
+            onValueChangeFinished = { onFinished(sliderValue) },
+            valueRange = min.toFloat()..max.toFloat(),
+            steps = if (step > 1) ((max - min) / step - 1).coerceAtLeast(0) else 0,
+        )
+    }
+}
+
+@Composable
+private fun TextPrefRow(title: String, initialValue: String, singleLine: Boolean, onApply: (String) -> Boolean) {
+    var text by remember(initialValue) { mutableStateOf(initialValue) }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Text(title, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
+        Spacer(Modifier.height(8.dp))
+        OutlinedTextField(value = text, onValueChange = { text = it }, Modifier.fillMaxWidth(), singleLine = singleLine, maxLines = if (singleLine) 1 else 6)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            TextButton(onClick = { if (onApply(text)) text = text.trim() }) { Text("Apply") }
+        }
+    }
+}
+
+@Composable
+private fun ActionRow(title: String, summary: String?, onClick: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    Row(
+        Modifier.fillMaxWidth().clickable { onClick() }.padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge, color = scheme.onSurface)
+            if (!summary.isNullOrEmpty()) Text(summary, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+        }
+        Text("Open", style = MaterialTheme.typography.labelLarge, color = scheme.primary, textAlign = TextAlign.End)
+    }
+}

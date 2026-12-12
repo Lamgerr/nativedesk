@@ -33,6 +33,11 @@ jobs:
           yes | sdkmanager --sdk_root="$ANDROID_SDK_ROOT" --licenses >/dev/null || true
           sdkmanager --sdk_root="$ANDROID_SDK_ROOT" "platform-tools" "platforms;android-36" "build-tools;36.0.0" "ndk;29.0.14206865"
 
+      - name: Install native build tools for the embedded X11 display
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq bison
+
       - name: Check provisioning shell syntax
         run: bash -n app/src/main/assets/nativedesk/setup-nativedesk.sh && bash -n provisioning/setup-termux-desktop-nativedesk
 

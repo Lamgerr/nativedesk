@@ -1,6 +1,5 @@
 package com.termux.app;
 
-import android.app.Application;
 import android.content.Context;
 
 import com.termux.BuildConfig;
@@ -17,7 +16,16 @@ import com.termux.shared.termux.shell.am.TermuxAmSocketServer;
 import com.termux.shared.termux.shell.TermuxShellManager;
 import com.termux.shared.termux.theme.TermuxThemeUtils;
 
-public class TermuxApplication extends Application {
+/**
+ * Merged NativeDesk application class. Extending {@code LorieApp} (instead of
+ * the other way round) keeps the module graph acyclic — {@code :app} depends
+ * on {@code :lorie}, never the reverse — while X11 casts of the application
+ * context to {@code LorieApp} keep working because this instance is a
+ * subclass. {@code LorieApp.onCreate()} (X11 preferences and notification
+ * channel) therefore runs first via {@code super.onCreate()}, then the
+ * Termux bootstrap/shell initialization below.
+ */
+public class TermuxApplication extends com.termux.x11.LorieApp {
 
     private static final String LOG_TAG = "TermuxApplication";
 

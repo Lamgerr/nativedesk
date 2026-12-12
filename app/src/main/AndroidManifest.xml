@@ -90,6 +90,24 @@
             </intent-filter>
         </activity>
 
+        <!-- X11/display settings, redesigned in the setup Compose/Material3
+             style. Owns the APPLICATION_PREFERENCES entry the legacy
+             LoriePreferences activity had in the standalone Termux:X11 app. -->
+        <activity
+            android:name=".app.NativeDeskX11PreferencesActivity"
+            android:exported="true"
+            android:configChanges="orientation|screenSize|smallestScreenSize|density|screenLayout|keyboard|keyboardHidden|navigation"
+            android:label="@string/lorie_pref_main"
+            android:taskAffinity=".NativeDeskX11Preferences"
+            android:resizeableActivity="true"
+            android:theme="@style/Theme.TermuxActivity.DayNight.NoActionBar"
+            tools:targetApi="n">
+            <intent-filter>
+                <action android:name="android.intent.action.APPLICATION_PREFERENCES" />
+                <action android:name="android.intent.action.MAIN" />
+            </intent-filter>
+        </activity>
+
         <activity-alias
             android:name=".HomeActivity"
             android:exported="true"
