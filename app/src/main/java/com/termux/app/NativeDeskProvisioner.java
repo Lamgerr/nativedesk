@@ -17,6 +17,7 @@ import java.io.OutputStream;
 public final class NativeDeskProvisioner {
     private static final String ASSET_DIRECTORY = "nativedesk";
     private static final String SETUP_SCRIPT_NAME = "setup-nativedesk.sh";
+    private static final String CONFIG_WRITER_NAME = "nativedesk-write-conf.sh";
     private static final String PROFILE_NAME = "nativedesk-minimal.conf";
     private static final String KITTY_PROFILE_NAME = "kitty.conf";
     private static final String MARKER_NAME = ".nativedesk-provisioned";
@@ -47,8 +48,11 @@ public final class NativeDeskProvisioner {
             File profile = new File(nativeDeskDirectory, PROFILE_NAME);
             File kittyProfile = new File(nativeDeskDirectory, KITTY_PROFILE_NAME);
             copyAsset(appContext, ASSET_DIRECTORY + "/" + SETUP_SCRIPT_NAME, setupScript);
+            copyAsset(appContext, ASSET_DIRECTORY + "/" + CONFIG_WRITER_NAME, new File(nativeDeskDirectory, CONFIG_WRITER_NAME));
             copyAsset(appContext, ASSET_DIRECTORY + "/" + PROFILE_NAME, profile);
             copyAsset(appContext, ASSET_DIRECTORY + "/" + KITTY_PROFILE_NAME, kittyProfile);
+            copyAsset(appContext, ASSET_DIRECTORY + "/setup-termux-desktop-nativedesk", new File(nativeDeskDirectory, "setup-termux-desktop-nativedesk"));
+            copyAsset(appContext, ASSET_DIRECTORY + "/nativedesk-settings.py", new File(nativeDeskDirectory, "nativedesk-settings.py"));
         } catch (IOException exception) {
             android.util.Log.e("NativeDesk", "Failed to copy provisioning assets", exception);
             return false;
@@ -76,13 +80,15 @@ public final class NativeDeskProvisioner {
         File setupScript = new File(nativeDeskDirectory, SETUP_SCRIPT_NAME);
         File profile = new File(nativeDeskDirectory, PROFILE_NAME);
         File kittyProfile = new File(nativeDeskDirectory, KITTY_PROFILE_NAME);
+        File configWriter = new File(nativeDeskDirectory, CONFIG_WRITER_NAME);
         File provisioningScript = new File(nativeDeskDirectory, "setup-termux-desktop-nativedesk");
         File packages = new File(nativeDeskDirectory, "packages.list");
         copyAsset(appContext, ASSET_DIRECTORY + "/" + SETUP_SCRIPT_NAME, setupScript);
+        copyAsset(appContext, ASSET_DIRECTORY + "/" + CONFIG_WRITER_NAME, configWriter);
         copyAsset(appContext, ASSET_DIRECTORY + "/kitty.conf", kittyProfile);
         copyAsset(appContext, ASSET_DIRECTORY + "/setup-termux-desktop-nativedesk", provisioningScript);
         copyAsset(appContext, ASSET_DIRECTORY + "/nativedesk-settings.py", new File(nativeDeskDirectory, "nativedesk-settings.py"));
-        writeFile(profile, generatedProfile == null ? "" : generatedProfile);
+        writeConfig(appContext, configWriter, profile, generatedProfile == null ? "" : generatedProfile);
         writeFile(packages, generatedPackages == null ? "" : generatedPackages);
         return setupScript;
     }
@@ -90,6 +96,44 @@ public final class NativeDeskProvisioner {
     private static void writeFile(File destination, String contents) throws IOException {
         try (OutputStream output = new FileOutputStream(destination, false)) {
             output.write(contents.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        }
+    }
+
+    private static void writeConfig(Context context, File writer, File destination, String config) throws IOException {
+        File bash = new File(context.getFilesDir(), "usr/bin/bash");
+        if (!bash.isFile()) throw new IOException("Termux bash is not installed.");
+
+        java.util.List<String> command = new java.util.ArrayList<>();
+        command.add(bash.getAbsolutePath());
+        command.add(writer.getAbsolutePath());
+        command.add(destination.getAbsolutePath());
+        for (String line : config.split("\\r?\\n")) {
+            if (line.isEmpty() || line.startsWith("#")) continue;
+            command.add(line);
+        }
+
+        ProcessBuilder processBuilder = new ProcessBuilder(command).redirectErrorStream(true);
+        processBuilder.environment().put("HOME", new File(context.getFilesDir(), "home").getAbsolutePath());
+        processBuilder.environment().put("PREFIX", new File(context.getFilesDir(), "usr").getAbsolutePath());
+        processBuilder.environment().put("PATH", new File(context.getFilesDir(), "usr/bin").getAbsolutePath());
+        Process process = processBuilder.start();
+        StringBuilder output = new StringBuilder();
+        try (InputStream input = process.getInputStream()) {
+            byte[] buffer = new byte[4096];
+            int count;
+            while ((count = input.read(buffer)) != -1) {
+                output.append(new String(buffer, 0, count, java.nio.charset.StandardCharsets.UTF_8));
+            }
+        }
+        try {
+            int exitCode = process.waitFor();
+            if (exitCode != 0) {
+                throw new IOException("Config writer failed with exit code " + exitCode + ": " + output.toString().trim());
+            }
+        } catch (InterruptedException exception) {
+            Thread.currentThread().interrupt();
+            process.destroy();
+            throw new IOException("Interrupted while generating NativeDesk config.", exception);
         }
     }
 
