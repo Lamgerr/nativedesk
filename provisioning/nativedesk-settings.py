@@ -16,6 +16,7 @@ GTK3/PyGObject, no other dependencies beyond pactl (PulseAudio) at runtime.
 import getpass
 import json
 import os
+import re
 import shutil
 import socket
 import struct
@@ -38,7 +39,61 @@ PROPS_FILE = HOME / ".termux" / "termux.properties"
 APT_SOURCES = [
     PREFIX / "etc/apt/sources.list",
     *sorted((PREFIX / "etc/apt/sources.list.d").glob("*.list")),
+    *sorted((PREFIX / "etc/apt/sources.list.d").glob("*.sources")),
 ]
+TERMUX_MIRRORS = PREFIX / "etc/termux/mirrors"
+CHOSEN_MIRROR = PREFIX / "etc/termux/chosen_mirrors"
+MIRROR_FILES = {
+    "grimler.se": TERMUX_MIRRORS / "europe/grimler.se",
+    "packages-cf.termux.dev": TERMUX_MIRRORS / "default",
+}
+MIRROR_URLS = {
+    "grimler.se": "https://grimler.se/termux/termux-{}",
+    "packages-cf.termux.dev": "https://packages-cf.termux.dev/apt/termux-{}",
+}
+MIRROR_URL_RE = re.compile(r"https?://[^\s]*/termux-(main|x11|root)")
+
+
+def selected_mirror():
+    """Return the mirror pkg will use, following chosen_mirrors when present."""
+    try:
+        text = CHOSEN_MIRROR.resolve().read_text(errors="ignore")
+    except OSError:
+        text = ""
+    if "grimler.se" in text:
+        return "grimler.se"
+    if "packages-cf.termux.dev" in text or "packages.termux.dev" in text:
+        return "packages-cf.termux.dev"
+    for source in APT_SOURCES:
+        try:
+            text = source.read_text(errors="ignore")
+        except OSError:
+            continue
+        if "grimler.se" in text:
+            return "grimler.se"
+    return "packages-cf.termux.dev"
+
+
+def pin_mirror(mirror):
+    """Point chosen_mirrors at the mirror file so pkg stops choosing randomly."""
+    mirror_file = MIRROR_FILES.get(mirror)
+    if mirror_file is None:
+        return
+    if not mirror_file.is_file():
+        mirror_file = TERMUX_MIRRORS / f"{mirror}.mirror"
+        mirror_file.parent.mkdir(parents=True, exist_ok=True)
+        lines = [f'MAIN="{MIRROR_URLS[mirror].format("main")}"',
+                 f'ROOT="{MIRROR_URLS[mirror].format("root")}"',
+                 f'X11="{MIRROR_URLS[mirror].format("x11")}"']
+        mirror_file.write_text("WEIGHT=4\n" + "\n".join(lines) + "\n")
+    try:
+        if CHOSEN_MIRROR.is_symlink() or CHOSEN_MIRROR.is_file():
+            CHOSEN_MIRROR.unlink()
+        elif CHOSEN_MIRROR.is_dir():
+            shutil.rmtree(CHOSEN_MIRROR)
+        CHOSEN_MIRROR.symlink_to(mirror_file)
+    except OSError:
+        pass
 
 CSS = b"""
 .nativedesk-window { }
@@ -1185,7 +1240,7 @@ class SettingsWindow(Gtk.Window):
         props = read_properties()
 
         mirror_card = self.card(page, "Package mirror")
-        current = "grimler.se" if any("grimler.se" in (p.read_text(errors="ignore") if p.exists() else "") for p in APT_SOURCES) else "packages-cf.termux.dev"
+        current = selected_mirror()
         mirror_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
         mirror_texts = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
         mirror_texts.set_hexpand(True)
@@ -1262,36 +1317,29 @@ class SettingsWindow(Gtk.Window):
         self.mirror_status.set_text(f"Switching mirror to {mirror} and updating package indexes… (this can take a minute)")
 
         def work():
-            replacements = {
-                "https://grimler.se/termux/termux-main": "https://grimler.se/termux/termux-main",
-                "https://grimler.se/termux/termux-x11": "https://grimler.se/termux/termux-x11",
-                "https://grimler.se/termux/termux-root": "https://grimler.se/termux/termux-root",
-                "https://packages-cf.termux.dev/apt/termux-main": "https://packages-cf.termux.dev/apt/termux-main",
-                "https://packages-cf.termux.dev/apt/termux-x11": "https://packages-cf.termux.dev/apt/termux-x11",
-                "https://packages-cf.termux.dev/apt/termux-root": "https://packages-cf.termux.dev/apt/termux-root",
-            }
-            targets = {
-                "grimler.se": {
-                    "https://packages-cf.termux.dev/apt/termux-main": replacements["https://grimler.se/termux/termux-main"],
-                    "https://packages-cf.termux.dev/apt/termux-x11": replacements["https://grimler.se/termux/termux-x11"],
-                    "https://packages-cf.termux.dev/apt/termux-root": replacements["https://grimler.se/termux/termux-root"],
-                },
-                "packages-cf.termux.dev": {
-                    "https://grimler.se/termux/termux-main": replacements["https://packages-cf.termux.dev/apt/termux-main"],
-                    "https://grimler.se/termux/termux-x11": replacements["https://packages-cf.termux.dev/apt/termux-x11"],
-                    "https://grimler.se/termux/termux-root": replacements["https://packages-cf.termux.dev/apt/termux-root"],
-                },
-            }
+            base = MIRROR_URLS.get(mirror)
+            if base is None:
+                GLib.idle_add(self.mirror_status.set_text, f"Unknown mirror: {mirror}")
+                return
+            pin_mirror(mirror)
+
+            def replace(match):
+                return base.format(match.group(1))
+
             for source in APT_SOURCES:
                 try:
                     text = source.read_text()
-                    for old, new in targets[mirror].items():
-                        text = text.replace(old, new)
-                    source.write_text(text)
-                except FileNotFoundError:
-                    pass
-            rc, _out = run_cmd(["pkg", "update"], timeout=300)
-            GLib.idle_add(self.mirror_status.set_text, f"Mirror: {mirror}. pkg update {'succeeded' if rc == 0 else 'failed — check your connection'}.")
+                except OSError:
+                    continue
+                new_text = MIRROR_URL_RE.sub(replace, text)
+                if new_text != text:
+                    try:
+                        source.write_text(new_text)
+                    except OSError:
+                        pass
+            # apt uses GnuTLS, so this also works while curl is being repaired.
+            rc, _out = run_cmd(["apt-get", "update"], timeout=300)
+            GLib.idle_add(self.mirror_status.set_text, f"Mirror: {mirror}. Package indexes {'updated' if rc == 0 else 'update failed — check your connection'}.")
 
         threading.Thread(target=work, daemon=True).start()
 

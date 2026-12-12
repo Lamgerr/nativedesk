@@ -27,7 +27,7 @@ and package repositories) and adds a complete desktop environment on top:
 - Provisioning installs a minimal, non-interactive desktop derived from Sabamdarif's `termux-desktop` tooling.
 - Every launch goes straight to the desktop display. The terminal is **Kitty, inside the desktop** — the stock Android terminal is never the default landing screen.
 - **Zed** (editor) and **Yapfast** (Discord client) are always preinstalled, even if skipped during setup.
-- The default package mirror is **grimler.se**.
+- The default package mirror is **grimler.se**, pinned non-interactively through `chosen_mirrors` (no `termux-change-repo` TUI).
 
 No Linux VM or managed rootfs is required. (Yapfast, a glibc binary, runs in a minimal Debian proot container; the X11 display itself stays native.)
 
@@ -151,8 +151,19 @@ The extra-keys bar provides Esc/Ctrl/Alt/arrows, keyboard toggle, zoom, preferen
 | Wi-Fi scan empty | Grant nearby-Wi‑Fi/location permission (Settings → System); Android throttles scans — wait and rescan. |
 | No/wrong sound in X11 apps | Set both layers in Settings → Audio: Android route (physical device) and PulseAudio default sink/source. |
 | Camera capture fails | Grant camera permission; close other camera users. |
-| apt repository errors | Switch mirror in Settings → Termux, or run `pkg update`. Default is grimler.se. |
+| apt repository errors | Switch mirror in Settings → Termux, or run the non-interactive grimler.se command below. |
+| `curl` fails with `cannot locate symbol "ngtcp2_..."` | A package upgrade left `libcurl` newer than `libngtcp2`. Run the command below; the setup script now syncs the base system before installing packages and repairs `curl` automatically. |
 | `Process completed (signal 9)` on Android 12+ | Android phantom-process limits (affects stock Termux too). Exempt NativeDesk from battery optimization in Android Settings. |
+
+### Force grimler.se without the TUI
+
+`termux-change-repo` is interactive only. To pin grimler.se, update the indexes and repair a `curl`/`libngtcp2` mismatch in one non-interactive command:
+
+```bash
+ln -sfn "$PREFIX/etc/termux/mirrors/europe/grimler.se" "$PREFIX/etc/termux/chosen_mirrors" && sed -i -E 's#https?://[^[:space:]]*/termux-(main|x11|root)#https://grimler.se/termux/termux-\1#g' "$PREFIX/etc/apt/sources.list" "$PREFIX"/etc/apt/sources.list.d/*.list "$PREFIX"/etc/apt/sources.list.d/*.sources 2>/dev/null; apt-get update && apt-get -o Dpkg::Options::=--force-confold dist-upgrade -y
+```
+
+`chosen_mirrors` is what `pkg` reads; pinning it stops `pkg` from testing every mirror and replacing the sources with a random one. `apt` uses GnuTLS, so the command still works while `curl` is broken.
 
 ## Known limitations
 

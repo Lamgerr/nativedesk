@@ -17,6 +17,12 @@ export APT_LISTCHANGES_FRONTEND=none
 export NEEDRESTART_MODE=a
 export TERM="${TERM:-dumb}"
 export GIT_TERMINAL_PROMPT=0
+# Keep pkg from testing every mirror (needs curl) and overwriting the sources
+# below with a random mirror. The mirror is pinned through chosen_mirrors.
+export TERMUX_PKG_NO_MIRROR_SELECT=1
+# CPAN is invoked by some package post-install scripts; never prompt.
+export PERL_MM_USE_DEFAULT=1
+export PERL_MM_NONINTERACTIVE=1
 export NATIVEDESK_ASSET_DIR="${NATIVEDESK_ASSET_DIR:-$HOME/.nativedesk}"
 export NATIVEDESK_PACKAGES_FILE="${NATIVEDESK_PACKAGES_FILE:-$NATIVEDESK_ASSET_DIR/packages.list}"
 export NATIVEDESK_LOG="${NATIVEDESK_LOG:-$HOME/.nativedesk/setup.log}"
@@ -84,6 +90,30 @@ run_optional() {
 
 pkg_install() {
     run_quiet "Install packages: $*" pkg install -y "$@"
+}
+
+# apt itself uses GnuTLS, not libcurl, so this still works when curl is broken.
+sync_packages() {
+    run_quiet "Synchronize installed packages and shared libraries" \
+        apt-get -o Dpkg::Options::=--force-confold dist-upgrade -y
+}
+
+# Upgrading libcurl without libngtcp2 leaves curl unable to start
+# (missing ngtcp2_crypto_* symbol). Repair before any download.
+ensure_curl() {
+    if curl --version >/dev/null 2>&1; then
+        return 0
+    fi
+    log "curl is not runnable; repairing package libraries before downloads."
+    apt-get update >>"$NATIVEDESK_LOG" 2>&1 || true
+    apt-get -o Dpkg::Options::=--force-confold dist-upgrade -y >>"$NATIVEDESK_LOG" 2>&1 || \
+        apt-get install -y libngtcp2 libnghttp2 libnghttp3 libcurl curl >>"$NATIVEDESK_LOG" 2>&1 || true
+    if curl --version >/dev/null 2>&1; then
+        log "curl repaired."
+        return 0
+    fi
+    log "WARNING: curl is still not runnable; downloads may fail."
+    return 1
 }
 
 check_termux() {
@@ -209,18 +239,47 @@ YAPDESKTOP
 }
 
 # Default Termux mirror: grimler.se (the mirror termux-change-repo offers
-# for the main/x11/root repositories). Written directly into the apt sources
-# so provisioning stays non-interactive; other repositories (tur etc.) keep
-# their own mirrors. Safe to run repeatedly: already-grimler sources and
-# unrelated URLs are untouched.
+# for the main/x11/root repositories). pkg reads the chosen mirror from
+# $PREFIX/etc/termux/chosen_mirrors and rewrites the apt sources to it, so
+# pinning that symlink is the non-interactive equivalent of the TUI. Sources
+# are also rewritten directly, which covers existing installs whose sources
+# point at any other mirror (not only packages-cf.termux.dev). Other
+# repositories (tur etc.) keep their own mirrors. Safe to run repeatedly.
+GRIMLER_MIRROR_FILE="$PREFIX/etc/termux/mirrors/europe/grimler.se"
+GRIMLER_MIRROR_FALLBACK="$PREFIX/etc/termux/mirrors/grimler.se"
+
+write_grimler_mirror_file() {
+    mkdir -p "$(dirname "$1")"
+    cat >"$1" <<'GRIMLER'
+# This file is sourced by pkg
+WEIGHT=4
+MAIN="https://grimler.se/termux/termux-main"
+ROOT="https://grimler.se/termux/termux-root"
+X11="https://grimler.se/termux/termux-x11"
+GRIMLER
+}
+
 use_grimler_mirror() {
+    local mirror="$GRIMLER_MIRROR_FILE"
+    if [ ! -f "$mirror" ]; then
+        mirror="$GRIMLER_MIRROR_FALLBACK"
+        write_grimler_mirror_file "$mirror"
+    fi
+    local chosen="$PREFIX/etc/termux/chosen_mirrors"
+    if [ -L "$chosen" ] || [ -f "$chosen" ]; then
+        rm -f "$chosen"
+    elif [ -d "$chosen" ]; then
+        rm -rf "$chosen"
+    fi
+    ln -s "$mirror" "$chosen"
+
     local src
-    for src in "$PREFIX/etc/apt/sources.list" "$PREFIX"/etc/apt/sources.list.d/*.list; do
+    for src in "$PREFIX/etc/apt/sources.list" "$PREFIX"/etc/apt/sources.list.d/*.list "$PREFIX"/etc/apt/sources.list.d/*.sources; do
         [ -f "$src" ] || continue
-        sed -i \
-            -e 's|https://packages-cf.termux.dev/apt/termux-main|https://grimler.se/termux/termux-main|g' \
-            -e 's|https://packages-cf.termux.dev/apt/termux-x11|https://grimler.se/termux/termux-x11|g' \
-            -e 's|https://packages-cf.termux.dev/apt/termux-root|https://grimler.se/termux/termux-root|g' \
+        sed -i -E \
+            -e 's#https?://[^[:space:]]*/termux-main#https://grimler.se/termux/termux-main#g' \
+            -e 's#https?://[^[:space:]]*/termux-x11#https://grimler.se/termux/termux-x11#g' \
+            -e 's#https?://[^[:space:]]*/termux-root#https://grimler.se/termux/termux-root#g' \
             "$src" 2>/dev/null || true
     done
     log "Using grimler.se as the default Termux mirror."
@@ -230,6 +289,9 @@ use_grimler_mirror() {
 progress "Checking Termux and refreshing package indexes"
 check_termux
 use_grimler_mirror
+# Self-heal a system left with a newer libcurl than libngtcp2 by an earlier
+# run, before pkg tries to use curl for its mirror check.
+ensure_curl || true
 run_quiet "pkg update" pkg update
 
 progress "Enabling X11 and TUR package repositories"
@@ -237,6 +299,12 @@ repository_packages=(x11-repo tur-repo)
 pkg_install "${repository_packages[@]}"
 use_grimler_mirror
 run_quiet "pkg update after repositories" pkg update
+
+# Bring the base system in sync before adding packages. A partial upgrade can
+# leave libcurl on a newer version than libngtcp2, which breaks curl and every
+# later `pkg` call that checks mirrors.
+sync_packages
+ensure_curl || true
 
 progress "Installing minimal base system, display, audio, and keyring"
 base_packages=(
@@ -326,8 +394,8 @@ fi
 if ((${#extra_packages[@]} > 0)); then pkg_install "${extra_packages[@]}"; fi
 
 progress "Synchronizing packages and shared libraries"
-run_quiet "Upgrade all installed packages without prompts" \
-    apt-get -o Dpkg::Options::=--force-confold dist-upgrade -y
+sync_packages
+ensure_curl || true
 
 # --------------------------------------------------------------------------
 progress "Installing mandatory Zed + Yapfast"
