@@ -17,7 +17,7 @@ public class NativeDeskBootReceiver extends BroadcastReceiver {
         boolean provisioned = new File(new File(appContext.getFilesDir(), "home"), ".nativedesk-provisioned").isFile();
 
         if (startOnBoot && provisioned) {
-            startDesktop(appContext);
+            NativeDeskSetupKt.startDesktop(appContext);
         }
     }
 }
