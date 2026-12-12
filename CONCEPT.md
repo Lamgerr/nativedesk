@@ -10,6 +10,7 @@ The project name is NativeDesk. A full standalone custom-package release could u
 
 **Keep Android `applicationId=com.termux`.** Do not rename Termux’s package id or `$PREFIX`. Preserve `$PREFIX=/data/data/com.termux/files/usr`, generated `/data/data/com.termux` paths, `com.termux.x11`, `com.termux.api`, package ids, bootstrap contents, repository paths, rendering references, permissions, intents, caches, and generated scripts. Reuse official signed per-architecture Termux packages and repository metadata.
 
+- **Supported OS:** Android 8.0 or newer (`minSdkVersion=26`); build and target SDK remain aligned with Android 17 APIs.
 - **Selected track:** **B — One APK, keeping `com.termux`.**
 - **Product name:** NativeDesk, or another visible app label; visible branding can change without rebuilding Termux packages.
 - **Display target:** embedded X11 merged into customized Termux; `com.termux.x11` no longer needs to be a separate app for NativeDesk.
