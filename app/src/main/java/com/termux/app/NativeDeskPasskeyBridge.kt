@@ -56,6 +56,7 @@ object NativeDeskPasskeyBridge {
     @Volatile private var serverSocket: LocalServerSocket? = null
     @Volatile private var appContext: Context? = null
 
+    @JvmStatic
     fun socketPath(context: Context): String =
         File(context.filesDir, "home/.nativedesk/passkey.sock").absolutePath
 

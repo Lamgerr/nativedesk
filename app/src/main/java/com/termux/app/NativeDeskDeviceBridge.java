@@ -1004,7 +1004,7 @@ public class NativeDeskDeviceBridge extends Service {
                     builder.set(CaptureRequest.JPEG_ORIENTATION, orientation);
                 Boolean flashAvailable = chars.get(CameraCharacteristics.FLASH_INFO_AVAILABLE);
                 if (flashAvailable != null && flashAvailable)
-                    builder.set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_AUTO);
+                    builder.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON_AUTO_FLASH);
                 device.createCaptureSession(Collections.singletonList(reader.getSurface()), new CameraCaptureSession.StateCallback() {
                     @Override
                     public void onConfigured(@NonNull CameraCaptureSession session) {
