@@ -1366,7 +1366,13 @@ public class MainActivity extends AppCompatActivity {
     private static native void nativeSetLaunchWindowingModeFreeform(Object activityOptions);
 
     static {
-        System.loadLibrary("Xlorie");
+        try {
+            System.loadLibrary("Xlorie");
+        } catch (Throwable ignored) {
+            // NativeDesk: class may be loaded on a host JVM (Robolectric/unit
+            // tests via the merged Application class) where the Android
+            // native library is unavailable; display paths fail clearly later.
+        }
     }
 
     public static class MainActivityTagged extends MainActivity {

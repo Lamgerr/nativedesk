@@ -930,6 +930,10 @@ public class LorieView extends FrameLayout implements InputStub {
     static class CriticalNativeProbe { @CriticalNative static native boolean probe(long value); }
 
     static {
-        System.loadLibrary("Xlorie");
+        try {
+            System.loadLibrary("Xlorie");
+        } catch (Throwable ignored) {
+            // See MainActivity: host-JVM class loading (tests) has no native lib.
+        }
     }
 }
