@@ -29,8 +29,12 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
         with:
-          packages: platform-tools platforms;android-37 build-tools;37.0.0 ndk;29.0.14206865
           log-accepted-android-sdk-licenses: true
+
+      - name: Accept SDK licenses and install Android 37 packages
+        run: |
+          yes | sdkmanager --licenses >/dev/null
+          sdkmanager "platform-tools" "platforms;android-37" "build-tools;37.0.0" "ndk;29.0.14206865"
 
       - name: Check provisioning shell syntax
         run: bash -n app/src/main/assets/nativedesk/setup-nativedesk.sh && bash -n provisioning/setup-termux-desktop-nativedesk
