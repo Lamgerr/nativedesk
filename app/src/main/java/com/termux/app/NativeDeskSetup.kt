@@ -37,6 +37,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -56,6 +57,8 @@ import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
@@ -67,7 +70,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Camera
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Power
@@ -80,7 +83,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -91,6 +93,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -103,6 +106,7 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
@@ -126,8 +130,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.termux.R
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
+import androidx.compose.runtime.withFrameNanos
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -138,6 +150,7 @@ private val Poppins = FontFamily(
 )
 private val JetBrainsMono = FontFamily(Font(R.font.jetbrains_mono_regular, FontWeight.Normal))
 
+// Logos: Zed, Zen Browser, Firefox from Simple Icons (CC0); Discord from Font Awesome Free (CC BY 4.0). Marks belong to their owners. Chromium, Code OSS, NeoVim, VLC use generic outline placeholders.
 private val LightTokens = NativeDeskTokens(Color(0xFFF4F8FF), Color(0xFFE6EDF8), Color(0xFFDBE5F4), Color(0xFF121A25), Color(0xFF4A5B72), Color(0xFF0B5FB0), Color.White, Color(0xFFD3E4FF), Color(0xFFC2CFE2), Color(0xFF0A1018), Color(0xFFC9DCF5), Color(0xFF9ECAFF), Color(0xFF6F86A6), Color(0x73142C50))
 private val DarkTokens = NativeDeskTokens(Color(0xFF05080D), Color(0xFF121A25), Color(0xFF1A2433), Color(0xFFE4EBF6), Color(0xFFA3B2C7), Color(0xFF9ECAFF), Color(0xFF00315A), Color(0xFF0D3A63), Color(0xFF2A384C), Color(0xFF0A1018), Color(0xFFC9DCF5), Color(0xFF9ECAFF), Color(0xFF6F86A6), Color(0x99000000))
 
@@ -147,7 +160,7 @@ data class NativeDeskTokens(
     val consolePri: Color, val consoleDim: Color, val scrim: Color,
 )
 
-private data class Option(val label: String, val value: String = label, val icon: ImageVector = Icons.Filled.Check, val iconRes: Int? = null)
+private data class Option(val label: String, val value: String = label, val icon: ImageVector? = null, val iconRes: Int? = null)
 private data class Question(
     val key: String,
     val title: String,
@@ -167,13 +180,11 @@ private data class Recommendations(
 )
 
 private val DesktopEnvironments = listOf(
-    Option("XFCE", "xfce", Icons.Filled.GridView), Option("LXQt", "lxqt", Icons.Filled.GridView),
-    Option("Openbox", "openbox", Icons.Filled.GridView), Option("MATE", "mate", Icons.Filled.GridView),
-    Option("GNOME", "gnome", Icons.Filled.GridView), Option("Cinnamon", "cinnamon", Icons.Filled.GridView),
-    Option("KDE Plasma", "plasma", Icons.Filled.GridView), Option("i3 Window Manager", "i3wm", Icons.Filled.GridView),
-    Option("dwm", "dwm", Icons.Filled.GridView), Option("bspwm", "bspwm", Icons.Filled.GridView),
-    Option("awesome", "awesome", Icons.Filled.GridView), Option("Fluxbox", "fluxbox", Icons.Filled.GridView),
-    Option("icewm", "icewm", Icons.Filled.GridView), Option("WMaker", "wmaker", Icons.Filled.GridView),
+    Option("XFCE", "xfce"), Option("LXQt", "lxqt"), Option("Openbox", "openbox"),
+    Option("MATE", "mate"), Option("GNOME", "gnome"), Option("Cinnamon", "cinnamon"),
+    Option("KDE Plasma", "plasma"), Option("i3", "i3wm"), Option("dwm", "dwm"),
+    Option("bspwm", "bspwm"), Option("Awesome", "awesome"), Option("Fluxbox", "fluxbox"),
+    Option("IceWM", "icewm"), Option("Window Maker", "wmaker"),
 )
 
 private val Shells = listOf(
@@ -194,15 +205,15 @@ private val RendererBackends = listOf(
 private fun one(answers: Map<String, List<String>>, key: String): String = answers[key]?.firstOrNull().orEmpty()
 private fun selected(answers: Map<String, List<String>>, key: String): List<String> = answers[key].orEmpty()
 
-private fun preflightQuestions(answers: Map<String, List<String>>, rec: Recommendations): List<Question> = buildList {
-    add(Question("de", "Desktop environment", DesktopEnvironments, recommended = rec.desktop, note = rec.reason))
-    add(Question("style", "Desktop style", listOf(Option("Stock", "0"), Option("Minimalist Setup 1", "1")) + (2..8).map { Option("Style $it", it.toString()) }, recommended = if (one(answers, "de") == "xfce") "1" else "0"))
-    add(Question("browser", "Browser", listOf(Option("Zen Browser", "zen-browser", iconRes = R.drawable.nd_icon_zen), Option("Firefox", "firefox", iconRes = R.drawable.nd_icon_firefox), Option("Chromium", "chromium", iconRes = R.drawable.nd_icon_chromium), Option("Skip", "none")), recommended = rec.browser))
-    add(Question("communication", "Communication", listOf(Option("Vesktop (Discord client)", "vesktop", iconRes = R.drawable.nd_icon_discord), Option("Discordo terminal client", "discordo", Icons.Filled.Terminal), Option("Skip", "none")), recommended = rec.communication))
-    add(Question("editor", "Editor", listOf(Option("VS Code / Code OSS", "code-oss", iconRes = R.drawable.nd_icon_code), Option("Geany", "geany", iconRes = R.drawable.nd_icon_geany), Option("NeoVim", "neovim", iconRes = R.drawable.nd_icon_neovim), Option("All tested editors", "all"), Option("Skip", "none")), recommended = rec.editor, note = "Zed and Yapfast are always preinstalled, even if you skip here."))
+private fun preflightQuestions(answers: Map<String, List<String>>, rec: Recommendations, styles: List<DesktopStyle>): List<Question> = buildList {
+    add(Question("de", "Desktop environment", DesktopEnvironments, recommended = rec.desktop))
+    add(Question("style", "Style", styles.map { Option(it.name, it.number.toString()) }, recommended = DesktopStyleCatalog.defaultStyleNumber(one(answers, "de").ifEmpty { rec.desktop }).toString()))
+    add(Question("browser", "Browser", listOf(Option("Zen Browser", "zen-browser", iconRes = R.drawable.nd_brand_zen), Option("Firefox", "firefox", iconRes = R.drawable.nd_brand_firefox), Option("Chromium", "chromium", iconRes = R.drawable.nd_icon_chromium), Option("Skip", "none", iconRes = R.drawable.nd_icon_close)), recommended = rec.browser))
+    add(Question("communication", "Communication", listOf(Option("Vesktop (Discord client)", "vesktop", iconRes = R.drawable.nd_brand_discord), Option("Discordo terminal client", "discordo", Icons.Filled.Terminal), Option("Skip", "none", iconRes = R.drawable.nd_icon_close)), recommended = rec.communication))
+    add(Question("editor", "Editor", listOf(Option("Zed", "zed", iconRes = R.drawable.nd_brand_zed), Option("VS Code / Code OSS", "code-oss", iconRes = R.drawable.nd_icon_code), Option("Geany", "geany", iconRes = R.drawable.nd_icon_document), Option("NeoVim", "neovim", iconRes = R.drawable.nd_icon_terminal), Option("All tested editors", "all", iconRes = R.drawable.nd_icon_code), Option("Skip", "none", iconRes = R.drawable.nd_icon_close)), recommended = rec.editor))
     if (one(answers, "editor") == "neovim" || one(answers, "editor") == "all") add(Question("nvimConfig", "NeoVim configuration", listOf(Option("Stock", "stock"), Option("NvChad", "nvchad"), Option("LazyVim", "lazyvim"), Option("Personal Neovim config", "mynvim")), recommended = "stock"))
-    add(Question("media", "Media player", listOf(Option("VLC", "vlc", iconRes = R.drawable.nd_icon_vlc), Option("MPV", "mpv", iconRes = R.drawable.nd_icon_mpv), Option("Both", "all"), Option("Skip", "none")), recommended = if (rec.memoryMb >= 3072) "all" else "vlc"))
-    add(Question("photo", "Photo editor", listOf(Option("GIMP", "gimp", iconRes = R.drawable.nd_icon_gimp), Option("Inkscape", "inkscape", iconRes = R.drawable.nd_icon_inkscape), Option("Both", "all"), Option("Skip", "none")), recommended = "none"))
+    add(Question("media", "Media player", listOf(Option("VLC", "vlc", iconRes = R.drawable.nd_icon_play), Option("MPV", "mpv", iconRes = R.drawable.nd_icon_play), Option("Both", "all", iconRes = R.drawable.nd_icon_play), Option("Skip", "none", iconRes = R.drawable.nd_icon_close)), recommended = if (rec.memoryMb >= 3072) "all" else "vlc"))
+    add(Question("photo", "Photo editor", listOf(Option("GIMP", "gimp", iconRes = R.drawable.nd_icon_document), Option("Inkscape", "inkscape", iconRes = R.drawable.nd_icon_document), Option("Both", "all", iconRes = R.drawable.nd_icon_document), Option("Skip", "none", iconRes = R.drawable.nd_icon_close)), recommended = "none"))
     add(Question("wine", "Wine", listOf(Option("Native arm64 only", "stock"), Option("Mobox (unmaintained)", "mobox"), Option("Wine Hangover", "wine_hangover"), Option("Skip", "none")), recommended = "none"))
     add(Question("shell", "Shell", Shells, recommended = rec.shell))
     if (one(answers, "shell") == "zsh-pure" || one(answers, "shell") == "zsh-p10k") add(Question("zshTheme", "Zsh theme", listOf(Option("Pure", "pure"), Option("Powerlevel10k", "p10k"), Option("Upstream theme", "td")), recommended = if (one(answers, "shell") == "zsh-p10k") "p10k" else "pure"))
@@ -345,14 +356,37 @@ fun startDesktop(context: Context) {
     val prefs = remember { context.getSharedPreferences("nativedesk-preflight", Context.MODE_PRIVATE) }; val rec = remember { recommendations(context) }
     var answers by rememberSaveable { mutableStateOf(initialAnswers(rec)) }; var step by rememberSaveable { mutableStateOf(-1) }; var editingFromReview by rememberSaveable { mutableStateOf(false) }; var mode by rememberSaveable { mutableStateOf("quiz") }
     var progress by remember { mutableStateOf(0f) }; var timeLeft by remember { mutableStateOf(360) }; var consoleLines by remember { mutableStateOf(listOf<ConsoleLine>()) }; val scrollState = rememberScrollState()
+    var styles by remember { mutableStateOf(listOf(DesktopStyle(0, "Stock", emptyList()))) }
+    var stylesLoading by remember { mutableStateOf(true) }
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { }
     fun save(key: String, value: List<String>) { answers = answers + (key to value); prefs.edit().putStringSet(key, value.toSet()).apply() }
-    fun choose(q: Question, value: String) { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); save(q.key, listOf(value)) }
+    fun choose(q: Question, value: String) {
+        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        save(q.key, listOf(value))
+        if (q.key == "de") {
+            save("style", listOf(DesktopStyleCatalog.defaultStyleNumber(value).toString()))
+        }
+    }
     fun toggle(q: Question, value: String) { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); val current = selected(answers, q.key).toMutableList(); if (value in current) current.remove(value) else current.add(value); current.sort(); save(q.key, current) }
     fun free(key: String, value: String) { save(key, listOf(value)) }
 
     // The exact questions for this moment. Future questions depend on earlier answers but are never introduced after installation begins.
-    val questions = preflightQuestions(answers, rec); val total = questions.size
+    val questions = preflightQuestions(answers, rec, styles); val total = questions.size
+
+    LaunchedEffect(one(answers, "de")) {
+        stylesLoading = true
+        try {
+            val desktop = one(answers, "de").ifEmpty { rec.desktop }
+            val loadedStyles = DesktopStyleCatalog.load(context.applicationContext, desktop)
+            styles = loadedStyles
+            if (loadedStyles.none { it.number.toString() == one(answers, "style") }) {
+                val defaultStyle = DesktopStyleCatalog.defaultStyleNumber(desktop)
+                save("style", listOf(if (loadedStyles.any { it.number == defaultStyle }) defaultStyle.toString() else "0"))
+            }
+        } finally {
+            stylesLoading = false
+        }
+    }
 
     fun startInstallation() {
         haptic.performHapticFeedback(HapticFeedbackType.LongPress); val snapshot = answers; val chosenPermissions = buildSet { if (one(snapshot, "storage") == "yes") add("Storage"); if (one(snapshot, "notifications") == "yes") add("Notifications"); if (one(snapshot, "mic") == "yes") add("Microphone"); if (one(snapshot, "camera") == "yes") add("Camera") }
@@ -360,16 +394,24 @@ fun startDesktop(context: Context) {
         if ("Storage" in chosenPermissions) { if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) { permissions += listOf(Manifest.permission.READ_MEDIA_AUDIO, Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO) } else { permissions += Manifest.permission.READ_EXTERNAL_STORAGE; if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.P) permissions += Manifest.permission.WRITE_EXTERNAL_STORAGE } }
         if (permissions.isNotEmpty()) permissionLauncher.launch(permissions.distinct().toTypedArray())
 
-        val generated = renderProfile(snapshot); val extraPackages = renderPackages(snapshot); val deName = one(snapshot, "de").ifEmpty { "xfce" }
+        val generated = renderProfile(snapshot, styles); val extraPackages = renderPackages(snapshot); val deName = one(snapshot, "de").ifEmpty { "xfce" }
         val shellName = when (one(snapshot, "shell")) { "zsh-pure", "zsh-p10k" -> "zsh"; "bash-ble" -> "bash_with_ble"; "bash" -> "bash"; "termux-default" -> "termux_bash"; else -> "zsh" }
         val zshTheme = when { one(snapshot, "shell") == "zsh-p10k" -> "p10k_zsh"; one(snapshot, "shell") == "zsh-pure" -> "pure_zsh"; one(snapshot, "zshTheme") == "p10k" -> "p10k_zsh"; one(snapshot, "zshTheme") == "td" -> "td_zsh"; else -> "pure_zsh" }
         val rendering = one(snapshot, "gfx").ifEmpty { rec.rendering }; val renderer = when (rendering) { "software" -> "skip"; "manual" -> one(snapshot, "renderer").ifEmpty { rec.renderer }; else -> rec.renderer }; val effectiveRendering = if (rendering == "software") "no" else "y"
         val env = mapOf("chosen_shell_name" to shellName, "selected_zsh_theme_name" to zshTheme, "enable_hw_acc" to effectiveRendering, "termux_hw_answer" to renderer, "GPU_NAME" to one(snapshot, "gpu").ifEmpty { rec.gpu }, "de_name" to deName, "de_startup" to desktopStartup(deName), "exp_termux_vulkan_hw_answer" to if (rendering == "manual") one(snapshot, "vulkanDriver").ifEmpty { "skip" } else if (rec.gpu == "adreno") "mesa_freedreno" else "skip")
         prefs.edit().putBoolean("startOnBoot", one(snapshot, "startup") == "boot").putBoolean("startOnApp", one(snapshot, "startup") != "never").putString("renderingMode", rendering).apply()
 
+        mode = "run"; consoleLines = emptyList(); progress = 0f; timeLeft = 360
         scope.launch {
-            try { val home = File(context.filesDir, "home"); val script = NativeDeskProvisioner.prepareProvisioning(context, generated, extraPackages); mode = "run"; consoleLines = emptyList(); progress = 0f; timeLeft = 360
-                val success = NativeDeskProvisioning.run(context.applicationContext, script, env, home, { line -> consoleLines = (consoleLines + line).takeLast(500) }, { fraction, _, remaining -> progress = fraction; timeLeft = remaining })
+            withFrameNanos { }
+            try {
+                val success = withContext(Dispatchers.IO) {
+                    val home = File(context.filesDir, "home")
+                    val script = NativeDeskProvisioner.prepareProvisioning(context, generated, extraPackages)
+                    NativeDeskProvisioning.run(context.applicationContext, script, env, home,
+                        { line -> consoleLines = (consoleLines + line).takeLast(500) },
+                        { fraction, _, remaining -> progress = fraction; timeLeft = remaining })
+                }
                 if (success) { mode = "boot" } else { mode = "failed" }; progress = if (success) 1f else progress; timeLeft = 0
             } catch (e: Exception) { mode = "failed"; consoleLines = consoleLines + ConsoleLine(e.message ?: e.toString(), ConsoleStyle.Error) }
         }
@@ -383,25 +425,47 @@ fun startDesktop(context: Context) {
     if (mode == "failed") { FullScreenInstallation("Installation failed", consoleLines, progress, tokens, 0, timeLeftLabel = "Stopped"); return }
     if (mode == "boot") { NativeDeskBootScreen(onFinished = onOpenDesktop); return }
 
-    Scaffold(Modifier.fillMaxSize().background(tokens.bg).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top)), containerColor = tokens.bg, bottomBar = { Dock(step, total, editingFromReview, tokens, ::back, ::next, if (step < 0) "Start setup" else if (step < total) if (editingFromReview) "Done" else "Next" else "Install") }) { inner ->
-        Box(Modifier.fillMaxSize().background(tokens.bg), contentAlignment = Alignment.TopCenter) {
-            Column(Modifier.widthIn(max = 440.dp).fillMaxWidth().fillMaxSize().padding(inner).padding(horizontal = 16.dp).padding(bottom = 130.dp).verticalScroll(scrollState)) {
-                AnimatedContent(step, transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(150)) }, label = "setup-step") { current ->
-                    Column(Modifier.fillMaxWidth()) { when { current < 0 -> Intro(tokens); current < total -> QuestionScreen(questions[current], selected(answers, questions[current].key), tokens, ::choose, ::toggle, ::free, current, total); else -> Review(questions, answers, tokens) { q -> step = questions.indexOf(q); editingFromReview = true } } }
+    val navInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    Box(Modifier.fillMaxSize().background(tokens.bg).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))) {
+        Column(
+            Modifier.widthIn(max = 440.dp).fillMaxWidth().fillMaxSize().align(Alignment.TopCenter)
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 88.dp + navInset + 24.dp)
+                .verticalScroll(scrollState),
+        ) {
+            AnimatedContent(step, transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(150)) }, label = "setup-step") { current ->
+                Column(Modifier.fillMaxWidth()) {
+                    when {
+                        current < 0 -> Intro(tokens)
+                        current < total -> QuestionScreen(questions[current], selected(answers, questions[current].key), tokens, ::choose, ::toggle, ::free, current, total, styles)
+                        else -> Review(questions, answers, tokens) { q -> step = questions.indexOf(q); editingFromReview = true }
+                    }
                 }
             }
+        }
+        Box(
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                .height(112.dp + navInset)
+                .background(Brush.verticalGradient(listOf(Color.Transparent, tokens.bg.copy(alpha = 0.96f)))),
+            contentAlignment = Alignment.BottomCenter,
+        ) {
+            Dock(step, total, editingFromReview, tokens, ::back, ::next,
+                if (step < 0) "Start setup" else if (step < total) if (editingFromReview) "Done" else "Next" else "Install",
+                enabled = questions.getOrNull(step)?.key != "style" || !stylesLoading)
         }
     }
 }
 
 private fun initialAnswers(rec: Recommendations): Map<String, List<String>> = mapOf(
-    "de" to listOf(rec.desktop), "style" to listOf(if (rec.desktop == "xfce") "1" else "0"), "browser" to listOf(rec.browser), "communication" to listOf(rec.communication), "editor" to listOf(rec.editor), "nvimConfig" to listOf("stock"), "media" to listOf("none"), "photo" to listOf("none"), "wine" to listOf("none"), "shell" to listOf(rec.shell), "zshTheme" to listOf("pure"), "font" to listOf("0xProto"), "fmTools" to listOf("no"), "gfx" to listOf(rec.rendering), "renderer" to listOf(rec.renderer), "gpu" to listOf(rec.gpu), "vulkanDriver" to listOf("skip"), "guiMode" to listOf("termux_x11"), "displayNumber" to listOf("0"), "extWall" to listOf("no"), "terminalUtils" to listOf("no"), "mic" to listOf("no"), "camera" to listOf("no"), "storage" to listOf("yes"), "notifications" to listOf("yes"), "startup" to listOf("app"), "distro" to listOf("no"), "distroType" to listOf("proot"), "distroName" to listOf("debian"), "accountType" to listOf("user"), "userName" to listOf("nativedesk"), "userPass" to listOf(""), "pdAudio" to listOf("no"), "pdHw" to listOf("virgl"),
+    "de" to listOf(rec.desktop), "style" to listOf(DesktopStyleCatalog.defaultStyleNumber(rec.desktop).toString()), "browser" to listOf(rec.browser), "communication" to listOf(rec.communication), "editor" to listOf(rec.editor), "nvimConfig" to listOf("stock"), "media" to listOf("none"), "photo" to listOf("none"), "wine" to listOf("none"), "shell" to listOf(rec.shell), "zshTheme" to listOf("pure"), "font" to listOf("0xProto"), "fmTools" to listOf("no"), "gfx" to listOf(rec.rendering), "renderer" to listOf(rec.renderer), "gpu" to listOf(rec.gpu), "vulkanDriver" to listOf("skip"), "guiMode" to listOf("termux_x11"), "displayNumber" to listOf("0"), "extWall" to listOf("no"), "terminalUtils" to listOf("no"), "mic" to listOf("no"), "camera" to listOf("no"), "storage" to listOf("yes"), "notifications" to listOf("yes"), "startup" to listOf("app"), "distro" to listOf("no"), "distroType" to listOf("proot"), "distroName" to listOf("debian"), "accountType" to listOf("user"), "userName" to listOf("nativedesk"), "userPass" to listOf(""), "pdAudio" to listOf("no"), "pdHw" to listOf("virgl"),
 )
 
-private fun renderProfile(a: Map<String, List<String>>): String {
+private fun renderProfile(a: Map<String, List<String>>, styles: List<DesktopStyle>): String {
     val deName = one(a, "de").ifEmpty { "xfce" }; val shellName = when (one(a, "shell")) { "zsh-pure", "zsh-p10k" -> "zsh"; "bash-ble" -> "bash_with_ble"; "bash" -> "bash"; "termux-default" -> "termux_bash"; else -> "zsh" }; val zshTheme = if (one(a, "shell") == "zsh-p10k" || one(a, "zshTheme") == "p10k") "p10k_zsh" else if (one(a, "zshTheme") == "td") "td_zsh" else "pure_zsh"; val rendering = one(a, "gfx").ifEmpty { "auto" }; val renderer = if (rendering == "software") "skip" else if (rendering == "manual") one(a, "renderer").ifEmpty { "virgl_angle" } else recRenderer(a); val hw = if (rendering == "software") "n" else "y"; val gui = one(a, "guiMode").ifEmpty { "termux_x11" }
     return buildString {
-        appendLine("PACKAGE_MANAGER=apt"); appendLine("display_number=${one(a, "displayNumber").ifEmpty { "0" }}"); appendLine("gui_mode=$gui"); appendLine("de_name=$deName"); appendLine("de_startup=${desktopStartup(deName)}"); appendLine("themes_folder=${themeFolder(deName)}"); appendLine("icons_folder=${iconFolder(deName)}"); appendLine("style_answer=${one(a, "style").ifEmpty { "0" }}"); appendLine("style_name=${if (one(a, "style") == "0") "Stock" else if (one(a, "style") == "1") "Minimalist Setup 1" else "Style ${one(a, "style")}"}"); appendLine("de_on_startup=${if (one(a, "startup") == "never") "n" else "y"}"); appendLine("default_gui_mode=${if (gui == "vnc") "vnc" else "termux_x11"}"); appendLine("enable_hw_acc=$hw"); appendLine("GPU_NAME=${one(a, "gpu").ifEmpty { recommendationsGpu() }}"); appendLine("exp_termux_vulkan_hw_answer=${if (rendering == "manual") one(a, "vulkanDriver").ifEmpty { "skip" } else if (renderer == "zink") "mesa_freedreno" else "skip"}"); appendLine("termux_hw_answer=$renderer"); appendLine("enable_mic=${yn(one(a, "mic"))}"); appendLine("enable_vsouchi=${yn(one(a, "camera"))}"); appendLine("installed_browser=skip"); appendLine("installed_ide=skip"); appendLine("installed_media_player=skip"); appendLine("installed_photo_editor=skip"); appendLine("installed_wine=skip"); appendLine("chosen_shell_name=$shellName"); appendLine("selected_zsh_theme_name=$zshTheme"); appendLine("sel_base_name=${one(a, "font").ifEmpty { "0xProto" }}"); appendLine("terminal_utility_setup_answer=${yn(one(a, "terminalUtils"))}"); appendLine("fm_tools=${yn(one(a, "fmTools"))}"); appendLine("ext_wall_answer=${yn(one(a, "extWall"))}"); appendLine("distro_add_answer=${yn(one(a, "distro"))}")
+        val styleNumber = one(a, "style").ifEmpty { "0" }
+        val styleName = styles.firstOrNull { it.number.toString() == styleNumber }?.name ?: "Stock"
+        appendLine("PACKAGE_MANAGER=apt"); appendLine("display_number=${one(a, "displayNumber").ifEmpty { "0" }}"); appendLine("gui_mode=$gui"); appendLine("de_name=$deName"); appendLine("de_startup=${desktopStartup(deName)}"); appendLine("themes_folder=${themeFolder(deName)}"); appendLine("icons_folder=${iconFolder(deName)}"); appendLine("style_answer=$styleNumber"); appendLine("style_name=$styleName"); appendLine("de_on_startup=${if (one(a, "startup") == "never") "n" else "y"}"); appendLine("default_gui_mode=${if (gui == "vnc") "vnc" else "termux_x11"}"); appendLine("enable_hw_acc=$hw"); appendLine("GPU_NAME=${one(a, "gpu").ifEmpty { recommendationsGpu() }}"); appendLine("exp_termux_vulkan_hw_answer=${if (rendering == "manual") one(a, "vulkanDriver").ifEmpty { "skip" } else if (renderer == "zink") "mesa_freedreno" else "skip"}"); appendLine("termux_hw_answer=$renderer"); appendLine("enable_mic=${yn(one(a, "mic"))}"); appendLine("enable_vsouchi=${yn(one(a, "camera"))}"); appendLine("installed_browser=skip"); appendLine("installed_ide=skip"); appendLine("installed_media_player=skip"); appendLine("installed_photo_editor=skip"); appendLine("installed_wine=skip"); appendLine("chosen_shell_name=$shellName"); appendLine("selected_zsh_theme_name=$zshTheme"); appendLine("sel_base_name=${one(a, "font").ifEmpty { "0xProto" }}"); appendLine("terminal_utility_setup_answer=${yn(one(a, "terminalUtils"))}"); appendLine("fm_tools=${yn(one(a, "fmTools"))}"); appendLine("ext_wall_answer=${yn(one(a, "extWall"))}"); appendLine("distro_add_answer=${yn(one(a, "distro"))}")
         if (one(a, "distro") == "yes") { appendLine("selected_distro_type=${one(a, "distroType").ifEmpty { "proot" }}"); appendLine("selected_distro=${one(a, "distroName").ifEmpty { "debian" }}"); appendLine("pd_audio_config_answer=${yn(one(a, "pdAudio"))}"); appendLine("pd_useradd_answer=${if (one(a, "accountType") == "root") "n" else "y"}"); appendLine("pd_hw_answer=${one(a, "pdHw").ifEmpty { "virgl" }}"); if (one(a, "accountType") != "root") appendLine("user_name=${safeName(one(a, "userName").ifEmpty { "nativedesk" })}"); if (one(a, "accountType") == "user") appendLine("pass=${one(a, "userPass")}") }
     }
 }
@@ -421,21 +485,200 @@ private fun themeFolder(de: String): String = if (de == "xfce" || de == "mate") 
 
 @Composable private fun Intro(tokens: NativeDeskTokens) { Column(Modifier.fillMaxWidth().fillMaxSize().padding(horizontal = 8.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) { NativeDeskLogo(104.dp); Spacer(Modifier.height(28.dp)); Text("NativeDesk", style = TextStyle(fontFamily = Poppins, fontSize = 44.sp, fontWeight = FontWeight.Medium), color = tokens.text) } }
 
-@Composable private fun QuestionScreen(question: Question, rawSelected: List<String>, tokens: NativeDeskTokens, choose: (Question, String) -> Unit, toggle: (Question, String) -> Unit, freeText: (String, String) -> Unit, currentStep: Int, total: Int) {
-    SegmentedProgress(currentStep, total, tokens); Spacer(Modifier.height(40.dp)); Text(question.title, Modifier.padding(horizontal = 8.dp), style = TextStyle(fontFamily = Poppins, fontSize = 34.sp, fontWeight = FontWeight.Medium, lineHeight = 37.sp, letterSpacing = (-0.34).sp), color = tokens.text); Spacer(Modifier.height(8.dp)); if (question.recommended != null) Text("Recommended for your device: ${recommendedLabel(question, question.recommended)}", Modifier.padding(horizontal = 8.dp), style = TextStyle(fontFamily = Poppins, fontSize = 14.5.sp), color = tokens.t2); if (question.note != null) Text(question.note, Modifier.padding(start = 8.dp, top = 4.dp, end = 8.dp), style = TextStyle(fontFamily = Poppins, fontSize = 14.5.sp), color = tokens.t2); Spacer(Modifier.height(20.dp))
-    if (question.freeText || question.secureText) { Surface(Modifier.fillMaxWidth().padding(2.dp), RoundedCornerShape(28.dp), tokens.card) { BasicTextField(rawSelected.firstOrNull().orEmpty(), { freeText(question.key, it) }, Modifier.fillMaxWidth().padding(20.dp), textStyle = TextStyle(fontFamily = Poppins, fontSize = 17.sp, color = tokens.text), keyboardOptions = KeyboardOptions(keyboardType = if (question.secureText) KeyboardType.Password else KeyboardType.Text), visualTransformation = if (question.secureText) PasswordVisualTransformation() else VisualTransformation.None, singleLine = true) }; Spacer(Modifier.height(12.dp)); Text(if (question.secureText) "Password characters are hidden." else "Type your answer, then continue.", Modifier.padding(horizontal = 8.dp), color = tokens.t2, style = TextStyle(fontFamily = Poppins, fontSize = 14.5.sp)) }
-    else { Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) { question.options.forEachIndexed { index, option -> val first = index == 0; val last = index == question.options.lastIndex; val shape = if (question.options.size == 1) RoundedCornerShape(28.dp) else if (first) RoundedCornerShape(28.dp, 28.dp, 6.dp, 6.dp) else if (last) RoundedCornerShape(6.dp, 6.dp, 28.dp, 28.dp) else RoundedCornerShape(6.dp); OptionRow(option, option.value in rawSelected, question.multi, shape, tokens, question.recommended == option.value) { if (question.multi) toggle(question, option.value) else choose(question, option.value) } } } }
+@Composable private fun QuestionScreen(
+    question: Question,
+    rawSelected: List<String>,
+    tokens: NativeDeskTokens,
+    choose: (Question, String) -> Unit,
+    toggle: (Question, String) -> Unit,
+    freeText: (String, String) -> Unit,
+    currentStep: Int,
+    total: Int,
+    styles: List<DesktopStyle>,
+) {
+    SegmentedProgress(currentStep, total, tokens)
+    Spacer(Modifier.height(28.dp))
+    Text(question.title, Modifier.padding(horizontal = 8.dp), style = TextStyle(fontFamily = Poppins, fontSize = 34.sp, fontWeight = FontWeight.Medium, lineHeight = 37.sp, letterSpacing = (-0.34).sp), color = tokens.text)
+    Spacer(Modifier.height(16.dp))
+    if (question.freeText || question.secureText) {
+        Surface(Modifier.fillMaxWidth().padding(2.dp), RoundedCornerShape(28.dp), tokens.card) {
+            BasicTextField(rawSelected.firstOrNull().orEmpty(), { freeText(question.key, it) }, Modifier.fillMaxWidth().padding(20.dp),
+                textStyle = TextStyle(fontFamily = Poppins, fontSize = 17.sp, color = tokens.text),
+                keyboardOptions = KeyboardOptions(keyboardType = if (question.secureText) KeyboardType.Password else KeyboardType.Text),
+                visualTransformation = if (question.secureText) PasswordVisualTransformation() else VisualTransformation.None, singleLine = true)
+        }
+        if (question.secureText) {
+            Spacer(Modifier.height(8.dp))
+            Text("At least four characters.", Modifier.padding(horizontal = 8.dp), color = tokens.t2, style = TextStyle(fontFamily = Poppins, fontSize = 14.sp))
+        }
+    } else if (question.key == "style") {
+        StyleQuestion(styles, rawSelected.firstOrNull().orEmpty(), tokens, question.recommended.orEmpty()) {
+            choose(question, it)
+        }
+    } else {
+        Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            question.options.forEachIndexed { index, option ->
+                val shape = when {
+                    question.options.size == 1 -> RoundedCornerShape(28.dp)
+                    index == 0 -> RoundedCornerShape(28.dp, 28.dp, 6.dp, 6.dp)
+                    index == question.options.lastIndex -> RoundedCornerShape(6.dp, 6.dp, 28.dp, 28.dp)
+                    else -> RoundedCornerShape(6.dp)
+                }
+                OptionRow(option, option.value in rawSelected, question.multi, shape, tokens, question.recommended == option.value) {
+                    if (question.multi) toggle(question, option.value) else choose(question, option.value)
+                }
+            }
+        }
+    }
 }
-
-private fun recommendedLabel(question: Question, recommendedValue: String): String = question.options.firstOrNull { it.value == recommendedValue }?.label ?: recommendedValue
 
 @Composable private fun Review(questions: List<Question>, answers: Map<String, List<String>>, tokens: NativeDeskTokens, edit: (Question) -> Unit) { SegmentedProgress(questions.size - 1, questions.size, tokens, true); Spacer(Modifier.height(40.dp)); Text("Ready to install?", Modifier.padding(horizontal = 8.dp), style = TextStyle(fontFamily = Poppins, fontSize = 34.sp, fontWeight = FontWeight.Medium, letterSpacing = (-0.34).sp), color = tokens.text); Spacer(Modifier.height(28.dp)); Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) { questions.forEachIndexed { index, question -> val shape = if (index == 0) RoundedCornerShape(28.dp, 28.dp, 6.dp, 6.dp) else if (index == questions.lastIndex) RoundedCornerShape(6.dp, 6.dp, 28.dp, 28.dp) else RoundedCornerShape(6.dp); val raw = answers[question.key].orEmpty(); val value = if (question.secureText) if (raw.firstOrNull().isNullOrEmpty()) "None" else "Set" else raw.map { r -> question.options.firstOrNull { it.value == r }?.label ?: r }.joinToString(", ").ifEmpty { "None" }; Surface(Modifier.fillMaxWidth().heightIn(min = 92.dp).clip(shape).clickable(role = Role.Button) { edit(question) }, shape, tokens.card) { Row(Modifier.padding(start = 20.dp, end = 22.dp, top = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(18.dp)) { Text(question.title, Modifier.weight(1f), style = TextStyle(fontFamily = Poppins, fontSize = 17.sp, fontWeight = FontWeight.Medium), color = tokens.text, maxLines = 1, overflow = TextOverflow.Ellipsis); Text(value, Modifier.weight(1f, fill = false), style = TextStyle(fontFamily = Poppins, fontSize = 14.5.sp), color = tokens.t2, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.End) } } } } }
 
-@Composable private fun OptionRow(option: Option, selected: Boolean, multi: Boolean, shape: RoundedCornerShape, tokens: NativeDeskTokens, recommended: Boolean, onClick: () -> Unit) { val bg by animateColorAsState(if (selected) tokens.sel else tokens.card, label = "option-bg"); Surface(Modifier.fillMaxWidth().heightIn(min = 92.dp).clip(shape).toggleable(selected, role = if (multi) Role.Checkbox else Role.RadioButton, onValueChange = { onClick() }), shape, bg) { Row(Modifier.padding(start = 20.dp, end = 22.dp, top = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(18.dp)) { Box(Modifier.size(56.dp).clip(CircleShape).background(tokens.pri), contentAlignment = Alignment.Center) { if (option.iconRes != null) Image(painterResource(option.iconRes), null, Modifier.size(32.dp)) else Icon(option.icon, null, Modifier.size(26.dp), tokens.onPri) }; Text(option.label, Modifier.weight(1f), style = TextStyle(fontFamily = Poppins, fontSize = 17.sp, fontWeight = FontWeight.Medium), color = tokens.text, maxLines = 1, overflow = TextOverflow.Ellipsis); Box(Modifier.size(24.dp).clip(if (multi) RoundedCornerShape(7.dp) else CircleShape).background(if (selected) tokens.pri else Color.Transparent).padding(2.dp), contentAlignment = Alignment.Center) { if (selected) Icon(Icons.Filled.Check, null, Modifier.size(16.dp), tokens.onPri) }; if (recommended && !selected) Text("Recommended", style = TextStyle(fontFamily = Poppins, fontSize = 12.sp), color = tokens.t2) } } }
+@Composable private fun OptionRow(option: Option, selected: Boolean, multi: Boolean, shape: RoundedCornerShape, tokens: NativeDeskTokens, recommended: Boolean, onClick: () -> Unit) {
+    val bg by animateColorAsState(if (selected) tokens.sel else tokens.card, label = "option-bg")
+    Surface(Modifier.fillMaxWidth().heightIn(min = 92.dp).clip(shape).toggleable(selected, role = if (multi) Role.Checkbox else Role.RadioButton, onValueChange = { onClick() }), shape, bg) {
+        Row(Modifier.padding(start = 20.dp, end = 18.dp, top = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            if (option.iconRes != null || option.icon != null) {
+                Box(Modifier.size(48.dp).clip(CircleShape).background(tokens.pri), contentAlignment = Alignment.Center) {
+                    if (option.iconRes != null) Image(painterResource(option.iconRes), null, Modifier.size(24.dp), colorFilter = ColorFilter.tint(tokens.onPri))
+                    else option.icon?.let { Icon(it, null, Modifier.size(24.dp), tokens.onPri) }
+                }
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(option.label, style = TextStyle(fontFamily = Poppins, fontSize = 17.sp, fontWeight = FontWeight.Medium, lineHeight = 22.sp), color = tokens.text)
+                if (recommended) Text("Recommended", style = TextStyle(fontFamily = Poppins, fontSize = 11.sp), color = tokens.t2)
+            }
+            if (selected) {
+                Box(Modifier.size(24.dp).clip(CircleShape).background(tokens.pri), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Filled.Check, null, Modifier.size(16.dp), tokens.onPri)
+                }
+            }
+        }
+    }
+}
 
-@Composable private fun SegmentedProgress(current: Int, total: Int, tokens: NativeDeskTokens, allOn: Boolean = false) { Row(Modifier.fillMaxWidth().padding(top = 30.dp, start = 8.dp, end = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) { repeat(total) { i -> Box(Modifier.weight(1f).height(4.dp).clip(RoundedCornerShape(2.dp)).background(if (allOn || i <= current) tokens.pri else tokens.hi)) } } }
+@Composable private fun StyleQuestion(
+    styles: List<DesktopStyle>,
+    selectedValue: String,
+    tokens: NativeDeskTokens,
+    recommendedValue: String,
+    onSelect: (String) -> Unit,
+) {
+    var viewerIndex by remember { mutableIntStateOf(-1) }
+    var unavailablePreviewUrls by remember { mutableStateOf(emptySet<String>()) }
+    val viewerPages = remember(styles) {
+        styles.flatMap { style ->
+            if (style.previewUrls.isEmpty()) listOf(style to null)
+            else style.previewUrls.map { style to it }
+        }
+    }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        styles.forEach { style ->
+            val selected = style.number.toString() == selectedValue
+            val previewUrl = style.previewUrls.firstOrNull { it !in unavailablePreviewUrls }
+            Surface(
+                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).clickable { onSelect(style.number.toString()) },
+                shape = RoundedCornerShape(20.dp),
+                color = if (selected) tokens.sel else tokens.card,
+            ) {
+                Column(Modifier.padding(10.dp)) {
+                    if (previewUrl != null) {
+                        Box(
+                            Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(20.dp))
+                                .clickable {
+                                    val styleIndex = styles.indexOf(style)
+                                    val imageIndex = style.previewUrls.indexOf(previewUrl).coerceAtLeast(0)
+                                    viewerIndex = styles.take(styleIndex).sumOf { maxOf(1, it.previewUrls.size) } + imageIndex
+                                },
+                        ) {
+                            StylePreviewImage(previewUrl, Modifier.fillMaxSize(), tokens) {
+                                unavailablePreviewUrls = unavailablePreviewUrls + previewUrl
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
+                    }
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(style.name, Modifier.weight(1f), style = TextStyle(fontFamily = Poppins, fontSize = 17.sp, fontWeight = FontWeight.Medium), color = tokens.text)
+                        if (style.number.toString() == recommendedValue) {
+                            Text("Recommended", style = TextStyle(fontFamily = Poppins, fontSize = 11.sp), color = tokens.t2)
+                        }
+                        if (selected) {
+                            Spacer(Modifier.width(10.dp))
+                            Box(Modifier.size(24.dp).clip(CircleShape).background(tokens.pri), contentAlignment = Alignment.Center) {
+                                Icon(Icons.Filled.Check, null, Modifier.size(16.dp), tokens.onPri)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 
-@Composable private fun Dock(step: Int, total: Int, editing: Boolean, tokens: NativeDeskTokens, back: () -> Unit, next: () -> Unit, label: String) { Box(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 12.dp).systemBarsPadding(), contentAlignment = Alignment.Center) { Row(Modifier.widthIn(max = 416.dp).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) { if (step >= 0) IconButton(back, Modifier.size(64.dp).clip(CircleShape).background(tokens.card)) { Icon(imageVector = Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", modifier = Modifier.size(28.dp), tint = tokens.text) }; Button(next, Modifier.weight(1f).height(64.dp), shape = RoundedCornerShape(32.dp), colors = ButtonDefaults.buttonColors(tokens.pri, tokens.onPri), contentPadding = PaddingValues(0.dp)) { Text(label, style = TextStyle(fontFamily = Poppins, fontSize = 17.sp, fontWeight = FontWeight.Medium), maxLines = 1, overflow = TextOverflow.Ellipsis) } } } }
+    if (viewerIndex >= 0 && styles.isNotEmpty()) {
+        Dialog(
+            onDismissRequest = { viewerIndex = -1 },
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+        ) {
+            val pagerState = rememberPagerState(initialPage = viewerIndex, pageCount = { viewerPages.size })
+            Box(Modifier.fillMaxSize().background(Color.Black)) {
+                HorizontalPager(state = pagerState, modifier = Modifier.fillMaxSize()) { page ->
+                    val (style, imageUrl) = viewerPages[page]
+                    Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                        if (imageUrl != null) {
+                            StylePreviewImage(imageUrl, Modifier.fillMaxWidth().aspectRatio(16f / 9f), tokens) {
+                                unavailablePreviewUrls = unavailablePreviewUrls + imageUrl
+                            }
+                        }
+                        Spacer(Modifier.height(16.dp))
+                        Text(style.name, color = Color.White, style = TextStyle(fontFamily = Poppins, fontSize = 18.sp))
+                    }
+                }
+                IconButton(onClick = { viewerIndex = -1 }, modifier = Modifier.align(Alignment.TopEnd).padding(16.dp).size(48.dp)) {
+                    Icon(Icons.Filled.Close, contentDescription = "Close preview", tint = Color.White)
+                }
+            }
+        }
+    }
+}
+
+@Composable private fun StylePreviewImage(url: String, modifier: Modifier, tokens: NativeDeskTokens, onUnavailable: () -> Unit = {}) {
+    val context = LocalContext.current
+    var bitmap by remember(url) { mutableStateOf<android.graphics.Bitmap?>(null) }
+    var loaded by remember(url) { mutableStateOf(false) }
+    LaunchedEffect(url) {
+        bitmap = DesktopStyleCatalog.loadPreview(context.applicationContext, url)
+        loaded = true
+        if (bitmap == null) onUnavailable()
+    }
+    Box(modifier.background(tokens.hi), contentAlignment = Alignment.Center) {
+        if (bitmap != null) {
+            Image(bitmap!!.asImageBitmap(), contentDescription = "Desktop style preview", modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        } else if (!loaded) {
+            val transition = rememberInfiniteTransition(label = "style-preview-shimmer")
+            val phase by transition.animateFloat(0f, 1f, infiniteRepeatable(tween(1200), RepeatMode.Restart), label = "shimmer-phase")
+            Box(
+                Modifier.fillMaxSize().background(
+                    Brush.horizontalGradient(
+                        listOf(tokens.hi, tokens.card, tokens.hi),
+                        startX = phase * 900f - 450f,
+                        endX = phase * 900f + 450f,
+                    ),
+                ),
+            )
+        }
+    }
+}
+
+@Composable private fun SegmentedProgress(current: Int, total: Int, tokens: NativeDeskTokens, allOn: Boolean = false) {
+    LinearProgressIndicator(
+        progress = { if (allOn) 1f else ((current + 1).toFloat() / total.coerceAtLeast(1)).coerceIn(0f, 1f) },
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp).height(3.dp).clip(RoundedCornerShape(2.dp)),
+        color = tokens.pri,
+        trackColor = tokens.hi,
+    )
+}
+
+@Composable private fun Dock(step: Int, total: Int, editing: Boolean, tokens: NativeDeskTokens, back: () -> Unit, next: () -> Unit, label: String, enabled: Boolean = true) { Box(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 12.dp).systemBarsPadding(), contentAlignment = Alignment.Center) { Row(Modifier.widthIn(max = 416.dp).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) { if (step >= 0) IconButton(back, Modifier.size(64.dp).clip(CircleShape).background(tokens.card)) { Icon(imageVector = Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", modifier = Modifier.size(28.dp), tint = tokens.text) }; Button(next, Modifier.weight(1f).height(64.dp), enabled = enabled, shape = RoundedCornerShape(32.dp), colors = ButtonDefaults.buttonColors(tokens.pri, tokens.onPri), contentPadding = PaddingValues(0.dp)) { Text(label, style = TextStyle(fontFamily = Poppins, fontSize = 17.sp, fontWeight = FontWeight.Medium), maxLines = 1, overflow = TextOverflow.Ellipsis) } } } }
 
 @Composable private fun FullScreenInstallation(title: String, lines: List<ConsoleLine>, progress: Float, tokens: NativeDeskTokens, timeLeft: Int, timeLeftLabel: String? = null) { val animated by animateFloatAsState(progress.coerceIn(0f, 1f), label = "progress"); val scroll = rememberScrollState(); LaunchedEffect(lines.size) { scroll.animateScrollTo(Int.MAX_VALUE) }; Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) { Row(Modifier.padding(top = 44.dp, start = 8.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(20.dp)) { NativeDeskLogo(68.dp); Text(title, style = TextStyle(fontFamily = Poppins, fontSize = 34.sp, fontWeight = FontWeight.Medium, lineHeight = 37.sp), color = tokens.text) }; Spacer(Modifier.height(28.dp)); Box(Modifier.fillMaxWidth().height(300.dp).clip(RoundedCornerShape(28.dp)).background(Color(0xFF0A1018)).padding(horizontal = 22.dp, vertical = 20.dp)) { Column(Modifier.fillMaxSize().verticalScroll(scroll)) { lines.forEach { Text(it.text, style = TextStyle(fontFamily = JetBrainsMono, fontSize = 12.5.sp, lineHeight = 21.875.sp), color = if (it.style == ConsoleStyle.Error) Color(0xFFFF8A8A) else if (it.style == ConsoleStyle.Primary || it.style == ConsoleStyle.Ok) tokens.consolePri else tokens.consoleText) }; Text("▌", style = TextStyle(fontFamily = JetBrainsMono, fontSize = 12.5.sp), color = tokens.consolePri) } }; Column(Modifier.padding(start = 8.dp, end = 8.dp, top = 28.dp)) { Row(Modifier.fillMaxWidth().padding(bottom = 14.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Bottom) { Text("${(progress * 100).toInt().coerceIn(0, 100)}%", style = TextStyle(fontFamily = Poppins, fontSize = 34.sp, fontWeight = FontWeight.Medium, lineHeight = 34.sp), color = tokens.text); Text(timeLeftLabel ?: formatTimeLeft(timeLeft, progress), style = TextStyle(fontFamily = Poppins, fontSize = 15.sp), color = tokens.t2) }; LinearProgressIndicator({ animated }, Modifier.fillMaxWidth().height(12.dp).clip(RoundedCornerShape(6.dp)), tokens.pri, tokens.hi) } } }
 

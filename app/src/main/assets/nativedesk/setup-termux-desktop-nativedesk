@@ -207,9 +207,14 @@ run_quiet "pkg update" pkg update
 
 # --------------------------------------------------------------------------
 progress "Installing minimal base system, display, audio, and keyring"
+repository_packages=(x11-repo tur-repo)
+pkg_install "${repository_packages[@]}"
+use_grimler_mirror
+run_quiet "pkg update after repositories" pkg update
+
 base_packages=(
     git curl wget jq tar xz-utils gzip libpopt file
-    termux-am termux-api x11-repo tur-repo
+    termux-am termux-api
     kitty
     zed
     termux-x11
@@ -228,11 +233,6 @@ bash|bash_with_ble) base_packages+=(bash ble.sh) ;;
 termux_bash) ;;
 esac
 pkg_install "${base_packages[@]}"
-
-# Re-read repository configuration added by x11-repo / tur-repo.
-# x11-repo/tur-repo may have (re)written their source lists; keep grimler default.
-use_grimler_mirror
-run_quiet "pkg update after repositories" pkg update
 
 # --------------------------------------------------------------------------
 progress "Installing selected ${de_name} desktop and rendering backend"
