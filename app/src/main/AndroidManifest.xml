@@ -240,6 +240,19 @@
             android:name=".app.TermuxService"
             android:exported="false" />
 
+        <!-- Polls ~/.nativedesk/bridge/*.json and serves Android device APIs
+             (audio routing incl. Bluetooth, Wi-Fi, camera) to desktop apps. -->
+        <service
+            android:name=".app.NativeDeskDeviceBridge"
+            android:exported="false" />
+
+        <activity
+            android:name=".app.NativeDeskPermissionActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
         <service
             android:name=".app.RunCommandService"
             android:exported="true"

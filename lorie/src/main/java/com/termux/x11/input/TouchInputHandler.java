@@ -538,11 +538,13 @@ public class TouchInputHandler {
             return null;
 
         switch(pref.asList().get()) {
-            case "open preferences":
-                return PendingIntent.getActivity(ctx, requestCode, new Intent().setComponent(new ComponentName(ctx.getPackageName(), "com.termux.app.NativeDeskX11PreferencesActivity")) {{
-                    putExtra("key", "value");
-                    setAction(Intent.ACTION_MAIN);
-                }}, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+            case "open preferences": {
+                Intent intent = new Intent();
+                intent.setComponent(new ComponentName(ctx.getPackageName(), "com.termux.app.NativeDeskX11PreferencesActivity"));
+                intent.putExtra("key", "value");
+                intent.setAction(Intent.ACTION_MAIN);
+                return PendingIntent.getActivity(ctx, requestCode, intent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+            }
             case "restart activity": {
                 MainActivity activity = (MainActivity) ctx;
                 return PendingIntent.getActivity(activity, requestCode,

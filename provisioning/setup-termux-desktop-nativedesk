@@ -181,9 +181,28 @@ YAPDESKTOP
     rm -f "$zip"
 }
 
+# Default Termux mirror: grimler.se (the mirror termux-change-repo offers
+# for the main/x11/root repositories). Written directly into the apt sources
+# so provisioning stays non-interactive; other repositories (tur etc.) keep
+# their own mirrors. Safe to run repeatedly: already-grimler sources and
+# unrelated URLs are untouched.
+use_grimler_mirror() {
+    local src
+    for src in "$PREFIX/etc/apt/sources.list" "$PREFIX"/etc/apt/sources.list.d/*.list; do
+        [ -f "$src" ] || continue
+        sed -i \
+            -e 's|https://packages-cf.termux.dev/apt/termux-main|https://grimler.se/termux/termux-main|g' \
+            -e 's|https://packages-cf.termux.dev/apt/termux-x11|https://grimler.se/termux/termux-x11|g' \
+            -e 's|https://packages-cf.termux.dev/apt/termux-root|https://grimler.se/termux/termux-root|g' \
+            "$src" 2>/dev/null || true
+    done
+    log "Using grimler.se as the default Termux mirror."
+}
+
 # --------------------------------------------------------------------------
 progress "Checking native Termux and updating package indexes"
 check_termux
+use_grimler_mirror
 run_quiet "pkg update" pkg update
 
 # --------------------------------------------------------------------------
@@ -196,6 +215,7 @@ base_packages=(
     termux-x11
     proot-distro
     pulseaudio gnome-keyring
+    python pygobject gtk3
     fontconfig freetype
     otf-noto-sans-cjk
     unzip
@@ -210,6 +230,8 @@ esac
 pkg_install "${base_packages[@]}"
 
 # Re-read repository configuration added by x11-repo / tur-repo.
+# x11-repo/tur-repo may have (re)written their source lists; keep grimler default.
+use_grimler_mirror
 run_quiet "pkg update after repositories" pkg update
 
 # --------------------------------------------------------------------------
@@ -313,6 +335,35 @@ if [ -f "$KITTY_DIR/kitty.conf" ]; then
 else
     printf 'include nativedesk-kitty.conf\n' >"$KITTY_DIR/kitty.conf"
 fi
+
+# NativeDesk Settings desktop app (GTK control panel inside the desktop:
+# Termux settings, audio incl. Bluetooth routing via the Android bridge,
+# Wi-Fi, camera, system). Installed unconditionally with the desktop.
+install_desktop_settings() {
+    local src="$NATIVEDESK_ASSET_DIR/nativedesk-settings.py"
+    if [ ! -s "$src" ]; then
+        log "WARNING: NativeDesk Settings app source missing in $NATIVEDESK_ASSET_DIR; skipping."
+        return 0
+    fi
+    cp "$src" "$PREFIX/bin/nativedesk-settings"
+    chmod +x "$PREFIX/bin/nativedesk-settings"
+    mkdir -p "$PREFIX/share/applications"
+    cat >"$PREFIX/share/applications/nativedesk-settings.desktop" <<'SETTINGSOF'
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=NativeDesk Settings
+GenericName=Settings
+Comment=Manage Termux, audio (incl. Bluetooth), Wi-Fi and camera for NativeDesk
+Exec=nativedesk-settings
+Icon=preferences-system
+Terminal=false
+Categories=Settings;System;
+StartupWMClass=nativedesk-settings
+SETTINGSOF
+    log "NativeDesk Settings desktop app installed."
+}
+install_desktop_settings
 
 XFCE_CONFIG="$HOME/.config/xfce4"
 mkdir -p "$XFCE_CONFIG"
@@ -472,6 +523,7 @@ progress "Verifying session"
 command -v kitty >/dev/null 2>&1 || fail "Kitty missing after installation."
 command -v zed >/dev/null 2>&1 || fail "Zed missing after installation."
 command -v yapfast >/dev/null 2>&1 || fail "Yapfast launcher missing after installation."
+command -v nativedesk-settings >/dev/null 2>&1 || fail "NativeDesk Settings app missing after installation."
 if [ ! -x "$PREFIX/var/lib/proot-distro/containers/debian/rootfs/usr/local/bin/yapfast" ]; then
     log "WARNING: Yapfast binary was not downloaded during setup (see warning above); its launcher is installed and will explain how to finish the install."
 fi

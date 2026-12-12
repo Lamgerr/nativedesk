@@ -282,6 +282,7 @@ class NativeDeskSetupActivity : ComponentActivity() {
     }
 
     fun openDesktop() {
+        NativeDeskDeviceBridge.start(applicationContext)
         startDesktop(applicationContext)
         if (tryOpenDisplay()) {
             finish()

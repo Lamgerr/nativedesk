@@ -618,6 +618,14 @@ However, stock Android normally prevents an app from launching fullscreen activi
 
 ---
 
+### Package mirror and desktop settings app
+
+The default Termux package mirror is **grimler.se** (`https://grimler.se/termux/termux-main`, `termux-x11`, `termux-root` — the mirror set `termux-change-repo` offers). Provisioning rewrites the apt sources to grimler before each `pkg update` non-interactively, leaving other repositories (tur etc.) on their own mirrors; the desktop settings app can switch mirrors back and forth and re-run `pkg update`.
+
+NativeDesk ships **NativeDesk Settings**, a minimal GTK desktop app (installed to `$PREFIX/bin/nativedesk-settings` with a desktop entry) for managing the system from inside the desktop: Termux properties (`~/.termux/termux.properties`) and mirror, PulseAudio devices/volume for Linux apps, Android Wi-Fi (real SSID scan/connect through Android, with the system approval dialog — never a fake Ethernet device), Android camera still capture to `~/Pictures/NativeDesk`, battery/storage/permissions, and display settings launch. Android-only operations go through a file-based device bridge (`$HOME/.nativedesk/bridge/*.json`, atomic writes) served by `NativeDeskDeviceBridge` in the Android app.
+
+**Bluetooth audio input:** Termux/PulseAudio has no Bluetooth microphone source to select. Bluetooth SCO/BLE headset microphones therefore appear in the desktop app from the Android bridge (real `AudioDeviceInfo` enumeration), and choosing one routes audio Android-side (`setCommunicationDevice` + Bluetooth SCO start, microphone permission requested in-flow) — this is the supported path for Bluetooth mics in communication apps such as Yapfast. A microphone level test in the same page records from the routed input and reports the measured level, so users can verify Bluetooth audio is actually flowing. Bluetooth A2DP outputs are selectable the same way.
+
 ## Hardware and software scope
 
 ### Supported within native Termux and Android permissions

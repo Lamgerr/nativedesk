@@ -86,6 +86,7 @@ import kotlin.math.roundToInt
 class NativeDeskX11PreferencesActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
         super.onCreate(savedInstanceState); enableEdgeToEdge()
+        NativeDeskDeviceBridge.start(applicationContext)
         val prefs = (applicationContext as LorieApp).getPrefs(this)
         setContent {
             NativeDeskSetupTheme {

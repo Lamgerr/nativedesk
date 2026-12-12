@@ -81,6 +81,7 @@ public final class NativeDeskProvisioner {
         copyAsset(appContext, ASSET_DIRECTORY + "/" + SETUP_SCRIPT_NAME, setupScript);
         copyAsset(appContext, ASSET_DIRECTORY + "/kitty.conf", kittyProfile);
         copyAsset(appContext, ASSET_DIRECTORY + "/setup-termux-desktop-nativedesk", provisioningScript);
+        copyAsset(appContext, ASSET_DIRECTORY + "/nativedesk-settings.py", new File(nativeDeskDirectory, "nativedesk-settings.py"));
         writeFile(profile, generatedProfile == null ? "" : generatedProfile);
         writeFile(packages, generatedPackages == null ? "" : generatedPackages);
         return setupScript;
