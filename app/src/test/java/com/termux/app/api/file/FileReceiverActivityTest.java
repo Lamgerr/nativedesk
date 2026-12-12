@@ -12,7 +12,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 @RunWith(RobolectricTestRunner.class)
-@Config(sdk = {34})
+@Config(sdk = {33})
 public class FileReceiverActivityTest {
 
     @Test
