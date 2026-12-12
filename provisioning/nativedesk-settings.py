@@ -936,7 +936,9 @@ class SettingsWindow(Gtk.Window):
             try:
                 sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
                 sock.settimeout(10)
-                sock.connect(path)
+                # Android LocalServerSocket binds an abstract-namespace socket
+                # named by the full path; Linux clients address it with a NUL.
+                sock.connect("\0" + path)
                 sock.sendall(struct.pack(">I", 1) + b"\x04")  # authenticatorInfo
                 header = b""
                 while len(header) < 4:

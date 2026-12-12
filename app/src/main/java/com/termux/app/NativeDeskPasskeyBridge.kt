@@ -12,7 +12,7 @@ import androidx.credentials.CreatePublicKeyCredentialResponse
 import androidx.credentials.CredentialManager
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.GetPublicKeyCredentialOption
-import androidx.credentials.passkey.GetPublicKeyCredential
+import androidx.credentials.PublicKeyCredential
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
@@ -79,7 +79,7 @@ object NativeDeskPasskeyBridge {
 
     @JvmStatic
     fun isAvailable(context: Context): Boolean =
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && File(socketPath(context)).exists()
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && started.get() && serverSocket != null
 
     private fun runServer() {
         val context = appContext ?: return
@@ -88,7 +88,10 @@ object NativeDeskPasskeyBridge {
         try {
             file.parentFile?.mkdirs()
             if (file.exists()) file.delete()
-            val server = LocalServerSocket(LocalSocketAddress(path, LocalSocketAddress.Namespace.FILESYSTEM))
+            // Android's LocalServerSocket binds an abstract-namespace socket
+            // named by the full path string; Linux clients connect with a
+            // leading NUL (same device/kernel namespace, same app UID).
+            val server = LocalServerSocket(path)
             serverSocket = server
             Log.i(LOG_TAG, "Passkey socket listening at $path")
             val executor = Executors.newCachedThreadPool()
@@ -272,13 +275,13 @@ object NativeDeskPasskeyBridge {
         }
         request.put("userVerification", if (options?.get("uv") == true) "required" else "preferred")
 
-        val option = GetPublicKeyCredentialOption.Builder(request.toString()).build()
+        val option = GetPublicKeyCredentialOption(request.toString())
         val getRequest = GetCredentialRequest.Builder().addCredentialOption(option).build()
         val responseJson: String = try {
             runBlocking {
                 val manager = CredentialManager.create(context)
                 val result = manager.getCredential(context, getRequest)
-                val credential = result.credential as? GetPublicKeyCredential ?: return@runBlocking null
+                val credential = result.credential as? PublicKeyCredential ?: return@runBlocking null
                 credential.authenticationResponseJson
             } ?: return STATUS_OTHER to null
         } catch (e: Exception) {
