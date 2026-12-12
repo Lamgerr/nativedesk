@@ -103,6 +103,16 @@ The upstream IDE choices include VS Code, Geany, NeoVim, all, or skip. NeoVim pr
 
 The upstream shell choices include Zsh with zinit, Bash with ble.sh, custom Bash, and stock Termux Bash. Zsh themes include an upstream theme, Powerlevel10k, and Pure. NativeDesk can ship a curated **Zsh + Pure** profile while preserving Bash, Zsh + Powerlevel10k, Bash + ble.sh, stock Bash, and optional shell frameworks.
 
+### Chosen terminal and shell profile
+
+- **Primary terminal:** Kitty, selected as XFCE’s `TerminalEmulator`.
+- **Kitty rendering:** accelerated when supported, with tested per-device and safe `llvmpipe` fallbacks.
+- **Kitty translucency:** `background_opacity 0.88`, `dynamic_background_opacity`, corrected `background_tint`, readable `text_composition_strategy`; enable `xfwm4` compositing.
+- **Fonts:** `0xProto Nerd Font Mono`, Nerd Font glyphs, Noto Color Emoji, Noto Sans Symbols2, Noto Sans CJK SC; UTF-8; no-tofu `symbol_map`; honest ligature behavior.
+- **Shell:** Zsh.
+- **Prompt:** **Pure**, selected upstream as `pure_zsh`, with zinit; `0xProto` Nerd Font selected.
+- **Existing configuration:** back up and preserve user Kitty and XFCE configuration; NativeDesk Kitty settings are a separate include rather than replacing `kitty.conf`.
+
 The base app must remain minimal. Full shell enhancements, Nerd Fonts, emoji, CJK, symbols, Zsh plugins, Git prompts, completions, and utilities are installed only when selected. Fonts must not cause tofu in Kitty or other terminals. Basic shells and core utilities remain available even in Minimal mode.
 
 ### Apps and utilities

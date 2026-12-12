@@ -56,8 +56,58 @@ if [ ! -s "$PROFILE" ]; then
     exit 1
 fi
 
+log "Installing Kitty + Zsh + Pure as primary terminal"
+pkg install -y kitty zsh
+
+KITTY_DIR="$HOME/.config/kitty"
+KITTY_TEMPLATE="$NATIVEDESK_ASSET_DIR/kitty.conf"
+mkdir -p "$KITTY_DIR"
+
+if [ ! -s "$KITTY_TEMPLATE" ]; then
+    printf '[NativeDesk] Missing Kitty profile: %s\n' "$KITTY_TEMPLATE" >&2
+    exit 1
+fi
+
+cp "$KITTY_TEMPLATE" "$KITTY_DIR/nativedesk-kitty.conf"
+
+if [ -f "$KITTY_DIR/kitty.conf" ]; then
+    cp "$KITTY_DIR/kitty.conf" "$KITTY_DIR/kitty.conf.nativedesk.bak" 2>/dev/null || true
+    if ! grep -q '^include nativedesk-kitty.conf$' "$KITTY_DIR/kitty.conf"; then
+        printf '\ninclude nativedesk-kitty.conf\n' >> "$KITTY_DIR/kitty.conf"
+    fi
+else
+    printf 'include nativedesk-kitty.conf\n' > "$KITTY_DIR/kitty.conf"
+fi
+
 log "Running non-interactive NativeDesk XFCE profile"
 bash "$UPSTREAM/setup-termux-desktop" --local-config "$PROFILE"
+
+# Make Kitty the primary XFCE terminal without removing other terminals.
+XFCE_CONFIG="$HOME/.config/xfce4"
+HELPERS="$XFCE_CONFIG/helpers.rc"
+mkdir -p "$XFCE_CONFIG"
+if [ -f "$HELPERS" ]; then
+    cp "$HELPERS" "$HELPERS.nativedesk.bak" 2>/dev/null || true
+    if grep -q '^TerminalEmulator=' "$HELPERS"; then
+        sed -i 's/^TerminalEmulator=.*/TerminalEmulator=kitty/' "$HELPERS"
+    else
+        printf '\nTerminalEmulator=kitty\n' >> "$HELPERS"
+    fi
+else
+    printf 'TerminalEmulator=kitty\n' > "$HELPERS"
+fi
+
+# Kitty translucency requires XFCE window-manager compositing.
+if command -v xfconf-query >/dev/null 2>&1; then
+    sleep 2
+    xfconf-query -c xfwm4 -p /general/use_compositing -n -t bool -s true 2>/dev/null || \
+        xfconf-query -c xfwm4 -p /general/use_compositing -s true 2>/dev/null || true
+fi
+
+# Require Pure + zinit, not merely any Zsh.
+if command -v zsh >/dev/null 2>&1; then
+    chsh -s "$(command -v zsh)" 2>/dev/null || chsh -s zsh 2>/dev/null || true
+fi
 
 log "Starting X11 + XFCE if Termux:X11 is available"
 if command -v tx11start >/dev/null 2>&1; then

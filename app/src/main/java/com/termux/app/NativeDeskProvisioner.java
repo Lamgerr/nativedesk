@@ -5,7 +5,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
 
-import com.termux.shared.termux.TermuxConstants.TERMUX_SERVICE;
+import com.termux.shared.termux.TermuxConstants.TERMUX_APP.TERMUX_SERVICE;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -18,6 +18,7 @@ public final class NativeDeskProvisioner {
     private static final String ASSET_DIRECTORY = "nativedesk";
     private static final String SETUP_SCRIPT_NAME = "setup-nativedesk.sh";
     private static final String PROFILE_NAME = "nativedesk-minimal.conf";
+    private static final String KITTY_PROFILE_NAME = "kitty.conf";
     private static final String MARKER_NAME = ".nativedesk-provisioned";
 
     private NativeDeskProvisioner() {}
@@ -44,8 +45,10 @@ public final class NativeDeskProvisioner {
 
             File setupScript = new File(nativeDeskDirectory, SETUP_SCRIPT_NAME);
             File profile = new File(nativeDeskDirectory, PROFILE_NAME);
+            File kittyProfile = new File(nativeDeskDirectory, KITTY_PROFILE_NAME);
             copyAsset(appContext, ASSET_DIRECTORY + "/" + SETUP_SCRIPT_NAME, setupScript);
             copyAsset(appContext, ASSET_DIRECTORY + "/" + PROFILE_NAME, profile);
+            copyAsset(appContext, ASSET_DIRECTORY + "/" + KITTY_PROFILE_NAME, kittyProfile);
         } catch (IOException exception) {
             android.util.Log.e("NativeDesk", "Failed to copy provisioning assets", exception);
             return false;
