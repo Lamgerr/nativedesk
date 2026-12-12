@@ -12,6 +12,11 @@ export PATH="$PREFIX/bin:$PATH"
 export DISPLAY="${DISPLAY:-:0}"
 export LITE=1
 export NON_INTERACTIVE=1
+export DEBIAN_FRONTEND=noninteractive
+export APT_LISTCHANGES_FRONTEND=none
+export NEEDRESTART_MODE=a
+export TERM="${TERM:-dumb}"
+export GIT_TERMINAL_PROMPT=0
 export NATIVEDESK_ASSET_DIR="${NATIVEDESK_ASSET_DIR:-$HOME/.nativedesk}"
 export NATIVEDESK_PACKAGES_FILE="${NATIVEDESK_PACKAGES_FILE:-$NATIVEDESK_ASSET_DIR/packages.list}"
 export NATIVEDESK_LOG="${NATIVEDESK_LOG:-$HOME/.nativedesk/setup.log}"
@@ -40,7 +45,7 @@ mkdir -p "$NATIVEDESK_ASSET_DIR" "$TMPDIR" "$HOME/.config/kitty" "$HOME/.local/b
 : >"$NATIVEDESK_LOG"
 
 ND_STAGE=0
-ND_TOTAL=9
+ND_TOTAL=11
 progress() {
     ND_STAGE=$((ND_STAGE + 1))
     printf '[ND_PROGRESS] %s/%s %s\n' "$ND_STAGE" "$ND_TOTAL" "$1"
@@ -50,15 +55,36 @@ fail() { printf '[NativeDesk::ERROR] %s\n' "$*" >&2; exit 1; }
 
 run_quiet() {
     local label="$1"
+    local status
     shift
-    if ! "$@" >>"$NATIVEDESK_LOG" 2>&1; then
+    log "Starting: $label"
+    if "$@" </dev/null 2>&1 | tee -a "$NATIVEDESK_LOG"; then
+        log "Completed: $label"
+    else
+        status=$?
         printf '[NativeDesk::ERROR] %s failed; last output:\n' "$label" >&2
         tail -n 35 "$NATIVEDESK_LOG" >&2 || true
-        return 1
+        return "$status"
     fi
 }
 
-pkg_install() { run_quiet "pkg install $*" pkg install -y "$@"; }
+run_optional() {
+    local label="$1"
+    local status
+    shift
+    log "Starting: $label"
+    if "$@" </dev/null 2>&1 | tee -a "$NATIVEDESK_LOG"; then
+        log "Completed: $label"
+    else
+        status=$?
+        log "WARNING: $label failed with exit code $status; continuing because this step is optional."
+        return "$status"
+    fi
+}
+
+pkg_install() {
+    run_quiet "Install packages: $*" pkg install -y "$@"
+}
 
 check_termux() {
     [ -f /system/build.prop ] || fail "NativeDesk requires native Android Termux."
@@ -149,25 +175,26 @@ YAPDESKTOP
     fi
     if [ ! -f "$rootfs/usr/bin/bash" ]; then
         log "Installing minimal Debian container for Yapfast..."
-        proot-distro install debian >>"$NATIVEDESK_LOG" 2>&1 || {
+        if ! run_optional "Install optional Debian app container" proot-distro install debian; then
             log "WARNING: Debian container install failed; see $NATIVEDESK_LOG. Yapfast launcher installed without the app."
             return 0
-        }
+        fi
     fi
     mkdir -p "$(dirname "$dest")"
     # Runtime libraries for the glibc binary inside Debian (best effort).
-    proot-distro login debian --shared-tmp -- bash -c 'export DEBIAN_FRONTEND=noninteractive; apt-get update -qq && apt-get install -y -qq --no-install-recommends ca-certificates dbus gnome-keyring libx11-6 libxcb1 libxkbcommon0 libwayland-client0 libwayland-cursor0 libegl1 libgl1 libasound2 libpulse0' >>"$NATIVEDESK_LOG" 2>&1 || \
-        log "WARNING: some Yapfast runtime libraries could not be installed; see $NATIVEDESK_LOG."
+    run_optional "Install Yapfast runtime libraries" \
+        proot-distro login debian --shared-tmp -- bash -c 'export DEBIAN_FRONTEND=noninteractive; apt-get update -qq && apt-get install -y -qq --no-install-recommends ca-certificates dbus gnome-keyring libx11-6 libxcb1 libxkbcommon0 libwayland-client0 libwayland-cursor0 libegl1 libgl1 libasound2 libpulse0' || true
     local zip="$TMPDIR/yapfast-aarch64.zip"
     rm -f "$zip"
     if [ -n "${YAPFAST_BINARY_URL:-}" ]; then
-        curl -fLsS -o "$zip" "$YAPFAST_BINARY_URL" >>"$NATIVEDESK_LOG" 2>&1 || true
+        run_optional "Download Yapfast binary" curl -fL --show-error --progress-bar -o "$zip" "$YAPFAST_BINARY_URL" || true
     else
-        curl -fLsS -o "$zip" "https://github.com/Lamgerr/yapfast/releases/download/termux-aarch64/yapfast-aarch64.zip" >>"$NATIVEDESK_LOG" 2>&1 || true
+        run_optional "Download Yapfast binary" curl -fL --show-error --progress-bar -o "$zip" "https://github.com/Lamgerr/yapfast/releases/download/termux-aarch64/yapfast-aarch64.zip" || true
         if [ ! -s "$zip" ] && [ -n "${YAPFAST_GITHUB_TOKEN:-${GITHUB_TOKEN:-}}" ]; then
             local token="${YAPFAST_GITHUB_TOKEN:-$GITHUB_TOKEN}"
-            curl -fLsS -H "Authorization: Bearer $token" -H "Accept: application/vnd.github+json" -o "$zip" \
-                "https://api.github.com/repos/Lamgerr/yapfast/actions/artifacts/15980536450/zip" >>"$NATIVEDESK_LOG" 2>&1 || true
+            run_optional "Download Yapfast workflow artifact" curl -fL --show-error --progress-bar \
+                -H "Authorization: Bearer $token" -H "Accept: application/vnd.github+json" -o "$zip" \
+                "https://api.github.com/repos/Lamgerr/yapfast/actions/artifacts/15980536450/zip" || true
         fi
     fi
     if [ -s "$zip" ] && unzip -p "$zip" yapfast >"$dest.tmp" 2>>"$NATIVEDESK_LOG"; then
@@ -200,18 +227,18 @@ use_grimler_mirror() {
 }
 
 # --------------------------------------------------------------------------
-progress "Checking native Termux and updating package indexes"
+progress "Checking Termux and refreshing package indexes"
 check_termux
 use_grimler_mirror
 run_quiet "pkg update" pkg update
 
-# --------------------------------------------------------------------------
-progress "Installing minimal base system, display, audio, and keyring"
+progress "Enabling X11 and TUR package repositories"
 repository_packages=(x11-repo tur-repo)
 pkg_install "${repository_packages[@]}"
 use_grimler_mirror
 run_quiet "pkg update after repositories" pkg update
 
+progress "Installing minimal base system, display, audio, and keyring"
 base_packages=(
     git curl wget jq tar xz-utils gzip libpopt file
     termux-am termux-api
@@ -298,6 +325,10 @@ if [ -s "$NATIVEDESK_PACKAGES_FILE" ]; then
 fi
 if ((${#extra_packages[@]} > 0)); then pkg_install "${extra_packages[@]}"; fi
 
+progress "Synchronizing packages and shared libraries"
+run_quiet "Upgrade all installed packages without prompts" \
+    apt-get -o Dpkg::Options::=--force-confold dist-upgrade -y
+
 # --------------------------------------------------------------------------
 progress "Installing mandatory Zed + Yapfast"
 # Zed is in the base package set above, so it is installed even when the
@@ -311,16 +342,18 @@ mkdir -p "$FONT_DIR"
 
 # Small, pinned-style fallbacks for Nerd Font, emoji, symbols, CJK. Failures are non-fatal only if equivalent system fonts exist.
 if ! find "$FONT_DIR" "$PREFIX/share/fonts" -iname '*0xProto*' -print -quit 2>/dev/null | grep -q .; then
-    if [ -s "$TMPDIR/0xProto.zip" ] || curl -fLsS -o "$TMPDIR/0xProto.zip" https://github.com/ryanoasis/nerd-fonts/releases/latest/download/0xProto.zip; then
+    if [ -s "$TMPDIR/0xProto.zip" ] || run_optional "Download 0xProto font" curl -fL --show-error --progress-bar -o "$TMPDIR/0xProto.zip" https://github.com/ryanoasis/nerd-fonts/releases/latest/download/0xProto.zip; then
         mkdir -p "$FONT_DIR/0xProtoNerdFont"
         unzip -oq "$TMPDIR/0xProto.zip" -d "$FONT_DIR/0xProtoNerdFont" >>"$NATIVEDESK_LOG" 2>&1 || true
+    else
+        log "WARNING: 0xProto font download failed; continuing with installed system fonts."
     fi
 fi
 if [ ! -f "$FONT_DIR/NotoColorEmoji.ttf" ]; then
-    curl -fLsS -o "$FONT_DIR/NotoColorEmoji.ttf" https://raw.githubusercontent.com/googlefonts/noto-emoji/main/fonts/NotoColorEmoji.ttf || true
+    run_optional "Download Noto Color Emoji font" curl -fL --show-error --progress-bar -o "$FONT_DIR/NotoColorEmoji.ttf" https://raw.githubusercontent.com/googlefonts/noto-emoji/main/fonts/NotoColorEmoji.ttf || true
 fi
 if [ ! -f "$FONT_DIR/NotoSansSymbols2-Regular.ttf" ]; then
-    curl -fLsS -o "$FONT_DIR/NotoSansSymbols2-Regular.ttf" https://raw.githubusercontent.com/googlefonts/noto-fonts/main/hinted/ttf/NotoSansSymbols2/NotoSansSymbols2-Regular.ttf || true
+    run_optional "Download Noto Symbols font" curl -fL --show-error --progress-bar -o "$FONT_DIR/NotoSansSymbols2-Regular.ttf" https://raw.githubusercontent.com/googlefonts/noto-fonts/main/hinted/ttf/NotoSansSymbols2/NotoSansSymbols2-Regular.ttf || true
 fi
 fc-cache -f "$FONT_DIR" >>"$NATIVEDESK_LOG" 2>&1 || true
 
