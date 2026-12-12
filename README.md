@@ -10,7 +10,7 @@
 
 <p align="center">
   <a href="https://github.com/Lamgerr/nativedesk/actions/workflows/build.yml"><img src="https://github.com/Lamgerr/nativedesk/actions/workflows/build.yml/badge.svg" alt="Build status"></a>
-  <a href="https://github.com/Lamgerr/nativedesk/releases/latest"><img src="https://img.shields.io/github/v/release/Lamgerr/nativedesk?label=release" alt="Latest release"></a>
+  <a href="https://github.com/Lamgerr/nativedesk/releases"><img src="https://img.shields.io/github/v/release/Lamgerr/nativedesk?label=release" alt="Latest release"></a>
   <img src="https://img.shields.io/badge/Android-8.0%2B-brightgreen" alt="Android 8.0+">
   <a href="LICENSE.md"><img src="https://img.shields.io/badge/License-GPLv3-blue" alt="License: GPLv3"></a>
 </p>
