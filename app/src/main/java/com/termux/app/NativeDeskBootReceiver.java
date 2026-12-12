@@ -17,6 +17,8 @@ public class NativeDeskBootReceiver extends BroadcastReceiver {
         boolean provisioned = new File(new File(appContext.getFilesDir(), "home"), ".nativedesk-provisioned").isFile();
 
         if (startOnBoot && provisioned) {
+            // Background start only: no terminal UI at device boot. The X11
+            // display activity is opened when the user launches NativeDesk.
             NativeDeskSetupKt.startDesktop(appContext);
         }
     }

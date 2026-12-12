@@ -606,6 +606,8 @@ On every launch:
 10. Enter fullscreen display or the first-run wizard.
 11. Show a recovery screen if a required component fails.
 
+**Launch target (decided):** launching NativeDesk never opens the Android Termux terminal (`TermuxActivity`) by default and never creates a default terminal session at boot. The launcher activity is a router: setup on first run, then the black boot animation, then the X11 display activity (`com.termux.x11.MainActivity`, merged in-app). The desktop is started with the background `APP_SHELL` runner (no terminal session, no terminal UI). The terminal is accessed inside the desktop as usual — Kitty is the primary terminal installed by provisioning. `TermuxActivity` remains only as an explicit recovery action (home screen button, "new session" shortcuts) and internal parent for Help/Settings; the foreground notification also routes through the launcher router to the display. If the user chose "Do not start display" during setup, or the display cannot be opened, the router shows a home screen with explicit **Open desktop / Open terminal / Settings** actions instead of silently showing a terminal.
+
 A stale X11 socket, renderer socket, dead process, incomplete package installation, lost rendering server, or interrupted first run must be detected and repaired automatically where safe.
 
 ### Next boot

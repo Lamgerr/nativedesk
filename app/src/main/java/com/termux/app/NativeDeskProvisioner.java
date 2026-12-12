@@ -93,6 +93,20 @@ public final class NativeDeskProvisioner {
     }
 
     public static boolean runTermuxCommand(Context context, String command, String workingDirectory, String sessionName) {
+        return runTermuxCommand(context, command, workingDirectory, sessionName, false);
+    }
+
+    /**
+     * Runs a command through TermuxService.
+     *
+     * <p>With {@code background=true} the command uses the APP_SHELL runner: it
+     * creates no terminal session and never opens {@code TermuxActivity}. This is
+     * how the desktop is started on app launch — the user sees the X11 display,
+     * with Kitty inside the desktop as the terminal, not the Android Termux
+     * terminal. With {@code background=false} (legacy provisioning from an
+     * explicitly opened terminal) the command runs as a terminal session.
+     */
+    public static boolean runTermuxCommand(Context context, String command, String workingDirectory, String sessionName, boolean background) {
         if (context == null || command == null || command.isEmpty()) return false;
 
         Context appContext = context.getApplicationContext();
@@ -104,7 +118,12 @@ public final class NativeDeskProvisioner {
         intent.setData(Uri.fromFile(bash));
         intent.putExtra(TERMUX_SERVICE.EXTRA_ARGUMENTS, new String[]{"-lc", command});
         intent.putExtra(TERMUX_SERVICE.EXTRA_WORKDIR, workingDirectory == null ? appContext.getFilesDir().getAbsolutePath() : workingDirectory);
-        intent.putExtra(TERMUX_SERVICE.EXTRA_BACKGROUND, false);
+        intent.putExtra(TERMUX_SERVICE.EXTRA_BACKGROUND, background);
+        if (background) {
+            // TermuxService reads this extra as a String; the constants are ints.
+            intent.putExtra(TERMUX_SERVICE.EXTRA_SESSION_ACTION,
+                String.valueOf(TERMUX_SERVICE.VALUE_EXTRA_SESSION_ACTION_SWITCH_TO_NEW_SESSION_AND_DONT_OPEN_ACTIVITY));
+        }
         intent.putExtra(TERMUX_SERVICE.EXTRA_SHELL_NAME, sessionName == null ? "NativeDesk" : sessionName);
         intent.putExtra(TERMUX_SERVICE.EXTRA_COMMAND_LABEL, sessionName == null ? "NativeDesk" : sessionName);
         intent.putExtra(TERMUX_SERVICE.EXTRA_COMMAND_DESCRIPTION, "NativeDesk native Termux provisioning");

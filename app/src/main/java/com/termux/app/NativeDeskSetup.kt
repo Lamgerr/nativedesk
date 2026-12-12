@@ -2,8 +2,10 @@ package com.termux.app
 
 import android.Manifest
 import android.app.ActivityManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
@@ -237,17 +239,95 @@ private fun preflightQuestions(answers: Map<String, List<String>>, rec: Recommen
 
 // Device recommendations are computed once before the preflight flow begins.
 
+/**
+ * Launcher entry point. Routing on every launch:
+ *  - bootstrap missing -> extract it first (this used to happen only inside
+ *    TermuxActivity, which the user must no longer land in by default);
+ *  - not provisioned -> first-run setup;
+ *  - provisioned -> boot animation, then the X11 display. The Android Termux
+ *    terminal (TermuxActivity) is never opened by default; the terminal is
+ *    Kitty inside the desktop. TermuxActivity stays reachable only as an
+ *    explicit recovery action from the home screen and the "new session"
+ *    launcher shortcuts;
+ *  - provisioned but the user chose "Do not start display", or the display
+ *    activity could not be opened -> home screen with explicit actions.
+ */
 class NativeDeskSetupActivity : ComponentActivity() {
+    private var screen by mutableStateOf("loading")
+    private var homeMessage by mutableStateOf("Your desktop is ready. Open it to use Kitty and your apps inside the display.")
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState); enableEdgeToEdge()
-        val alreadyProvisioned = File(File(filesDir, "home"), ".nativedesk-provisioned").isFile
-        setContent { NativeDeskSetupTheme { if (alreadyProvisioned) NativeDeskBootScreen(onFinished = ::openDesktop) else NativeDeskSetupScreen(onOpenDesktop = ::openDesktop) } }
+        setContent {
+            NativeDeskSetupTheme {
+                when (screen) {
+                    "setup" -> NativeDeskSetupScreen(onOpenDesktop = ::openDesktop)
+                    "boot" -> NativeDeskBootScreen(onFinished = ::openDesktop)
+                    "home" -> NativeDeskHomeScreen(homeMessage, onOpenDesktop = ::openDesktop, onOpenTerminal = ::openTerminalRecovery, onOpenSettings = ::openSettings)
+                    else -> NativeDeskLoadingScreen()
+                }
+            }
+        }
+        if (File(File(filesDir, "usr"), "bin/bash").isFile) routeInitial() else TermuxInstaller.setupBootstrapIfNeeded(this) { routeInitial() }
     }
-    fun openDesktop() { startDesktop(applicationContext); startActivity(Intent(this, TermuxActivity::class.java)); finish() }
+
+    private fun routeInitial() {
+        val provisioned = File(File(filesDir, "home"), ".nativedesk-provisioned").isFile
+        val startOnApp = getSharedPreferences("nativedesk-preflight", Context.MODE_PRIVATE).getBoolean("startOnApp", true)
+        screen = when {
+            !provisioned -> "setup"
+            !startOnApp -> "home"
+            else -> "boot"
+        }
+    }
+
+    fun openDesktop() {
+        startDesktop(applicationContext)
+        if (tryOpenDisplay()) {
+            finish()
+        } else {
+            homeMessage = "The desktop display couldn't be opened yet. You can retry, or open a terminal for recovery. Normally you will use the terminal inside the desktop (Kitty)."
+            screen = "home"
+        }
+    }
+
+    /** Opens the X11 display activity: the merged in-app one first, then a standalone Termux:X11 install if present. */
+    private fun tryOpenDisplay(): Boolean {
+        val candidates = listOf(
+            packageName to "com.termux.x11.MainActivity",
+            "com.termux.x11" to "com.termux.x11.MainActivity",
+        )
+        for ((pkg, cls) in candidates.distinct()) {
+            try {
+                packageManager.getActivityInfo(ComponentName(pkg, cls), 0)
+            } catch (e: PackageManager.NameNotFoundException) {
+                continue
+            }
+            try {
+                startActivity(Intent().setComponent(ComponentName(pkg, cls)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                return true
+            } catch (e: Exception) {
+                continue
+            }
+        }
+        return false
+    }
+
+    /** Explicit recovery action only — never used on the default launch path. */
+    private fun openTerminalRecovery() {
+        startActivity(Intent(this, TermuxActivity::class.java))
+        finish()
+    }
+
+    private fun openSettings() {
+        startActivity(Intent().setComponent(ComponentName(this, "com.termux.app.activities.SettingsActivity")))
+    }
 }
 
 fun startDesktop(context: Context) {
-    NativeDeskProvisioner.runTermuxCommand(context, "DISPLAY=\"\${DISPLAY:-:0}\"; export DISPLAY; if command -v tx11start >/dev/null 2>&1; then tx11start; fi", File(context.filesDir, "home").absolutePath, "NativeDesk desktop")
+    // Background (APP_SHELL) runner: starts the X server and desktop without
+    // creating a terminal session or opening TermuxActivity.
+    NativeDeskProvisioner.runTermuxCommand(context, "DISPLAY=\"\${DISPLAY:-:0}\"; export DISPLAY; if command -v tx11start >/dev/null 2>&1; then tx11start; fi", File(context.filesDir, "home").absolutePath, "NativeDesk desktop", true)
 }
 
 @Composable fun NativeDeskSetupTheme(content: @Composable () -> Unit) {
@@ -359,6 +439,35 @@ private fun recommendedLabel(question: Question, recommendedValue: String): Stri
 @Composable private fun Dock(step: Int, total: Int, editing: Boolean, tokens: NativeDeskTokens, back: () -> Unit, next: () -> Unit, label: String) { Box(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 12.dp).systemBarsPadding(), contentAlignment = Alignment.Center) { Row(Modifier.widthIn(max = 416.dp).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) { if (step >= 0) IconButton(back, Modifier.size(64.dp).clip(CircleShape).background(tokens.card)) { Icon(imageVector = Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", modifier = Modifier.size(28.dp), tint = tokens.text) }; Button(next, Modifier.weight(1f).height(64.dp), shape = RoundedCornerShape(32.dp), colors = ButtonDefaults.buttonColors(tokens.pri, tokens.onPri), contentPadding = PaddingValues(0.dp)) { Text(label, style = TextStyle(fontFamily = Poppins, fontSize = 17.sp, fontWeight = FontWeight.Medium), maxLines = 1, overflow = TextOverflow.Ellipsis) } } } }
 
 @Composable private fun FullScreenInstallation(title: String, lines: List<ConsoleLine>, progress: Float, tokens: NativeDeskTokens, timeLeft: Int, timeLeftLabel: String? = null) { val animated by animateFloatAsState(progress.coerceIn(0f, 1f), label = "progress"); val scroll = rememberScrollState(); LaunchedEffect(lines.size) { scroll.animateScrollTo(Int.MAX_VALUE) }; Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) { Row(Modifier.padding(top = 44.dp, start = 8.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(20.dp)) { NativeDeskLogo(68.dp); Text(title, style = TextStyle(fontFamily = Poppins, fontSize = 34.sp, fontWeight = FontWeight.Medium, lineHeight = 37.sp), color = tokens.text) }; Spacer(Modifier.height(28.dp)); Box(Modifier.fillMaxWidth().height(300.dp).clip(RoundedCornerShape(28.dp)).background(Color(0xFF0A1018)).padding(horizontal = 22.dp, vertical = 20.dp)) { Column(Modifier.fillMaxSize().verticalScroll(scroll)) { lines.forEach { Text(it.text, style = TextStyle(fontFamily = JetBrainsMono, fontSize = 12.5.sp, lineHeight = 21.875.sp), color = if (it.style == ConsoleStyle.Error) Color(0xFFFF8A8A) else if (it.style == ConsoleStyle.Primary || it.style == ConsoleStyle.Ok) tokens.consolePri else tokens.consoleText) }; Text("▌", style = TextStyle(fontFamily = JetBrainsMono, fontSize = 12.5.sp), color = tokens.consolePri) } }; Column(Modifier.padding(start = 8.dp, end = 8.dp, top = 28.dp)) { Row(Modifier.fillMaxWidth().padding(bottom = 14.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Bottom) { Text("${(progress * 100).toInt().coerceIn(0, 100)}%", style = TextStyle(fontFamily = Poppins, fontSize = 34.sp, fontWeight = FontWeight.Medium, lineHeight = 34.sp), color = tokens.text); Text(timeLeftLabel ?: formatTimeLeft(timeLeft, progress), style = TextStyle(fontFamily = Poppins, fontSize = 15.sp), color = tokens.t2) }; LinearProgressIndicator({ animated }, Modifier.fillMaxWidth().height(12.dp).clip(RoundedCornerShape(6.dp)), tokens.pri, tokens.hi) } } }
+
+@Composable private fun NativeDeskLoadingScreen() {
+    Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            NativeDeskLogo(88.dp)
+            Spacer(Modifier.height(24.dp))
+            Text("Preparing NativeDesk…", style = TextStyle(fontFamily = Poppins, fontSize = 17.sp, fontWeight = FontWeight.Medium), color = Color.White)
+        }
+    }
+}
+
+@Composable private fun NativeDeskHomeScreen(message: String, onOpenDesktop: () -> Unit, onOpenTerminal: () -> Unit, onOpenSettings: () -> Unit) {
+    val tokens = if (isSystemInDarkTheme()) DarkTokens else LightTokens
+    Column(Modifier.fillMaxSize().background(tokens.bg).padding(horizontal = 16.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+        NativeDeskLogo(104.dp)
+        Spacer(Modifier.height(28.dp))
+        Text("NativeDesk", style = TextStyle(fontFamily = Poppins, fontSize = 34.sp, fontWeight = FontWeight.Medium), color = tokens.text)
+        Spacer(Modifier.height(12.dp))
+        Text(message, Modifier.widthIn(max = 416.dp), style = TextStyle(fontFamily = Poppins, fontSize = 15.sp, lineHeight = 22.sp), color = tokens.t2, textAlign = TextAlign.Center)
+        Spacer(Modifier.height(32.dp))
+        Column(Modifier.widthIn(max = 416.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Button(onOpenDesktop, Modifier.fillMaxWidth().height(64.dp), shape = RoundedCornerShape(32.dp), colors = ButtonDefaults.buttonColors(tokens.pri, tokens.onPri)) { Text("Open desktop", style = TextStyle(fontFamily = Poppins, fontSize = 17.sp, fontWeight = FontWeight.Medium)) }
+            Button(onOpenTerminal, Modifier.fillMaxWidth().height(64.dp), shape = RoundedCornerShape(32.dp), colors = ButtonDefaults.buttonColors(tokens.card, tokens.text)) { Text("Open terminal", style = TextStyle(fontFamily = Poppins, fontSize = 17.sp, fontWeight = FontWeight.Medium)) }
+            Button(onOpenSettings, Modifier.fillMaxWidth().height(64.dp), shape = RoundedCornerShape(32.dp), colors = ButtonDefaults.buttonColors(tokens.card, tokens.text)) { Text("Settings", style = TextStyle(fontFamily = Poppins, fontSize = 17.sp, fontWeight = FontWeight.Medium)) }
+        }
+        Spacer(Modifier.height(20.dp))
+        Text("Tip: inside the desktop, open Kitty for a terminal.", style = TextStyle(fontFamily = Poppins, fontSize = 14.sp), color = tokens.t2, textAlign = TextAlign.Center)
+    }
+}
 
 @Composable fun NativeDeskBootScreen(onFinished: () -> Unit) {
     val context = LocalContext.current

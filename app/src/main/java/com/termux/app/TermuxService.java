@@ -782,8 +782,12 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
     private Notification buildNotification() {
         Resources res = getResources();
 
-        // Set pending intent to be launched when notification is clicked
-        Intent notificationIntent = TermuxActivity.newInstance(this);
+        // Set pending intent to be launched when notification is clicked.
+        // Goes through the NativeDesk launcher router (boot screen, then the
+        // X11 display), not TermuxActivity: the default terminal is not shown
+        // on launch; the terminal lives inside the desktop (Kitty).
+        Intent notificationIntent = new Intent(this, NativeDeskSetupActivity.class);
+        notificationIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         PendingIntent contentIntent = PendingIntent.getActivity(this, 0, notificationIntent, 0);
 
 

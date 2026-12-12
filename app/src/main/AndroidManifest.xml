@@ -52,6 +52,9 @@
         android:theme="@style/Theme.TermuxApp.DayNight.DarkActionBar"
         tools:targetApi="m">
 
+        <!-- Recovery/internal terminal only: intentionally no LAUNCHER intent-filter.
+             Normal app launches go to NativeDeskSetupActivity, which opens the X11
+             display; the terminal inside the desktop is Kitty. -->
         <activity
             android:name=".app.TermuxActivity"
             android:exported="true"
@@ -90,7 +93,7 @@
         <activity-alias
             android:name=".HomeActivity"
             android:exported="true"
-            android:targetActivity=".app.TermuxActivity">
+            android:targetActivity=".app.NativeDeskSetupActivity">
 
             <!-- Launch activity automatically on boot on Android Things devices -->
             <intent-filter>
