@@ -15,12 +15,11 @@
         tools:ignore="DataExtractionRules,GoogleAppIndexingWarning">
         <activity
             android:name=".MainActivity"
-            android:taskAffinity=".MainActivity"
             android:icon="@mipmap/lorie_ic_launcher"
             android:roundIcon="@mipmap/lorie_ic_launcher_round"
             android:label="@string/lorie_app_name"
             android:theme="@style/LorieAppTheme"
-            android:launchMode="singleInstance"
+            android:launchMode="singleTask"
             android:supportsPictureInPicture="true"
             android:configChanges="fontScale|orientation|screenSize|keyboard|keyboardHidden|layoutDirection|locale|mcc|mnc|navigation|screenLayout|touchscreen|uiMode|smallestScreenSize|density"
             android:resizeableActivity="true"
@@ -35,21 +34,9 @@
             <meta-data android:name="android.app.shortcuts" android:resource="@xml/lorie_shortcuts" />
         </activity>
         <activity
-            android:name=".MainActivity$MainActivityTagged"
-            android:taskAffinity=""
-            android:theme="@style/LorieAppTheme"
-            android:documentLaunchMode="intoExisting"
-            android:supportsPictureInPicture="true"
-            android:autoRemoveFromRecents="true"
-            android:configChanges="fontScale|orientation|screenSize|keyboard|keyboardHidden|layoutDirection|locale|mcc|mnc|navigation|screenLayout|touchscreen|uiMode|smallestScreenSize|density"
-            android:resizeableActivity="true"
-            android:windowSoftInputMode="stateHidden|adjustNothing"
-            android:exported="false" />
-        <activity
             android:theme="@style/Theme.AppCompat.DayNight"
             android:excludeFromRecents="true"
             android:name=".LoriePreferences"
-            android:taskAffinity=".LoriePreferences"
             android:supportsPictureInPicture="false"
             android:resizeableActivity="true"
             android:exported="true">

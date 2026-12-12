@@ -1,0 +1,190 @@
+#!/data/data/com.termux/files/usr/bin/sh
+# NativeDesk display launcher. Installed to $PREFIX/bin/tx11start and refreshed
+# by the app on every launch, so fixes do not depend on re-running setup.
+set -u
+
+export HOME="${HOME:-/data/data/com.termux/files/home}"
+export PREFIX="${PREFIX:-/data/data/com.termux/files/usr}"
+export TMPDIR="${TMPDIR:-$PREFIX/tmp}"
+export PATH="$PREFIX/bin:$HOME/.local/bin:$PATH"
+
+CONFIG="$HOME/.nativedesk/nativedesk-minimal.conf"
+if [ -f "$CONFIG" ]; then
+    # shellcheck disable=SC1090
+    . "$CONFIG"
+fi
+
+display_number=0
+de_startup="${de_startup:-startxfce4}"
+termux_hw_answer="${termux_hw_answer:-virgl_angle}"
+enable_hw_acc="${enable_hw_acc:-y}"
+
+export DISPLAY=":$display_number"
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-$TMPDIR}"
+mkdir -p "$XDG_RUNTIME_DIR" "$TMPDIR/.X11-unix" "$HOME/.nativedesk" 2>/dev/null || true
+
+LOG="$HOME/.nativedesk/desktop.log"
+exec >>"$LOG" 2>&1
+printf '\n[%s] NativeDesk display %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$DISPLAY"
+
+display_suffix="${DISPLAY#:}"
+display_suffix="${display_suffix%%.*}"
+X_SOCKET="$TMPDIR/.X11-unix/X$display_suffix"
+X_LOCK="$TMPDIR/.X$display_suffix-lock"
+
+# One launcher at a time. A stale lock is reclaimed when its owner is gone.
+LOCKDIR="$TMPDIR/nativedesk-tx11start.lock"
+if ! mkdir "$LOCKDIR" 2>/dev/null; then
+    lock_owner="$(cat "$LOCKDIR/pid" 2>/dev/null || true)"
+    if [ -n "$lock_owner" ] && kill -0 "$lock_owner" 2>/dev/null; then
+        echo "Another tx11start is already running (pid $lock_owner)"
+        exit 0
+    fi
+    rm -rf "$LOCKDIR" 2>/dev/null || true
+    mkdir "$LOCKDIR" 2>/dev/null || { echo "Could not acquire the NativeDesk startup lock"; exit 1; }
+fi
+printf '%s\n' "$$" >"$LOCKDIR/pid"
+
+PIDFILE="$TMPDIR/nativedesk-desktop.pid"
+DESKTOP_PID=""
+cleanup() {
+    rm -rf "$LOCKDIR" 2>/dev/null || true
+    if [ -n "$DESKTOP_PID" ] && [ -f "$PIDFILE" ] && [ "$(cat "$PIDFILE" 2>/dev/null || true)" = "$DESKTOP_PID" ]; then
+        rm -f "$PIDFILE" 2>/dev/null || true
+    fi
+}
+on_signal() {
+    if [ -n "$DESKTOP_PID" ]; then
+        kill "$DESKTOP_PID" 2>/dev/null || true
+    fi
+    cleanup
+    exit 143
+}
+trap cleanup EXIT
+trap on_signal INT TERM
+
+# True only when the existing X server actually answers, so a stale socket or
+# lock left by a killed session is cleaned up instead of blocking startup.
+server_alive() {
+    if [ -f "$X_LOCK" ]; then
+        lock_pid="$(head -n 1 "$X_LOCK" 2>/dev/null | tr -d ' ' || true)"
+        if [ -n "$lock_pid" ] && kill -0 "$lock_pid" 2>/dev/null; then
+            return 0
+        fi
+    fi
+    if [ -S "$X_SOCKET" ]; then
+        if ! command -v xrdb >/dev/null 2>&1; then
+            # No probe available; trust a socket that still exists rather than
+            # killing a live X server and starting a second one.
+            return 0
+        fi
+        if xrdb -display "$DISPLAY" -query >/dev/null 2>&1; then
+            return 0
+        fi
+    fi
+    return 1
+}
+
+if [ -S "$X_SOCKET" ] && server_alive; then
+    echo "Using the X server already running on $DISPLAY"
+    x_server_reused=1
+else
+    x_server_reused=0
+    rm -f "$X_LOCK" "$X_SOCKET" 2>/dev/null || true
+    echo "Starting termux-x11 $DISPLAY"
+    termux-x11 "$DISPLAY" &
+    x11_pid=$!
+    i=0
+    while [ "$i" -lt 50 ]; do
+        [ -S "$X_SOCKET" ] && break
+        if ! kill -0 "$x11_pid" 2>/dev/null; then
+            echo "termux-x11 exited before creating $X_SOCKET"
+            break
+        fi
+        i=$((i + 1))
+        sleep 0.1
+    done
+fi
+
+if [ ! -S "$X_SOCKET" ]; then
+    echo "ERROR: X server socket $X_SOCKET is not available; see $LOG"
+    exit 1
+fi
+
+if [ "${NATIVEDESK_NO_ACTIVITY:-0}" != 1 ]; then
+    # Only the in-app display activity; a standalone Termux:X11 package would
+    # create a second display/task.
+    am start --user 0 -n com.termux/com.termux.x11.MainActivity >/dev/null 2>&1 || true
+fi
+
+if [ -f "$PIDFILE" ]; then
+    old_pid="$(cat "$PIDFILE" 2>/dev/null || true)"
+    if [ -n "$old_pid" ] && kill -0 "$old_pid" 2>/dev/null; then
+        if [ "$x_server_reused" = 1 ]; then
+            echo "Desktop already running (pid $old_pid)"
+            exit 0
+        fi
+        echo "Stopping desktop from the previous X server (pid $old_pid)"
+        kill "$old_pid" 2>/dev/null || true
+        sleep 0.5
+        kill -9 "$old_pid" 2>/dev/null || true
+    fi
+    rm -f "$PIDFILE" 2>/dev/null || true
+fi
+
+rendering_mode="$termux_hw_answer"
+if [ "$termux_hw_answer" = skip ] || [ "$enable_hw_acc" != y ]; then
+    rendering_mode=software
+fi
+case "$rendering_mode" in
+    virgl_angle|virgl|virgl_angle_gl|virgl_gl)
+        export GALLIUM_DRIVER=virpipe
+        export MESA_GL_VERSION_OVERRIDE=4.3COMPAT
+        export MESA_GLES_VERSION_OVERRIDE=3.2
+        export LIBGL_DRI3_DISABLE=1
+        if command -v virgl_test_server_android >/dev/null 2>&1; then
+            if [ "$rendering_mode" = virgl_angle ]; then
+                virgl_test_server_android --angle-gl >/dev/null 2>&1 &
+            else
+                virgl_test_server_android >/dev/null 2>&1 &
+            fi
+        fi
+        ;;
+    virgl_vulkan|virgl_angle_vulkan)
+        export GALLIUM_DRIVER=virpipe
+        export MESA_GLES_VERSION_OVERRIDE=3.2
+        export MESA_GLSL_VERSION_OVERRIDE=430
+        export LIBGL_DRI3_DISABLE=1
+        command -v virgl_test_server_android >/dev/null 2>&1 && virgl_test_server_android --angle-vulkan >/dev/null 2>&1 &
+        ;;
+    zink|zink_with_mesa|zink_with_mesa_zink|zink_virgl)
+        export GALLIUM_DRIVER=zink
+        export MESA_GL_VERSION_OVERRIDE=4.3COMPAT
+        export MESA_GLES_VERSION_OVERRIDE=3.2
+        export ZINK_DESCRIPTORS=lazy
+        ;;
+    software)
+        export LIBGL_ALWAYS_SOFTWARE=1
+        export GALLIUM_DRIVER=llvmpipe
+        ;;
+esac
+
+if ! command -v "$de_startup" >/dev/null 2>&1; then
+    echo "ERROR: desktop command '$de_startup' is not installed"
+    exit 1
+fi
+
+if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && command -v dbus-launch >/dev/null 2>&1; then
+    eval "$(dbus-launch --sh-syntax)"
+fi
+
+echo "Starting desktop: $de_startup"
+if command -v nohup >/dev/null 2>&1; then
+    nohup "$de_startup" >>"$LOG" 2>&1 &
+else
+    "$de_startup" >>"$LOG" 2>&1 &
+fi
+DESKTOP_PID=$!
+printf '%s\n' "$DESKTOP_PID" >"$PIDFILE"
+wait "$DESKTOP_PID"
+exit $?

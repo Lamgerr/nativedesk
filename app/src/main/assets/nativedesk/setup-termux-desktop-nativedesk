@@ -89,7 +89,8 @@ run_optional() {
 }
 
 pkg_install() {
-    run_quiet "Install packages: $*" pkg install -y "$@"
+    run_quiet "Install packages: $*" \
+        apt-get -y -o Dpkg::Options::=--force-confold install "$@"
 }
 
 # apt itself uses GnuTLS, not libcurl, so this still works when curl is broken.
@@ -106,8 +107,8 @@ ensure_curl() {
     fi
     log "curl is not runnable; repairing package libraries before downloads."
     apt-get update >>"$NATIVEDESK_LOG" 2>&1 || true
-    apt-get -o Dpkg::Options::=--force-confold dist-upgrade -y >>"$NATIVEDESK_LOG" 2>&1 || \
-        apt-get install -y libngtcp2 libnghttp2 libnghttp3 libcurl curl >>"$NATIVEDESK_LOG" 2>&1 || true
+    apt-get -o Dpkg::Options::=--force-confold full-upgrade -y >>"$NATIVEDESK_LOG" 2>&1 || \
+        apt-get -y -o Dpkg::Options::=--force-confold install libngtcp2 libnghttp2 libnghttp3 libcurl curl >>"$NATIVEDESK_LOG" 2>&1 || true
     if curl --version >/dev/null 2>&1; then
         log "curl repaired."
         return 0
@@ -202,6 +203,9 @@ YAPDESKTOP
     fi
     if ! command -v proot-distro >/dev/null 2>&1; then
         pkg_install proot-distro || { log "WARNING: proot-distro unavailable; Yapfast launcher installed without the app."; return 0; }
+        # Installing proot-distro can pull a newer libcurl; repair the
+        # libcurl/libngtcp2 pairing before the download below uses curl.
+        ensure_curl || true
     fi
     if [ ! -f "$rootfs/usr/bin/bash" ]; then
         log "Installing minimal Debian container for Yapfast..."
@@ -238,50 +242,17 @@ YAPDESKTOP
     rm -f "$zip"
 }
 
-# Default Termux mirror: grimler.se (the mirror termux-change-repo offers
-# for the main/x11/root repositories). pkg reads the chosen mirror from
-# $PREFIX/etc/termux/chosen_mirrors and rewrites the apt sources to it, so
-# pinning that symlink is the non-interactive equivalent of the TUI. Sources
-# are also rewritten directly, which covers existing installs whose sources
-# point at any other mirror (not only packages-cf.termux.dev). Other
-# repositories (tur etc.) keep their own mirrors. Safe to run repeatedly.
-GRIMLER_MIRROR_FILE="$PREFIX/etc/termux/mirrors/europe/grimler.se"
-GRIMLER_MIRROR_FALLBACK="$PREFIX/etc/termux/mirrors/grimler.se"
-
-write_grimler_mirror_file() {
-    mkdir -p "$(dirname "$1")"
-    cat >"$1" <<'GRIMLER'
-# This file is sourced by pkg
-WEIGHT=4
-MAIN="https://grimler.se/termux/termux-main"
-ROOT="https://grimler.se/termux/termux-root"
-X11="https://grimler.se/termux/termux-x11"
-GRIMLER
-}
+# The mirror command is a standalone asset so the same non-interactive path
+# can be run later with: nativedesk-mirror
+NATIVEDESK_MIRROR_SCRIPT="$PREFIX/bin/nativedesk-mirror"
+if [ ! -f "$NATIVEDESK_ASSET_DIR/nativedesk-mirror" ]; then
+    fail "nativedesk-mirror asset is missing from $NATIVEDESK_ASSET_DIR."
+fi
+cp "$NATIVEDESK_ASSET_DIR/nativedesk-mirror" "$NATIVEDESK_MIRROR_SCRIPT"
+chmod 755 "$NATIVEDESK_MIRROR_SCRIPT"
 
 use_grimler_mirror() {
-    local mirror="$GRIMLER_MIRROR_FILE"
-    if [ ! -f "$mirror" ]; then
-        mirror="$GRIMLER_MIRROR_FALLBACK"
-        write_grimler_mirror_file "$mirror"
-    fi
-    local chosen="$PREFIX/etc/termux/chosen_mirrors"
-    if [ -L "$chosen" ] || [ -f "$chosen" ]; then
-        rm -f "$chosen"
-    elif [ -d "$chosen" ]; then
-        rm -rf "$chosen"
-    fi
-    ln -s "$mirror" "$chosen"
-
-    local src
-    for src in "$PREFIX/etc/apt/sources.list" "$PREFIX"/etc/apt/sources.list.d/*.list "$PREFIX"/etc/apt/sources.list.d/*.sources; do
-        [ -f "$src" ] || continue
-        sed -i -E \
-            -e 's#https?://[^[:space:]]*/termux-main#https://grimler.se/termux/termux-main#g' \
-            -e 's#https?://[^[:space:]]*/termux-x11#https://grimler.se/termux/termux-x11#g' \
-            -e 's#https?://[^[:space:]]*/termux-root#https://grimler.se/termux/termux-root#g' \
-            "$src" 2>/dev/null || true
-    done
+    "$NATIVEDESK_MIRROR_SCRIPT" --no-update --quiet
     log "Using grimler.se as the default Termux mirror."
 }
 
@@ -290,19 +261,19 @@ progress "Checking Termux and refreshing package indexes"
 check_termux
 use_grimler_mirror
 # Self-heal a system left with a newer libcurl than libngtcp2 by an earlier
-# run, before pkg tries to use curl for its mirror check.
+# run, before any package download uses curl.
 ensure_curl || true
-run_quiet "pkg update" pkg update
+run_quiet "Update package indexes" apt-get update
 
 progress "Enabling X11 and TUR package repositories"
 repository_packages=(x11-repo tur-repo)
 pkg_install "${repository_packages[@]}"
 use_grimler_mirror
-run_quiet "pkg update after repositories" pkg update
+run_quiet "Update package indexes after repositories" apt-get update
 
 # Bring the base system in sync before adding packages. A partial upgrade can
 # leave libcurl on a newer version than libngtcp2, which breaks curl and every
-# later `pkg` call that checks mirrors.
+# later curl download.
 sync_packages
 ensure_curl || true
 
@@ -534,53 +505,15 @@ fi
 XFCE_CONF_DIR="$XFCE_CONFIG/xfconf/xfce-perchannel-xml"
 mkdir -p "$XFCE_CONF_DIR"
 
-# Renderer: source profile selects a backend; never claim unsupported Mesa features.
-NATIVEDESK_RENDERING_MODE="${NATIVEDESK_RENDERING_MODE:-$termux_hw_answer}"
-if [ "$termux_hw_answer" = skip ] || [ "$enable_hw_acc" != y ]; then
-    NATIVEDESK_RENDERING_MODE=software
-fi
+# The launcher is shipped as an asset and refreshed by the app on every
+# launch. It sources the generated profile at runtime, so it is not tied to
+# the answers from the first setup run.
 TX11START="$PREFIX/bin/tx11start"
-if [ ! -x "$TX11START" ]; then
-    cat >"$TX11START" <<EOF
-#!/data/data/com.termux/files/usr/bin/sh
-export DISPLAY="\${DISPLAY:-:${display_number:-0}}"
-export XDG_RUNTIME_DIR="\${XDG_RUNTIME_DIR:-\$TMPDIR}"
-mkdir -p "\$XDG_RUNTIME_DIR"
-if [ "$NATIVEDESK_RENDERING_MODE" = virgl_angle ] || [ "$NATIVEDESK_RENDERING_MODE" = virgl ] || [ "$NATIVEDESK_RENDERING_MODE" = virgl_angle_gl ] || [ "$NATIVEDESK_RENDERING_MODE" = virgl_gl ]; then
-    export GALLIUM_DRIVER=virpipe
-    export MESA_GL_VERSION_OVERRIDE=4.3COMPAT
-    export MESA_GLES_VERSION_OVERRIDE=3.2
-    export LIBGL_DRI3_DISABLE=1
-    if [ "$NATIVEDESK_RENDERING_MODE" = virgl_angle ] && command -v virgl_test_server_android >/dev/null 2>&1; then
-        virgl_test_server_android --angle-gl >/dev/null 2>&1 &
-    elif [ "$NATIVEDESK_RENDERING_MODE" = virgl ] && command -v virgl_test_server_android >/dev/null 2>&1; then
-        virgl_test_server_android >/dev/null 2>&1 &
-    fi
-elif [ "$NATIVEDESK_RENDERING_MODE" = virgl_vulkan ] || [ "$NATIVEDESK_RENDERING_MODE" = virgl_angle_vulkan ]; then
-    export GALLIUM_DRIVER=virpipe
-    export MESA_GLES_VERSION_OVERRIDE=3.2
-    export MESA_GLSL_VERSION_OVERRIDE=430
-    export LIBGL_DRI3_DISABLE=1
-    if command -v virgl_test_server_android >/dev/null 2>&1; then
-        virgl_test_server_android --angle-vulkan >/dev/null 2>&1 &
-    fi
-elif [ "$NATIVEDESK_RENDERING_MODE" = zink ] || [ "$NATIVEDESK_RENDERING_MODE" = zink_with_mesa ] || [ "$NATIVEDESK_RENDERING_MODE" = zink_with_mesa_zink ] || [ "$NATIVEDESK_RENDERING_MODE" = zink_virgl ]; then
-    export GALLIUM_DRIVER=zink
-    export MESA_GL_VERSION_OVERRIDE=4.3COMPAT
-    export MESA_GLES_VERSION_OVERRIDE=3.2
-    export ZINK_DESCRIPTORS=lazy
-elif [ "$NATIVEDESK_RENDERING_MODE" = software ] || [ "$termux_hw_answer" = skip ]; then
-    export LIBGL_ALWAYS_SOFTWARE=1
-    export GALLIUM_DRIVER=llvmpipe
+if [ ! -f "$NATIVEDESK_ASSET_DIR/tx11start" ]; then
+    fail "tx11start asset is missing from $NATIVEDESK_ASSET_DIR."
 fi
-termux-x11 ":\${DISPLAY#:}" &
-sleep 1
-am start --user 0 -n com.termux/com.termux.x11.MainActivity >/dev/null 2>&1 || am start --user 0 -n com.termux.x11/com.termux.x11.MainActivity >/dev/null 2>&1 &
-sleep 1
-exec ${de_startup:-startxfce4}
-EOF
-    chmod +x "$TX11START"
-fi
+cp "$NATIVEDESK_ASSET_DIR/tx11start" "$TX11START"
+chmod 755 "$TX11START"
 
 # First-boot welcome window. It is installed but only launched once by the session.
 WELCOME_SCRIPT="$HOME/.local/bin/nativedesk-welcome"
@@ -605,7 +538,7 @@ chmod +x "$WELCOME_SCRIPT"
 # --------------------------------------------------------------------------
 progress "Starting embedded/display X11 + selected desktop"
 if command -v tx11start >/dev/null 2>&1; then
-    tx11start >/dev/null 2>&1 &
+    NATIVEDESK_NO_ACTIVITY=1 nohup tx11start >/dev/null 2>&1 &
 else
     fail "tx11start was not installed."
 fi
@@ -627,6 +560,7 @@ command -v kitty >/dev/null 2>&1 || fail "Kitty missing after installation."
 command -v zed >/dev/null 2>&1 || fail "Zed missing after installation."
 command -v yapfast >/dev/null 2>&1 || fail "Yapfast launcher missing after installation."
 command -v nativedesk-settings >/dev/null 2>&1 || fail "NativeDesk Settings app missing after installation."
+command -v nativedesk-mirror >/dev/null 2>&1 || fail "nativedesk-mirror command missing after installation."
 command -v nativedesk-secret >/dev/null 2>&1 || fail "nativedesk-secret CLI missing after installation."
 if [ ! -x "$PREFIX/var/lib/proot-distro/containers/debian/rootfs/usr/local/bin/yapfast" ]; then
     log "WARNING: Yapfast binary was not downloaded during setup (see warning above); its launcher is installed and will explain how to finish the install."

@@ -1,0 +1,97 @@
+#!/data/data/com.termux/files/usr/bin/sh
+# Force a Termux package mirror without the termux-change-repo TUI.
+# Usage: nativedesk-mirror [grimler.se|packages-cf.termux.dev] [--no-update] [--quiet]
+set -u
+
+PREFIX="${PREFIX:-/data/data/com.termux/files/usr}"
+export TERMUX_PKG_NO_MIRROR_SELECT=1
+
+mirror=grimler
+update=1
+quiet=0
+for arg in "$@"; do
+    case "$arg" in
+        grimler|grimler.se) mirror=grimler ;;
+        packages-cf|packages-cf.termux.dev) mirror=packages-cf ;;
+        --no-update|-n) update=0 ;;
+        --update|-u) update=1 ;;
+        --quiet|-q) quiet=1 ;;
+        -h|--help)
+            echo "Usage: nativedesk-mirror [grimler.se|packages-cf.termux.dev] [--no-update] [--quiet]"
+            echo "  Default: grimler.se, then apt-get update."
+            exit 0
+            ;;
+        *)
+            echo "Unknown argument: $arg" >&2
+            echo "Usage: nativedesk-mirror [grimler.se|packages-cf.termux.dev] [--no-update] [--quiet]" >&2
+            exit 2
+            ;;
+    esac
+done
+
+say() { [ "$quiet" = 1 ] || echo "$@"; }
+
+case "$mirror" in
+    grimler)
+        mirror_file="$PREFIX/etc/termux/mirrors/europe/grimler.se"
+        fallback_file="$PREFIX/etc/termux/mirrors/grimler.se"
+        if [ ! -f "$mirror_file" ]; then
+            mirror_file="$fallback_file"
+            mkdir -p "$(dirname "$mirror_file")"
+            cat >"$mirror_file" <<'GRIMLER'
+# This file is sourced by pkg
+WEIGHT=4
+MAIN="https://grimler.se/termux/termux-main"
+ROOT="https://grimler.se/termux/termux-root"
+X11="https://grimler.se/termux/termux-x11"
+GRIMLER
+        fi
+        base="https://grimler.se/termux/termux-"
+        mirror_label="grimler.se"
+        ;;
+    packages-cf)
+        mirror_file="$PREFIX/etc/termux/mirrors/default"
+        fallback_file="$PREFIX/etc/termux/mirrors/packages-cf.termux.dev"
+        if [ ! -f "$mirror_file" ]; then
+            mirror_file="$fallback_file"
+            mkdir -p "$(dirname "$mirror_file")"
+            cat >"$mirror_file" <<'PACKAGESCF'
+# This file is sourced by pkg
+WEIGHT=4
+MAIN="https://packages-cf.termux.dev/apt/termux-main"
+ROOT="https://packages-cf.termux.dev/apt/termux-root"
+X11="https://packages-cf.termux.dev/apt/termux-x11"
+PACKAGESCF
+        fi
+        base="https://packages-cf.termux.dev/apt/termux-"
+        mirror_label="packages-cf.termux.dev"
+        ;;
+esac
+
+chosen="$PREFIX/etc/termux/chosen_mirrors"
+mkdir -p "$PREFIX/etc/termux"
+rm -rf "$chosen"
+ln -s "$mirror_file" "$chosen"
+
+rewritten=0
+for src in "$PREFIX/etc/apt/sources.list" "$PREFIX"/etc/apt/sources.list.d/*.list "$PREFIX"/etc/apt/sources.list.d/*.sources; do
+    [ -f "$src" ] || continue
+    before="$(cat "$src")"
+    sed -i -E \
+        -e "s#https?://[^[:space:]]*/termux-main#${base}main#g" \
+        -e "s#https?://[^[:space:]]*/termux-x11#${base}x11#g" \
+        -e "s#https?://[^[:space:]]*/termux-root#${base}root#g" \
+        "$src" 2>/dev/null || true
+    [ "$(cat "$src")" = "$before" ] || rewritten=$((rewritten + 1))
+done
+
+say "Termux mirror pinned to $mirror_label (rewrote $rewritten apt source file(s))."
+if [ "$update" = 1 ]; then
+    say "Updating package indexes..."
+    if command -v apt-get >/dev/null 2>&1; then
+        apt-get update || { echo "Mirror is set, but apt-get update failed. Check your connection." >&2; exit 1; }
+    else
+        pkg update || { echo "Mirror is set, but pkg update failed. Check your connection." >&2; exit 1; }
+    fi
+    say "Package indexes updated."
+fi

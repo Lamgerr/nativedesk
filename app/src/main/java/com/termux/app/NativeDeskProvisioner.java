@@ -4,6 +4,7 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
+import android.os.Build;
 
 import com.termux.shared.termux.TermuxConstants.TERMUX_APP.TERMUX_SERVICE;
 
@@ -58,6 +59,11 @@ public final class NativeDeskProvisioner {
             return false;
         }
 
+        if (!ensureSupportScripts(appContext)) {
+            android.util.Log.e("NativeDesk", "Cannot install support scripts");
+            return false;
+        }
+
         return runTermuxCommand(
             appContext,
             "bash \"$HOME/.nativedesk/" + SETUP_SCRIPT_NAME + "\"",
@@ -88,6 +94,8 @@ public final class NativeDeskProvisioner {
         copyAsset(appContext, ASSET_DIRECTORY + "/kitty.conf", kittyProfile);
         copyAsset(appContext, ASSET_DIRECTORY + "/setup-termux-desktop-nativedesk", provisioningScript);
         copyAsset(appContext, ASSET_DIRECTORY + "/nativedesk-settings.py", new File(nativeDeskDirectory, "nativedesk-settings.py"));
+        if (!ensureSupportScripts(appContext))
+            throw new IOException("Cannot install support scripts");
         writeConfig(appContext, configWriter, profile, generatedProfile == null ? "" : generatedProfile);
         writeFile(packages, generatedPackages == null ? "" : generatedPackages);
         return setupScript;
@@ -174,11 +182,59 @@ public final class NativeDeskProvisioner {
         intent.putExtra(TERMUX_SERVICE.EXTRA_COMMAND_DESCRIPTION, "NativeDesk native Termux provisioning");
 
         try {
-            appContext.startService(intent);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                // Boot receivers and the launcher can start this while the app
+                // is in the background; a plain startService() is rejected.
+                appContext.startForegroundService(intent);
+            } else {
+                appContext.startService(intent);
+            }
             return true;
         } catch (RuntimeException exception) {
             android.util.Log.e("NativeDesk", "Failed to start provisioning session", exception);
             return false;
+        }
+    }
+
+    /**
+     * Installs the display launcher and the mirror command. Called on every
+     * desktop start, not just first provisioning, so existing installs pick up
+     * fixes without clearing app data or re-running the questionnaire.
+     */
+    public static boolean ensureSupportScripts(Context context) {
+        if (context == null) return false;
+
+        Context appContext = context.getApplicationContext();
+        File prefixBin = new File(appContext.getFilesDir(), "usr/bin");
+        File nativeDeskDirectory = new File(new File(appContext.getFilesDir(), "home"), ".nativedesk");
+
+        try {
+            if (!prefixBin.isDirectory() && !prefixBin.mkdirs())
+                throw new IOException("Cannot create " + prefixBin);
+            if (!nativeDeskDirectory.isDirectory() && !nativeDeskDirectory.mkdirs())
+                throw new IOException("Cannot create " + nativeDeskDirectory);
+
+            for (String name : new String[]{"tx11start", "nativedesk-mirror"}) {
+                copyAssetAtomic(appContext, ASSET_DIRECTORY + "/" + name, new File(prefixBin, name));
+                copyAssetAtomic(appContext, ASSET_DIRECTORY + "/" + name, new File(nativeDeskDirectory, name));
+            }
+            return true;
+        } catch (IOException exception) {
+            android.util.Log.e("NativeDesk", "Failed to install support scripts", exception);
+            return false;
+        }
+    }
+
+    /** Replaces the launcher atomically so a running tx11start never reads a truncated script. */
+    private static void copyAssetAtomic(Context context, String assetName, File destination) throws IOException {
+        File temp = new File(destination.getParentFile(), destination.getName() + ".tmp");
+        copyAsset(context, assetName, temp);
+        temp.setExecutable(true, false);
+        if (!temp.renameTo(destination)) {
+            copyAsset(context, assetName, destination);
+            destination.setExecutable(true, false);
+            //noinspection ResultOfMethodCallIgnored
+            temp.delete();
         }
     }
 
