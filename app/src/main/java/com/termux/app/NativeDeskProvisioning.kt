@@ -1,8 +1,9 @@
 package com.termux.app
 
-import java.io.BufferedReader
 import java.io.File
 import java.io.InputStreamReader
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 enum class ConsoleStyle { Normal, Primary, Dim, Ok, Error }
 data class ConsoleLine(val text: String, val style: ConsoleStyle = ConsoleStyle.Normal)
@@ -10,6 +11,7 @@ data class ConsoleLine(val text: String, val style: ConsoleStyle = ConsoleStyle.
 object NativeDeskProvisioning {
     private val ansi = Regex("\u001B\\[[;\\d]*[A-Za-z]")
     private val progressMarker = Regex("\\[ND_PROGRESS] (\\d+)/(\\d+) (.+)")
+    private val packageProgress = Regex("(?:^|\\s)(\\d{1,3})%")
     private val startedAt = java.util.concurrent.atomic.AtomicLong(0)
 
     fun run(
@@ -41,24 +43,44 @@ object NativeDeskProvisioning {
 
         val main = android.os.Handler(android.os.Looper.getMainLooper())
         fun emit(line: ConsoleLine) { main.post { onOutput(line) } }
-        fun emitProgress(fraction: Float, message: String, remaining: Int) { main.post { onProgress(fraction, message, remaining) } }
+        val currentStage = AtomicInteger(0)
+        val stageCount = AtomicInteger(1)
+        val highestProgress = AtomicReference(0f)
+        fun emitProgress(fraction: Float, message: String) {
+            val monotonicFraction = highestProgress.updateAndGet { previous -> maxOf(previous, fraction.coerceIn(0f, 1f)) }
+            val elapsed = (System.currentTimeMillis() - startedAt.get()).coerceAtLeast(1)
+            val remaining = if (monotonicFraction > 0f) {
+                ((elapsed / monotonicFraction - elapsed) / 1000f).toInt().coerceAtLeast(0)
+            } else {
+                360
+            }
+            main.post { onProgress(monotonicFraction, message, remaining) }
+        }
 
         fun readerThread(stream: java.io.InputStream, error: Boolean) = Thread {
-            BufferedReader(InputStreamReader(stream)).useLines { lines ->
-                lines.forEach { raw ->
-                    val line = ansi.replace(raw, "").trimEnd()
-                    if (line.isEmpty()) return@forEach
+            InputStreamReader(stream, Charsets.UTF_8).use { reader ->
+                val rawLine = StringBuilder()
+                fun handleLine(raw: String) {
+                    val line = ansi.replace(raw, "").trim()
+                    if (line.isEmpty()) return
                     val match = progressMarker.find(line)
                     if (match != null) {
                         val current = match.groupValues[1].toIntOrNull() ?: 0
                         val total = match.groupValues[2].toIntOrNull()?.coerceAtLeast(1) ?: 1
                         val message = match.groupValues[3]
-                        val fraction = (current.toFloat() / total).coerceIn(0f, 1f)
-                        val elapsed = (System.currentTimeMillis() - startedAt.get()).coerceAtLeast(1)
-                        val remaining = if (fraction > 0f) ((elapsed / fraction - elapsed) / 1000f).toInt().coerceAtLeast(0) else 360
-                        emitProgress(fraction, message, remaining)
+                        currentStage.set(current.coerceIn(1, total))
+                        stageCount.set(total)
+                        val fraction = ((current - 1).toFloat() / total).coerceIn(0f, 1f)
+                        emitProgress(fraction, message)
                         emit(ConsoleLine(message, ConsoleStyle.Primary))
                     } else {
+                        val percent = packageProgress.find(line)?.groupValues?.get(1)?.toIntOrNull()
+                        val stage = currentStage.get()
+                        val total = stageCount.get().coerceAtLeast(1)
+                        if (percent != null && stage > 0) {
+                            val fraction = ((stage - 1) + percent.coerceIn(0, 100) / 100f) / total
+                            emitProgress(fraction, line.take(500))
+                        }
                         val style = when {
                             error -> ConsoleStyle.Error
                             line.startsWith("[NativeDesk::ERROR]") -> ConsoleStyle.Error
@@ -69,6 +91,22 @@ object NativeDeskProvisioning {
                         emit(ConsoleLine(line.take(500), style))
                     }
                 }
+
+                val buffer = CharArray(4096)
+                while (true) {
+                    val count = reader.read(buffer)
+                    if (count < 0) break
+                    for (index in 0 until count) {
+                        when (val character = buffer[index]) {
+                            '\n', '\r' -> {
+                                handleLine(rawLine.toString())
+                                rawLine.setLength(0)
+                            }
+                            else -> if (character != '\u0000' && rawLine.length < 4096) rawLine.append(character)
+                        }
+                    }
+                }
+                if (rawLine.isNotEmpty()) handleLine(rawLine.toString())
             }
         }
 
