@@ -226,7 +226,8 @@ private fun preflightQuestions(answers: Map<String, List<String>>, rec: Recommen
         add(Question("vulkanDriver", "Vulkan driver", listOf(Option("Skip / OpenGL only", "skip"), Option("Android Vulkan ICD Wrapper", "vulkan_wrapper_android"), Option("Android Vulkan ICD Wrapper, Pipetto fork", "vulkan_wrapper_android_pipetto_crypto"), Option("Mesa Freedreno / Turnip", "mesa_freedreno"), Option("Freedreno KGSL", "freedreno_kgsl")), recommended = "skip"))
     }
     add(Question("guiMode", "Display", listOf(Option("Termux:X11", "termux_x11"), Option("Termux:X11 + VNC", "both"), Option("VNC only", "vnc")), recommended = "termux_x11"))
-    add(Question("displayNumber", "Display number", listOf(Option("0", "0"), Option("1", "1"), Option("2", "2")), recommended = "0"))
+    // NativeDesk uses exactly one X display, :0. The old 0/1/2 choice
+    // produced a server on :1 or :2 while the app connected to :0.
     add(Question("extWall", "Extra wallpapers", listOf(Option("No", "no"), Option("Yes, 1 GB+", "yes")), recommended = "no"))
     add(Question("terminalUtils", "Terminal utilities", listOf(Option("No", "no"), Option("Yes", "yes")), recommended = "no"))
     add(Question("mic", "Microphone", listOf(Option("No", "no"), Option("Yes", "yes")), recommended = "no"))
@@ -286,13 +287,22 @@ class NativeDeskSetupActivity : ComponentActivity() {
         screen = when {
             !provisioned -> "setup"
             !startOnApp -> "home"
-            else -> "boot"
+            else -> {
+                // Start the X server and desktop while the boot animation runs,
+                // so the display usually has something to show when it opens.
+                startDesktop(applicationContext)
+                "boot"
+            }
         }
     }
 
     fun openDesktop() {
         NativeDeskDeviceBridge.start(applicationContext)
-        startDesktop(applicationContext)
+        if (!startDesktop(applicationContext)) {
+            homeMessage = "The desktop launcher couldn't be started. You can retry, or open a terminal for recovery."
+            screen = "home"
+            return
+        }
         if (tryOpenDisplay()) {
             finish()
         } else {
@@ -301,12 +311,11 @@ class NativeDeskSetupActivity : ComponentActivity() {
         }
     }
 
-    /** Opens the X11 display activity: the merged in-app one first, then a standalone Termux:X11 install if present. */
+    /** Opens the single in-app X11 display activity. */
     private fun tryOpenDisplay(): Boolean {
-        val candidates = listOf(
-            packageName to "com.termux.x11.MainActivity",
-            "com.termux.x11" to "com.termux.x11.MainActivity",
-        )
+        // Only the display activity inside this package. Opening a separate
+        // Termux:X11 app would create a second display/task.
+        val candidates = listOf(packageName to "com.termux.x11.MainActivity")
         for ((pkg, cls) in candidates.distinct()) {
             try {
                 packageManager.getActivityInfo(ComponentName(pkg, cls), 0)
@@ -334,10 +343,12 @@ class NativeDeskSetupActivity : ComponentActivity() {
     }
 }
 
-fun startDesktop(context: Context) {
+fun startDesktop(context: Context): Boolean {
     // Background (APP_SHELL) runner: starts the X server and desktop without
-    // creating a terminal session or opening TermuxActivity.
-    NativeDeskProvisioner.runTermuxCommand(context, "DISPLAY=\"\${DISPLAY:-:0}\"; export DISPLAY; if command -v tx11start >/dev/null 2>&1; then tx11start; fi", File(context.filesDir, "home").absolutePath, "NativeDesk desktop", true)
+    // creating a terminal session or opening TermuxActivity. The launcher is
+    // refreshed here so an existing install picks up startup fixes.
+    if (!NativeDeskProvisioner.ensureSupportScripts(context)) return false
+    return NativeDeskProvisioner.runTermuxCommand(context, "DISPLAY=:0; export DISPLAY; NATIVEDESK_NO_ACTIVITY=1; export NATIVEDESK_NO_ACTIVITY; if command -v tx11start >/dev/null 2>&1; then tx11start; else echo 'tx11start missing' >&2; exit 1; fi", File(context.filesDir, "home").absolutePath, "NativeDesk desktop", true)
 }
 
 @Composable fun NativeDeskSetupTheme(content: @Composable () -> Unit) {
@@ -457,7 +468,7 @@ fun startDesktop(context: Context) {
 }
 
 private fun initialAnswers(rec: Recommendations): Map<String, List<String>> = mapOf(
-    "de" to listOf(rec.desktop), "style" to listOf(DesktopStyleCatalog.defaultStyleNumber(rec.desktop).toString()), "browser" to listOf(rec.browser), "communication" to listOf(rec.communication), "editor" to listOf(rec.editor), "nvimConfig" to listOf("stock"), "media" to listOf("none"), "photo" to listOf("none"), "wine" to listOf("none"), "shell" to listOf(rec.shell), "zshTheme" to listOf("pure"), "font" to listOf("0xProto"), "fmTools" to listOf("no"), "gfx" to listOf(rec.rendering), "renderer" to listOf(rec.renderer), "gpu" to listOf(rec.gpu), "vulkanDriver" to listOf("skip"), "guiMode" to listOf("termux_x11"), "displayNumber" to listOf("0"), "extWall" to listOf("no"), "terminalUtils" to listOf("no"), "mic" to listOf("no"), "camera" to listOf("no"), "storage" to listOf("yes"), "notifications" to listOf("yes"), "startup" to listOf("app"), "distro" to listOf("no"), "distroType" to listOf("proot"), "distroName" to listOf("debian"), "accountType" to listOf("user"), "userName" to listOf("nativedesk"), "userPass" to listOf(""), "pdAudio" to listOf("no"), "pdHw" to listOf("virgl"),
+    "de" to listOf(rec.desktop), "style" to listOf(DesktopStyleCatalog.defaultStyleNumber(rec.desktop).toString()), "browser" to listOf(rec.browser), "communication" to listOf(rec.communication), "editor" to listOf(rec.editor), "nvimConfig" to listOf("stock"), "media" to listOf("none"), "photo" to listOf("none"), "wine" to listOf("none"), "shell" to listOf(rec.shell), "zshTheme" to listOf("pure"), "font" to listOf("0xProto"), "fmTools" to listOf("no"), "gfx" to listOf(rec.rendering), "renderer" to listOf(rec.renderer), "gpu" to listOf(rec.gpu), "vulkanDriver" to listOf("skip"), "guiMode" to listOf("termux_x11"), "extWall" to listOf("no"), "terminalUtils" to listOf("no"), "mic" to listOf("no"), "camera" to listOf("no"), "storage" to listOf("yes"), "notifications" to listOf("yes"), "startup" to listOf("app"), "distro" to listOf("no"), "distroType" to listOf("proot"), "distroName" to listOf("debian"), "accountType" to listOf("user"), "userName" to listOf("nativedesk"), "userPass" to listOf(""), "pdAudio" to listOf("no"), "pdHw" to listOf("virgl"),
 )
 
 private fun renderProfile(a: Map<String, List<String>>, styles: List<DesktopStyle>): String {
@@ -465,7 +476,7 @@ private fun renderProfile(a: Map<String, List<String>>, styles: List<DesktopStyl
     return buildString {
         val styleNumber = one(a, "style").ifEmpty { "0" }
         val styleName = styles.firstOrNull { it.number.toString() == styleNumber }?.name ?: "Stock"
-        appendLine("PACKAGE_MANAGER=apt"); appendLine("display_number=${one(a, "displayNumber").ifEmpty { "0" }}"); appendLine("gui_mode=$gui"); appendLine("de_name=$deName"); appendLine("de_startup=${desktopStartup(deName)}"); appendLine("themes_folder=${themeFolder(deName)}"); appendLine("icons_folder=${iconFolder(deName)}"); appendLine("style_answer=$styleNumber"); appendLine("style_name=$styleName"); appendLine("de_on_startup=${if (one(a, "startup") == "never") "n" else "y"}"); appendLine("default_gui_mode=${if (gui == "vnc") "vnc" else "termux_x11"}"); appendLine("enable_hw_acc=$hw"); appendLine("GPU_NAME=${one(a, "gpu").ifEmpty { recommendationsGpu() }}"); appendLine("exp_termux_vulkan_hw_answer=${if (rendering == "manual") one(a, "vulkanDriver").ifEmpty { "skip" } else if (renderer == "zink") "mesa_freedreno" else "skip"}"); appendLine("termux_hw_answer=$renderer"); appendLine("enable_mic=${yn(one(a, "mic"))}"); appendLine("enable_vsouchi=${yn(one(a, "camera"))}"); appendLine("installed_browser=skip"); appendLine("installed_ide=skip"); appendLine("installed_media_player=skip"); appendLine("installed_photo_editor=skip"); appendLine("installed_wine=skip"); appendLine("chosen_shell_name=$shellName"); appendLine("selected_zsh_theme_name=$zshTheme"); appendLine("sel_base_name=${one(a, "font").ifEmpty { "0xProto" }}"); appendLine("terminal_utility_setup_answer=${yn(one(a, "terminalUtils"))}"); appendLine("fm_tools=${yn(one(a, "fmTools"))}"); appendLine("ext_wall_answer=${yn(one(a, "extWall"))}"); appendLine("distro_add_answer=${yn(one(a, "distro"))}")
+        appendLine("PACKAGE_MANAGER=apt"); appendLine("display_number=0"); appendLine("gui_mode=$gui"); appendLine("de_name=$deName"); appendLine("de_startup=${desktopStartup(deName)}"); appendLine("themes_folder=${themeFolder(deName)}"); appendLine("icons_folder=${iconFolder(deName)}"); appendLine("style_answer=$styleNumber"); appendLine("style_name=$styleName"); appendLine("de_on_startup=${if (one(a, "startup") == "never") "n" else "y"}"); appendLine("default_gui_mode=${if (gui == "vnc") "vnc" else "termux_x11"}"); appendLine("enable_hw_acc=$hw"); appendLine("GPU_NAME=${one(a, "gpu").ifEmpty { recommendationsGpu() }}"); appendLine("exp_termux_vulkan_hw_answer=${if (rendering == "manual") one(a, "vulkanDriver").ifEmpty { "skip" } else if (renderer == "zink") "mesa_freedreno" else "skip"}"); appendLine("termux_hw_answer=$renderer"); appendLine("enable_mic=${yn(one(a, "mic"))}"); appendLine("enable_vsouchi=${yn(one(a, "camera"))}"); appendLine("installed_browser=skip"); appendLine("installed_ide=skip"); appendLine("installed_media_player=skip"); appendLine("installed_photo_editor=skip"); appendLine("installed_wine=skip"); appendLine("chosen_shell_name=$shellName"); appendLine("selected_zsh_theme_name=$zshTheme"); appendLine("sel_base_name=${one(a, "font").ifEmpty { "0xProto" }}"); appendLine("terminal_utility_setup_answer=${yn(one(a, "terminalUtils"))}"); appendLine("fm_tools=${yn(one(a, "fmTools"))}"); appendLine("ext_wall_answer=${yn(one(a, "extWall"))}"); appendLine("distro_add_answer=${yn(one(a, "distro"))}")
         if (one(a, "distro") == "yes") { appendLine("selected_distro_type=${one(a, "distroType").ifEmpty { "proot" }}"); appendLine("selected_distro=${one(a, "distroName").ifEmpty { "debian" }}"); appendLine("pd_audio_config_answer=${yn(one(a, "pdAudio"))}"); appendLine("pd_useradd_answer=${if (one(a, "accountType") == "root") "n" else "y"}"); appendLine("pd_hw_answer=${one(a, "pdHw").ifEmpty { "virgl" }}"); if (one(a, "accountType") != "root") appendLine("user_name=${safeName(one(a, "userName").ifEmpty { "nativedesk" })}"); if (one(a, "accountType") == "user") appendLine("pass=${one(a, "userPass")}") }
     }
 }

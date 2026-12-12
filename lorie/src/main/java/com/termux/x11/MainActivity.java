@@ -8,7 +8,6 @@ import static android.view.WindowManager.LayoutParams.*;
 
 import android.Manifest;
 import android.annotation.SuppressLint;
-import android.app.ActivityOptions;
 import android.app.AppOpsManager;
 import android.app.PictureInPictureParams;
 import android.content.ClipData;
@@ -60,12 +59,10 @@ import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageButton;
 import android.widget.LinearLayout;
-import android.widget.Toast;
 
 import androidx.annotation.Keep;
 import androidx.annotation.NonNull;
 import androidx.annotation.RequiresApi;
-import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.math.MathUtils;
 import androidx.core.view.ViewCompat;
@@ -88,7 +85,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
-import java.util.TreeSet;
 
 @Keep @SuppressLint("ApplySharedPref")
 @SuppressWarnings({"deprecation", "unused"})
@@ -145,36 +141,18 @@ public class MainActivity extends AppCompatActivity {
         content.invalidate();
     }
 
-    // "-tag <tag>" windows register here, keyed by tag ("" for the default window). Weakly
-    // held so a window that dies without deregistering isn't pinned in memory.
+    // NativeDesk has exactly one display window. The map is kept keyed by the
+    // empty tag so the notification/preference code can find it.
     private static final Map<String, WeakReference<MainActivity>> instances = new HashMap<>();
     private String tag = "";
-    private boolean redirected;
-
-    /** Redirects a tagged intent that landed on plain MainActivity to MainActivityTagged. Returns the parsed tag, or null if it relaunched. */
-    private String relaunchAsTaggedIfNeeded(Intent intent, boolean finishSelf) {
-        // Tag comes from the launch Intent's data: either the host of a "termux-x11-window://<tag>"
-        // URI, or a bare schemeless value ("-d <tag>") used as the tag directly.
-        Uri docData = intent.getData();
-        String tag = docData != null && docData.getHost() != null ? docData.getHost()
-                : docData != null && docData.getScheme() == null ? docData.toString() : "";
-
-        if (tag.isEmpty() || this instanceof MainActivityTagged)
-            return tag;
-
-        if (finishSelf)
-            finish();
-        startTaggedActivity(new Intent(intent));
-        return null;
-    }
 
     public String getTag() {
         return tag;
     }
 
-    /** The window registered under the given "-tag" argument, or the default window for "". */
+    /** The single display window, or null if it is not alive. */
     public static MainActivity getInstance(String tag) {
-        WeakReference<MainActivity> ref = instances.get(tag == null ? "" : tag);
+        WeakReference<MainActivity> ref = instances.get("");
         return ref != null ? ref.get() : null;
     }
 
@@ -197,43 +175,6 @@ public class MainActivity extends AppCompatActivity {
                 result.add(a);
         }
         return result;
-    }
-
-    private void showDisplaysDialog() {
-        Set<String> tagSet = new TreeSet<>();
-        for (Map.Entry<String, WeakReference<MainActivity>> e : instances.entrySet()) {
-            MainActivity a = e.getValue().get();
-            if (a != null && a != this && !e.getKey().isEmpty())
-                tagSet.add(e.getKey());
-        }
-        for (String pendingTag : app.pendingConnections.keySet())
-            if (!pendingTag.isEmpty())
-                tagSet.add(pendingTag);
-        tagSet.remove(tag);
-        if (tagSet.isEmpty()) {
-            Toast.makeText(this, R.string.displays_dialog_empty, Toast.LENGTH_SHORT).show();
-            return;
-        }
-        List<String> tags = new ArrayList<>(tagSet);
-        new AlertDialog.Builder(this)
-                .setTitle(R.string.displays_dialog_title)
-                .setItems(tags.toArray(new CharSequence[0]), (dialog, which) -> startTaggedActivity(new Intent().setData(Uri.parse(tags.get(which)))))
-                .setNegativeButton(android.R.string.cancel, null)
-                .show();
-    }
-
-    /** Launches (or switches to) the MainActivityTagged window for the given intent's data. */
-    private void startTaggedActivity(Intent intent) {
-        intent.setClass(this, MainActivityTagged.class)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        startActivity(intent, freeformActivityOptions());
-    }
-
-    /** ActivityOptions requesting freeform windowing mode. */
-    private static Bundle freeformActivityOptions() {
-        ActivityOptions opts = ActivityOptions.makeBasic();
-        nativeSetLaunchWindowingModeFreeform(opts);
-        return opts.toBundle();
     }
 
     /** The focused window, or any window that hasn't been garbage-collected yet, or null if none are alive. */
@@ -304,13 +245,7 @@ public class MainActivity extends AppCompatActivity {
 
         app = (LorieApp) getApplication();
 
-        String parsedTag = relaunchAsTaggedIfNeeded(getIntent(), true);
-        if (parsedTag == null) {
-            redirected = true;
-            return;
-        }
-        tag = parsedTag;
-
+        tag = "";
         instances.put(tag, new WeakReference<>(this));
 
         prefs = app.getPrefs(this);
@@ -338,7 +273,6 @@ public class MainActivity extends AppCompatActivity {
         });
         findViewById(R.id.help_button).setOnClickListener((l) -> startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/termux/termux-x11/blob/master/README.md#running-graphical-applications"))));
         findViewById(R.id.exit_button).setOnClickListener((l) -> finish());
-        findViewById(R.id.displays_button).setOnClickListener((l) -> showDisplaysDialog());
 
         LorieView lorieView = findViewById(R.id.lorieView);
         View lorieParent = (View) lorieView.getParent();
@@ -426,7 +360,6 @@ public class MainActivity extends AppCompatActivity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
-        relaunchAsTaggedIfNeeded(intent, false);
     }
 
     @Override
@@ -861,8 +794,6 @@ public class MainActivity extends AppCompatActivity {
     @Override
     public void onResume() {
         super.onResume();
-        if (redirected)
-            return;
 
         app.onActivityResumed(this);
 
@@ -895,11 +826,6 @@ public class MainActivity extends AppCompatActivity {
 
     @Override
     public void onPause() {
-        if (redirected) {
-            super.onPause();
-            return;
-        }
-
         getLorieView().setKeyboardVisible(false);
 
         handler.removeCallbacks(serverWatchdog);
@@ -1061,8 +987,6 @@ public class MainActivity extends AppCompatActivity {
     @Override
     public void onConfigurationChanged(@NonNull Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
-        if (redirected)
-            return;
 
         if (newConfig.orientation != orientation)
             getLorieView().setKeyboardVisible(false);
@@ -1083,7 +1007,7 @@ public class MainActivity extends AppCompatActivity {
         KeyInterceptor.recheck();
 
         // The system bars come back when the window loses focus.
-        if (hasFocus && !redirected) {
+        if (hasFocus) {
             applyImmersiveMode();
             LorieView.markUserActivity();
             handler.removeCallbacks(screenIdleTimeoutCheck);
@@ -1094,8 +1018,6 @@ public class MainActivity extends AppCompatActivity {
     @Override
     public void onUserInteraction() {
         super.onUserInteraction();
-        if (redirected)
-            return;
 
         LorieView.markUserActivity();
         handler.removeCallbacks(screenIdleTimeoutCheck);
@@ -1257,7 +1179,7 @@ public class MainActivity extends AppCompatActivity {
     @RequiresApi(api = VERSION_CODES.O)
     @Override
     public void onUserLeaveHint() {
-        if (redirected || !prefs.PIP.get() || !hasPipPermission(this) || !getLorieView().connected())
+        if (!prefs.PIP.get() || !hasPipPermission(this) || !getLorieView().connected())
             return;
 
         PictureInPictureParams.Builder params = new PictureInPictureParams.Builder();
@@ -1363,8 +1285,6 @@ public class MainActivity extends AppCompatActivity {
         getLorieView().requestFocus();
     }
 
-    private static native void nativeSetLaunchWindowingModeFreeform(Object activityOptions);
-
     static {
         try {
             System.loadLibrary("Xlorie");
@@ -1373,8 +1293,5 @@ public class MainActivity extends AppCompatActivity {
             // tests via the merged Application class) where the Android
             // native library is unavailable; display paths fail clearly later.
         }
-    }
-
-    public static class MainActivityTagged extends MainActivity {
     }
 }

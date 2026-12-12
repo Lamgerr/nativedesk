@@ -22,6 +22,7 @@ import android.hardware.display.DisplayManager;
 import android.hardware.input.InputManager;
 import android.net.Uri;
 import android.os.Handler;
+import android.os.Looper;
 import android.os.Build;
 import android.util.DisplayMetrics;
 import android.view.Display;
@@ -31,7 +32,6 @@ import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.ScaleGestureDetector;
 import android.view.View;
-import android.view.ViewConfiguration;
 
 import androidx.annotation.IntDef;
 import androidx.core.app.NotificationCompat;
@@ -658,11 +658,7 @@ public class TouchInputHandler {
             mGestureListenerHandler.postDelayed(() -> mActivity.getLorieView().clearPinchZoomFocus(), CURSOR_SYNC_RELEASE_GRACE_MS);
         }
 
-        private final Handler mGestureListenerHandler = new Handler(msg -> {
-            if (msg.what == InputStub.BUTTON_LEFT)
-                mInputStrategy.onTap(InputStub.BUTTON_LEFT);
-            return true;
-        });
+        private final Handler mGestureListenerHandler = new Handler(Looper.getMainLooper());
 
         /**
          * Called when the user drags one or more fingers across the touchscreen.
@@ -834,21 +830,28 @@ public class TouchInputHandler {
          */
         @Override
         public void onTap(int pointerCount, float x, float y) {
+            if (mIsDragging) {
+                // A double-tap-hold already sent the button press/release as a
+                // drag. Do not append a second click on the same gesture.
+                mIsDragging = false;
+                return;
+            }
+
             int button = mouseButtonFromPointerCount(pointerCount);
             if (button == InputStub.BUTTON_UNDEFINED)
                 return;
 
-            if (!(mInputStrategy instanceof InputStrategyInterface.TrackpadInputStrategy)) {
+            if (!(mInputStrategy instanceof InputStrategyInterface.TrackpadInputStrategy)
+                    || (mInjector.tapToMove && button == InputStub.BUTTON_LEFT)) {
                 if (screenPointLiesOutsideImageBoundary(x, y))
                     return;
 
                 moveCursorToScreenPoint(x, y);
             }
 
-            if (button != InputStub.BUTTON_LEFT || !(mInjector.tapToMove && mInputStrategy instanceof InputStrategyInterface.TrackpadInputStrategy))
-                mInputStrategy.onTap(button);
-            else
-                mGestureListenerHandler.sendEmptyMessageDelayed(InputStub.BUTTON_LEFT, ViewConfiguration.getDoubleTapTimeout());
+            // Send the click with the same event. Waiting for the double-tap
+            // timeout made every trackpad click feel delayed by ~300 ms.
+            mInputStrategy.onTap(button);
         }
 
         private float mLastFocusX;
@@ -859,7 +862,6 @@ public class TouchInputHandler {
                 switch(e.getActionMasked()) {
                     case MotionEvent.ACTION_DOWN:
                         if (mInjector.tapToMove && mInputStrategy instanceof InputStrategyInterface.TrackpadInputStrategy) {
-                            mGestureListenerHandler.removeMessages(InputStub.BUTTON_LEFT);
                             if (mInputStrategy.onPressAndHold(InputStub.BUTTON_LEFT, true))
                                 mIsDragging = true;
                         }
