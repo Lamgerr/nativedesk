@@ -1,0 +1,60 @@
+name: NativeDesk Android CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build NativeDesk (Android)
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Check out NativeDesk
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Set up JDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools platforms;android-36 build-tools;36.0.0 ndk;29.0.14206865
+          log-accepted-android-sdk-licenses: true
+
+      - name: Check provisioning shell syntax
+        run: bash -n app/src/main/assets/nativedesk/setup-nativedesk.sh
+
+      - name: Run unit tests and assemble debug APK
+        env:
+          TERMUX_PACKAGE_VARIANT: apt-android-7
+          TERMUX_SPLIT_APKS_FOR_DEBUG_BUILDS: "0"
+          TERMUX_APP_VERSION_NAME: 0.1.0
+        run: ./gradlew testDebugUnitTest assembleDebug --stacktrace
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: nativedesk-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nativedesk-test-results
+          path: app/build/test-results/**/*.xml
+          if-no-files-found: ignore
+          retention-days: 14
