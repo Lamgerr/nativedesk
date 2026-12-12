@@ -36,6 +36,10 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.IBinder;
+import android.provider.Settings;
+import android.security.keystore.KeyGenParameterSpec;
+import android.security.keystore.KeyProperties;
+import android.util.Base64;
 import android.util.Log;
 import android.util.Size;
 
@@ -46,11 +50,17 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
+import java.security.KeyStore;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
+
+import javax.crypto.Cipher;
+import javax.crypto.KeyGenerator;
+import javax.crypto.SecretKey;
+import javax.crypto.spec.GCMParameterSpec;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -129,6 +139,7 @@ public class NativeDeskDeviceBridge extends Service {
             registerReceiver(scanReceiver, filter);
 
         handler.post(poll);
+        NativeDeskPasskeyBridge.start(this);
         Log.i(LOG_TAG, "Device bridge started");
     }
 
@@ -138,6 +149,7 @@ public class NativeDeskDeviceBridge extends Service {
             unregisterReceiver(scanReceiver);
         } catch (RuntimeException ignored) {
         }
+        NativeDeskPasskeyBridge.stop();
         if (handler != null)
             handler.removeCallbacks(poll);
         if (thread != null)
@@ -266,6 +278,24 @@ public class NativeDeskDeviceBridge extends Service {
                 break;
             case "wifi_set_enabled":
                 wifiSetEnabled(id, json.optBoolean("enabled"));
+                break;
+            case "wifi_forget":
+                wifiForget(id, json.optString("ssid"));
+                break;
+            case "wifi_open_settings":
+                wifiOpenSettings(id);
+                break;
+            case "secret_set":
+                secretSet(id, json);
+                break;
+            case "secret_get":
+                secretGet(id, json.optString("service"), json.optString("account"));
+                break;
+            case "secret_list":
+                secretList(id);
+                break;
+            case "secret_delete":
+                secretDelete(id, json.optString("service"), json.optString("account"));
                 break;
             case "camera_capture":
                 cameraCapture(id, json.optString("cameraId"), json.optString("facing", "back"));
@@ -597,6 +627,265 @@ public class NativeDeskDeviceBridge extends Service {
         }
     }
 
+    @SuppressLint("MissingPermission")
+    private void wifiForget(String requestId, String ssid) {
+        WifiManager wm = wifiManager();
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                List<WifiNetworkSuggestion> suggestions = wm.getNetworkSuggestions();
+                List<WifiNetworkSuggestion> toRemove = new ArrayList<>();
+                if (suggestions != null)
+                    for (WifiNetworkSuggestion suggestion : suggestions)
+                        if (ssid.equals(suggestion.getSsid()))
+                            toRemove.add(suggestion);
+                if (toRemove.isEmpty()) {
+                    writeResponse(requestId, false, "No NativeDesk-saved Wi-Fi network named " + ssid + " to forget", null);
+                    return;
+                }
+                int status = wm.removeNetworkSuggestions(toRemove);
+                writeResponse(requestId, status == WifiManager.STATUS_NETWORK_SUGGESTIONS_SUCCESS,
+                    "Forgot Wi-Fi network " + ssid + (status == WifiManager.STATUS_NETWORK_SUGGESTIONS_SUCCESS ? "" : " (status " + status + ")"), null);
+            } else {
+                //noinspection deprecation
+                boolean removed = false;
+                //noinspection deprecation
+                for (WifiConfiguration config : wm.getConfiguredNetworks())
+                    if (config.SSID != null && config.SSID.replace("\"", "").equals(ssid)) {
+                        //noinspection deprecation
+                        removed = wm.removeNetwork(config.networkId) || removed;
+                    }
+                writeResponse(requestId, removed, removed ? "Forgot Wi-Fi network " + ssid : "Network not found among saved networks", null);
+            }
+        } catch (Exception e) {
+            writeResponse(requestId, false, "Forget failed: " + e.getMessage(), null);
+        }
+    }
+
+    /** Full Android Wi-Fi management surface: the system panel/settings page. */
+    private void wifiOpenSettings(String requestId) {
+        try {
+            Intent intent;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                intent = new Intent(Settings.Panel.ACTION_WIFI);
+            } else {
+                intent = new Intent(Settings.ACTION_WIFI_SETTINGS);
+            }
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(intent);
+            writeResponse(requestId, true, "Android Wi-Fi settings opened on the device", null);
+        } catch (Exception e) {
+            try {
+                Intent fallback = new Intent(Settings.ACTION_WIFI_SETTINGS);
+                fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(fallback);
+                writeResponse(requestId, true, "Android Wi-Fi settings opened on the device", null);
+            } catch (Exception fallbackError) {
+                writeResponse(requestId, false, "Could not open Wi-Fi settings: " + fallbackError.getMessage(), null);
+            }
+        }
+    }
+
+    private JSONObject passkeyStatus() {
+        JSONObject passkey = new JSONObject();
+        try {
+            passkey.put("socket", NativeDeskPasskeyBridge.socketPath(this));
+            passkey.put("available", NativeDeskPasskeyBridge.isAvailable(this));
+            passkey.put("protocol", "CTAP2 length-prefixed frames over the Unix socket; Android Credential Manager performs registration/assertion");
+        } catch (Exception e) {
+            try {
+                passkey.put("error", e.toString());
+            } catch (Exception ignored) {
+            }
+        }
+        return passkey;
+    }
+
+    // ----------------------------------------------------------------- secrets
+    // Native secrets vault: values are AES-GCM encrypted with a key held in
+    // the AndroidKeyStore (hardware-backed where the device supports it);
+    // only ciphertext + metadata ever touches disk. Desktop apps reach it
+    // through the bridge actions below (same protocol as everything else).
+
+    private static final String SECRET_KEY_ALIAS = "nativedesk-secrets-v1";
+
+    private File vaultFile() {
+        return new File(new File(getFilesDir(), "home"), ".nativedesk/secrets.vault.json");
+    }
+
+    private SecretKey secretKey() throws Exception {
+        KeyStore keyStore = KeyStore.getInstance("AndroidKeyStore");
+        keyStore.load(null);
+        SecretKey existing = (SecretKey) keyStore.getKey(SECRET_KEY_ALIAS, null);
+        if (existing != null)
+            return existing;
+        KeyGenerator generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
+        KeyGenParameterSpec spec = new KeyGenParameterSpec.Builder(SECRET_KEY_ALIAS,
+            KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setKeySize(256)
+            .build();
+        generator.init(spec);
+        return generator.generateKey();
+    }
+
+    private JSONObject loadVault() {
+        try {
+            File vault = vaultFile();
+            if (vault.isFile())
+                return new JSONObject(readFile(vault));
+        } catch (Exception e) {
+            Log.w(LOG_TAG, "Vault load failed, starting empty", e);
+        }
+        JSONObject vault = new JSONObject();
+        try {
+            vault.put("entries", new JSONArray());
+        } catch (Exception ignored) {
+        }
+        return vault;
+    }
+
+    private void saveVault(JSONObject vault) throws Exception {
+        File parent = vaultFile().getParentFile();
+        if (parent != null)
+            //noinspection ResultOfMethodCallIgnored
+            parent.mkdirs();
+        writeAtomic(vaultFile(), vault.toString());
+    }
+
+    private static JSONObject findEntry(JSONArray entries, String service, String account) {
+        for (int i = 0; i < entries.length(); i++) {
+            JSONObject entry = entries.optJSONObject(i);
+            if (entry != null && service.equals(entry.optString("service")) && account.equals(entry.optString("account")))
+                return entry;
+        }
+        return null;
+    }
+
+    private void secretSet(String requestId, JSONObject json) {
+        String service = json.optString("service");
+        String account = json.optString("account");
+        if (service.isEmpty() || account.isEmpty() || !json.has("value")) {
+            writeResponse(requestId, false, "secret_set needs service, account and value", null);
+            return;
+        }
+        try {
+            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+            cipher.init(Cipher.ENCRYPT_MODE, secretKey());
+            byte[] ciphertext = cipher.doFinal(json.optString("value").getBytes(StandardCharsets.UTF_8));
+            JSONObject vault = loadVault();
+            JSONArray entries = vault.optJSONArray("entries");
+            if (entries == null) {
+                entries = new JSONArray();
+                vault.put("entries", entries);
+            }
+            JSONObject entry = findEntry(entries, service, account);
+            long now = System.currentTimeMillis();
+            if (entry == null) {
+                entry = new JSONObject();
+                entry.put("service", service);
+                entry.put("account", account);
+                entry.put("created", now);
+                entries.put(entry);
+            }
+            entry.put("iv", Base64.encodeToString(cipher.getIV(), Base64.NO_WRAP));
+            entry.put("data", Base64.encodeToString(ciphertext, Base64.NO_WRAP));
+            entry.put("updated", now);
+            saveVault(vault);
+            writeResponse(requestId, true, "Saved secret " + service + " / " + account + " to the NativeDesk vault", null);
+        } catch (Exception e) {
+            writeResponse(requestId, false, "Saving secret failed: " + e.getMessage(), null);
+        }
+    }
+
+    private void secretGet(String requestId, String service, String account) {
+        try {
+            JSONObject entry = findEntry(loadVault().optJSONArray("entries") != null
+                ? loadVault().optJSONArray("entries") : new JSONArray(), service, account);
+            if (entry == null) {
+                writeResponse(requestId, false, "No secret for " + service + " / " + account, null);
+                return;
+            }
+            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+            cipher.init(Cipher.DECRYPT_MODE, secretKey(),
+                new GCMParameterSpec(128, Base64.decode(entry.optString("iv"), Base64.NO_WRAP)));
+            byte[] plain = cipher.doFinal(Base64.decode(entry.optString("data"), Base64.NO_WRAP));
+            JSONObject extra = new JSONObject();
+            extra.put("value", new String(plain, StandardCharsets.UTF_8));
+            writeResponse(requestId, true, "Secret retrieved", extra);
+        } catch (Exception e) {
+            writeResponse(requestId, false, "Reading secret failed: " + e.getMessage(), null);
+        }
+    }
+
+    private void secretList(String requestId) {
+        try {
+            JSONObject extra = new JSONObject();
+            extra.put("entries", secretMetadata());
+            writeResponse(requestId, true, "ok", extra);
+        } catch (Exception e) {
+            writeResponse(requestId, false, "Listing secrets failed: " + e.getMessage(), null);
+        }
+    }
+
+    private void secretDelete(String requestId, String service, String account) {
+        try {
+            JSONObject vault = loadVault();
+            JSONArray entries = vault.optJSONArray("entries");
+            JSONArray kept = new JSONArray();
+            boolean removed = false;
+            if (entries != null)
+                for (int i = 0; i < entries.length(); i++) {
+                    JSONObject entry = entries.optJSONObject(i);
+                    if (entry != null && service.equals(entry.optString("service")) && account.equals(entry.optString("account"))) {
+                        removed = true;
+                    } else if (entry != null) {
+                        kept.put(entry);
+                    }
+                }
+            vault.put("entries", kept);
+            saveVault(vault);
+            writeResponse(requestId, removed, removed ? "Deleted secret " + service + " / " + account : "No such secret", null);
+        } catch (Exception e) {
+            writeResponse(requestId, false, "Deleting secret failed: " + e.getMessage(), null);
+        }
+    }
+
+    private JSONArray secretMetadata() {
+        JSONArray metadata = new JSONArray();
+        JSONArray entries = loadVault().optJSONArray("entries");
+        if (entries != null)
+            for (int i = 0; i < entries.length(); i++) {
+                JSONObject entry = entries.optJSONObject(i);
+                if (entry == null)
+                    continue;
+                JSONObject item = new JSONObject();
+                try {
+                    item.put("service", entry.optString("service"));
+                    item.put("account", entry.optString("account"));
+                    item.put("created", entry.optLong("created"));
+                    item.put("updated", entry.optLong("updated"));
+                } catch (Exception ignored) {
+                }
+                metadata.put(item);
+            }
+        return metadata;
+    }
+
+    private JSONObject secretStatus() {
+        JSONObject status = new JSONObject();
+        try {
+            status.put("count", secretMetadata().length());
+            status.put("algorithm", "AES-256-GCM, key in AndroidKeyStore");
+        } catch (Exception e) {
+            try {
+                status.put("error", e.toString());
+            } catch (Exception ignored) {
+            }
+        }
+        return status;
+    }
+
     private void wifiSetEnabled(String requestId, boolean enabled) {
         try {
             //noinspection deprecation
@@ -814,6 +1103,8 @@ public class NativeDeskDeviceBridge extends Service {
             root.put("cameras", cameraStatus());
             root.put("battery", batteryStatus());
             root.put("permissions", permissionStatus());
+            root.put("passkey", passkeyStatus());
+            root.put("secrets", secretStatus());
         } catch (Exception e) {
             try {
                 root.put("error", e.toString());
@@ -888,6 +1179,20 @@ public class NativeDeskDeviceBridge extends Service {
                     wifi.put("frequencyMHz", info.getFrequency());
             }
             wifi.put("scanResults", scanResults);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                JSONArray suggestions = new JSONArray();
+                try {
+                    List<WifiNetworkSuggestion> own = wm.getNetworkSuggestions();
+                    if (own != null)
+                        for (WifiNetworkSuggestion suggestion : own) {
+                            JSONObject item = new JSONObject();
+                            item.put("ssid", suggestion.getSsid());
+                            suggestions.put(item);
+                        }
+                } catch (Exception ignored) {
+                }
+                wifi.put("suggestions", suggestions);
+            }
         } catch (Exception e) {
             try {
                 wifi.put("error", e.toString());
@@ -912,6 +1217,16 @@ public class NativeDeskDeviceBridge extends Service {
                     if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) transports.put("vpn");
                     if (caps.hasTransport(NetworkCapabilities.TRANSPORT_BLUETOOTH)) transports.put("bluetooth");
                     network.put("validated", caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED));
+                }
+                android.net.LinkProperties link = cm.getLinkProperties(active);
+                if (link != null) {
+                    if (!link.getDnsServers().isEmpty())
+                        network.put("dns", link.getDnsServers().get(0).getHostAddress());
+                    for (android.net.RouteInfo route : link.getRoutes())
+                        if (route.getGateway() != null && !route.getGateway().toString().equals("0.0.0.0")) {
+                            network.put("gateway", route.getGateway().getHostAddress());
+                            break;
+                        }
                 }
             }
             network.put("transports", transports);

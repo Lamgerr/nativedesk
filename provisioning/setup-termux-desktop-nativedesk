@@ -215,7 +215,7 @@ base_packages=(
     termux-x11
     proot-distro
     pulseaudio gnome-keyring
-    python pygobject gtk3
+    python pygobject gtk3 libsecret
     fontconfig freetype
     otf-noto-sans-cjk
     unzip
@@ -347,6 +347,8 @@ install_desktop_settings() {
     fi
     cp "$src" "$PREFIX/bin/nativedesk-settings"
     chmod +x "$PREFIX/bin/nativedesk-settings"
+    cp "$src" "$PREFIX/bin/nativedesk-secret"
+    chmod +x "$PREFIX/bin/nativedesk-secret"
     mkdir -p "$PREFIX/share/applications"
     cat >"$PREFIX/share/applications/nativedesk-settings.desktop" <<'SETTINGSOF'
 [Desktop Entry]
@@ -524,6 +526,7 @@ command -v kitty >/dev/null 2>&1 || fail "Kitty missing after installation."
 command -v zed >/dev/null 2>&1 || fail "Zed missing after installation."
 command -v yapfast >/dev/null 2>&1 || fail "Yapfast launcher missing after installation."
 command -v nativedesk-settings >/dev/null 2>&1 || fail "NativeDesk Settings app missing after installation."
+command -v nativedesk-secret >/dev/null 2>&1 || fail "nativedesk-secret CLI missing after installation."
 if [ ! -x "$PREFIX/var/lib/proot-distro/containers/debian/rootfs/usr/local/bin/yapfast" ]; then
     log "WARNING: Yapfast binary was not downloaded during setup (see warning above); its launcher is installed and will explain how to finish the install."
 fi

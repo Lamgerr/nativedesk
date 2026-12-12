@@ -13,10 +13,14 @@ Android side and tested with a live microphone level measurement.
 GTK3/PyGObject, no other dependencies beyond pactl (PulseAudio) at runtime.
 """
 
+import getpass
 import json
 import os
 import shutil
+import socket
+import struct
 import subprocess
+import sys
 import threading
 import time
 import uuid
@@ -106,6 +110,78 @@ class Bridge:
             )
 
         threading.Thread(target=poll, daemon=True).start()
+
+    def request_sync(self, payload, timeout=30):
+        request_id = uuid.uuid4().hex
+        payload = dict(payload)
+        payload["id"] = request_id
+        tmp = BRIDGE_DIR / "request.json.tmp"
+        tmp.write_text(json.dumps(payload))
+        tmp.replace(BRIDGE_DIR / "request.json")
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            try:
+                response = json.loads((BRIDGE_DIR / "response.json").read_text())
+                if response.get("id") == request_id:
+                    return response
+            except Exception:
+                pass
+            time.sleep(0.25)
+        return {"ok": False, "message": "Device bridge did not respond. Open the NativeDesk app once so the bridge service starts."}
+
+
+def _cbor_decode(data, pos=0):
+    """Minimal CBOR decoder for CTAP responses (ints, bytes, text, lists, maps)."""
+    initial = data[pos]
+    pos += 1
+    major, info = initial >> 5, initial & 0x1F
+
+    def argument(info, pos):
+        if info < 24:
+            return info, pos
+        if info == 24:
+            return data[pos], pos + 1
+        if info == 25:
+            return struct.unpack_from(">H", data, pos)[0], pos + 2
+        if info == 26:
+            return struct.unpack_from(">I", data, pos)[0], pos + 4
+        if info == 27:
+            return struct.unpack_from(">Q", data, pos)[0], pos + 8
+        raise ValueError(f"unsupported CBOR info {info}")
+
+    if major == 0:
+        value, pos = argument(info, pos)
+        return value, pos
+    if major == 1:
+        value, pos = argument(info, pos)
+        return -1 - value, pos
+    if major in (2, 3):
+        length, pos = argument(info, pos)
+        raw = data[pos:pos + length]
+        return (raw if major == 2 else raw.decode("utf-8")), pos + length
+    if major == 4:
+        length, pos = argument(info, pos)
+        items = []
+        for _ in range(length):
+            item, pos = _cbor_decode(data, pos)
+            items.append(item)
+        return items, pos
+    if major == 5:
+        length, pos = argument(info, pos)
+        result = {}
+        for _ in range(length):
+            key, pos = _cbor_decode(data, pos)
+            value, pos = _cbor_decode(data, pos)
+            result[key] = value
+        return result, pos
+    if major == 7:
+        if info == 20:
+            return False, pos
+        if info == 21:
+            return True, pos
+        if info == 22:
+            return None, pos
+    raise ValueError(f"unsupported CBOR major {major}")
 
 
 # ------------------------------------------------------------------ termux.conf
@@ -242,6 +318,8 @@ class SettingsWindow(Gtk.Window):
             ("audio", "Audio", self.build_audio),
             ("wifi", "Wi-Fi", self.build_wifi),
             ("camera", "Camera", self.build_camera),
+            ("passkey", "Passkeys", self.build_passkey),
+            ("secrets", "Secrets", self.build_secrets),
             ("termux", "Termux", self.build_termux),
             ("system", "System", self.build_system),
         ]
@@ -632,11 +710,21 @@ class SettingsWindow(Gtk.Window):
             {"action": "wifi_disconnect"}, lambda resp: self._bridge_done(resp, refresh=True)))
         actions.pack_start(scan_button, False, False, 0)
         actions.pack_start(disconnect_button, False, False, 0)
+        settings_button = Gtk.Button(label="Android Wi-Fi settings")
+        settings_button.get_style_context().add_class("nav-button")
+        settings_button.connect("clicked", lambda _w: self.bridge.request(
+            {"action": "wifi_open_settings"}, lambda resp: self._bridge_done(resp)))
+        actions.pack_start(settings_button, False, False, 0)
         card.pack_start(actions, False, False, 0)
 
         list_card = self.card(page, "Network results")
         self.wifi_list_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         list_card.pack_start(self.wifi_list_box, False, False, 0)
+
+        saved_card = self.card(page, "Saved by NativeDesk")
+        saved_card.pack_start(self.label("Networks NativeDesk suggested. Forgetting one removes it from Android's suggestion list.", dim=True), False, False, 0)
+        self.wifi_saved_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        saved_card.pack_start(self.wifi_saved_box, False, False, 0)
         return page.get_parent()
 
     def _on_wifi_toggled(self, widget, _pspec):
@@ -659,14 +747,33 @@ class SettingsWindow(Gtk.Window):
         self._signatures["wifi"] = signature
         ssid = wifi.get("ssid") or ""
         connected = ssid and ssid != "<unknown ssid>"
+        network = status.get("network", {})
+        detail = ""
+        if network.get("gateway"):
+            detail += f" · gateway {network.get('gateway')}"
+        if network.get("dns"):
+            detail += f" · DNS {network.get('dns')}"
         self.wifi_status.set_text(
             f"{'Connected to ' + ssid if connected else 'Not connected'}"
             + (f" · {wifi.get('ip')}" if wifi.get("ip") else "")
             + (f" · {wifi.get('linkSpeedMbps')} Mbps · {wifi.get('frequencyMHz')} MHz" if wifi.get("frequencyMHz") else "")
+            + detail
         )
         self._wifi_updating = True
         self.wifi_toggle.set_active(bool(wifi.get("enabled")))
         self._wifi_updating = False
+        self.clear(self.wifi_saved_box)
+        suggestions = wifi.get("suggestions") or []
+        if suggestions:
+            for item in suggestions:
+                self._device_row(
+                    self.wifi_saved_box, str(item.get("ssid")), "Forget",
+                    lambda _w, s=item.get("ssid"): self.bridge.request(
+                        {"action": "wifi_forget", "ssid": s},
+                        lambda resp: self._bridge_done(resp, refresh=True)),
+                )
+        else:
+            self.wifi_saved_box.pack_start(self.label("No networks saved by NativeDesk yet.", dim=True), False, False, 0)
         self.clear(self.wifi_list_box)
         results = wifi.get("scanResults") or []
         if not results:
@@ -778,6 +885,296 @@ class SettingsWindow(Gtk.Window):
             self.camera_path.set_text(f"Saved to {path}")
         else:
             self.camera_path.set_text(response.get("message", "Capture failed."))
+
+    # ---------------------------------------------------------------- passkey
+
+    def build_passkey(self):
+        page = self.page_box()
+        card = self.card(page, "Passkeys (Android Credential Manager)")
+        card.pack_start(
+            self.label(
+                "Desktop apps have no platform passkey authenticator, so NativeDesk bridges one: a CTAP2 "
+                "authenticator on a Unix socket, backed by Android's native Credential Manager. Create or use a "
+                "passkey in any app that speaks CTAP2 to this socket and Android shows its passkey sheet — keys "
+                "live in the system credential store, exactly like in Android apps.",
+                dim=True,
+            ),
+            False, False, 0,
+        )
+        self.passkey_status = self.label("…", dim=True)
+        card.pack_start(self.passkey_status, False, False, 0)
+        test_button = Gtk.Button(label="Test authenticator (authenticatorInfo)")
+        test_button.get_style_context().add_class("nav-button")
+        test_button.connect("clicked", lambda _w: self._passkey_test())
+        card.pack_start(test_button, False, False, 0)
+        self.passkey_result = self.label("", dim=True)
+        card.pack_start(self.passkey_result, False, False, 0)
+        how = self.card(page, "How desktop apps use it")
+        how.pack_start(
+            self.label(
+                "Socket: ~/.nativedesk/passkey.sock\n"
+                "Framing: 4-byte big-endian length, then 1 command byte + CBOR (CTAP2) parameters.\n"
+                "Commands: makeCredential (0x01), getAssertion (0x02), authenticatorInfo (0x04). "
+                "Registration and sign-in prompt with the native Android passkey UI.",
+                dim=True,
+            ),
+            False, False, 0,
+        )
+        return page.get_parent()
+
+    def _passkey_status_refresh(self, status):
+        passkey = status.get("passkey", {})
+        if passkey:
+            state = "available" if passkey.get("available") else "not listening yet (open NativeDesk so the bridge starts)"
+            self.passkey_status.set_text(f"Socket: {passkey.get('socket', '')} — {state}")
+
+    def _passkey_test(self):
+        self.passkey_result.set_text("Talking to the authenticator…")
+
+        def work():
+            path = str(BRIDGE_DIR / "passkey.sock")
+            try:
+                sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                sock.settimeout(10)
+                sock.connect(path)
+                sock.sendall(struct.pack(">I", 1) + b"\x04")  # authenticatorInfo
+                header = b""
+                while len(header) < 4:
+                    chunk = sock.recv(4 - len(header))
+                    if not chunk:
+                        break
+                    header += chunk
+                length = struct.unpack(">I", header)[0]
+                body = b""
+                while len(body) < length:
+                    chunk = sock.recv(length - len(body))
+                    if not chunk:
+                        break
+                    body += chunk
+                sock.close()
+                if not body:
+                    raise OSError("empty reply")
+                if body[0] != 0:
+                    raise OSError(f"authenticator status 0x{body[0]:02x}")
+                info, _pos = _cbor_decode(body, 1)
+                versions = ", ".join(info.get(1, []))
+                aaguid = info.get(3, b"")
+                text = f"Authenticator OK — versions: {versions or 'FIDO_2_1'} · AAGUID: {aaguid.hex() if isinstance(aaguid, bytes) else aaguid}"
+            except Exception as exc:  # noqa: BLE001
+                text = f"Authenticator test failed: {exc}. Make sure NativeDesk is open so the bridge is running."
+            GLib.idle_add(self.passkey_result.set_text, text)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    # ----------------------------------------------------------------- secrets
+
+    def build_secrets(self):
+        page = self.page_box()
+        vault_card = self.card(page, "NativeDesk vault (Android Keystore)")
+        vault_card.pack_start(
+            self.label(
+                "Secrets are AES-256-GCM encrypted with a key held in the AndroidKeyStore; only ciphertext "
+                "touches disk. Desktop apps can use them from the terminal: nativedesk-secret get|set|list|delete",
+                dim=True,
+            ),
+            False, False, 0,
+        )
+        self.secret_count = self.label("", dim=True)
+        vault_card.pack_start(self.secret_count, False, False, 0)
+        fields = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        service_entry = Gtk.Entry()
+        service_entry.set_placeholder_text("Service (e.g. discord, github)")
+        account_entry = Gtk.Entry()
+        account_entry.set_placeholder_text("Account (e.g. lamgerr)")
+        secret_entry = Gtk.Entry()
+        secret_entry.set_placeholder_text("Secret value")
+        secret_entry.set_visibility(False)
+        secret_entry.set_invisible_char("●")
+        for entry in (service_entry, account_entry, secret_entry):
+            fields.pack_start(entry, False, False, 0)
+        save_button = Gtk.Button(label="Save secret")
+        save_button.get_style_context().add_class("nav-button")
+
+        def save(_w):
+            service, account, value = service_entry.get_text().strip(), account_entry.get_text().strip(), secret_entry.get_text()
+            if not service or not account:
+                self.show_message("Service and account are required.")
+                return
+            self.bridge.request(
+                {"action": "secret_set", "service": service, "account": account, "value": value},
+                lambda resp: (self._secret_mirror(service, account, value) if resp.get("ok") else None,
+                              self._bridge_done(resp, refresh=True), self._list_secrets()),
+            )
+            secret_entry.set_text("")
+
+        save_button.connect("clicked", save)
+        fields.pack_start(save_button, False, False, 0)
+        vault_card.pack_start(fields, False, False, 0)
+        self.secret_list_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        vault_card.pack_start(self.secret_list_box, False, False, 0)
+
+        keyring_card = self.card(page, "GNOME keyring (session)")
+        self.keyring_status = self.label("", dim=True)
+        keyring_card.pack_start(self.keyring_status, False, False, 0)
+        keyring_actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        for text, callback in (
+            ("Start keyring service", self._start_keyring),
+            ("Unlock keyring", self._unlock_keyring),
+            ("Open Seahorse", self._open_seahorse),
+        ):
+            button = Gtk.Button(label=text)
+            button.get_style_context().add_class("nav-button")
+            button.connect("clicked", lambda _w, cb=callback: cb())
+            keyring_actions.pack_start(button, False, False, 0)
+        keyring_card.pack_start(keyring_actions, False, False, 0)
+        keyring_card.pack_start(
+            self.label("Linux apps using libsecret/gnome-keyring (browsers, git credential helpers) store here; the NativeDesk vault above mirrors to it when secret-tool is installed.", dim=True),
+            False, False, 0,
+        )
+        return page.get_parent()
+
+    def _secret_mirror(self, service, account, value):
+        if shutil.which("secret-tool"):
+            try:
+                subprocess.run(
+                    ["secret-tool", "store", "--label=nativedesk", "service", service, "account", account],
+                    input=value + "\n", text=True, timeout=10, capture_output=True,
+                )
+            except Exception:
+                pass
+
+    def _secret_clear_mirror(self, service, account):
+        if shutil.which("secret-tool"):
+            run_cmd(["secret-tool", "clear", "service", service, "account", account])
+
+    def _list_secrets(self):
+        def done(response):
+            self.clear(self.secret_list_box)
+            entries = response.get("entries") or []
+            if not entries:
+                self.secret_list_box.pack_start(self.label("No secrets saved yet.", dim=True), False, False, 0)
+                return
+            for entry in entries:
+                service, account = entry.get("service", ""), entry.get("account", "")
+                row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+                label = self.label(f"{service} · {account}")
+                label.set_hexpand(True)
+                reveal = Gtk.Button(label="Reveal")
+                reveal.get_style_context().add_class("nav-button")
+                reveal.connect("clicked", lambda _w, s=service, a=account: self._reveal_secret(s, a))
+                delete = Gtk.Button(label="Delete")
+                delete.get_style_context().add_class("nav-button")
+                delete.connect("clicked", lambda _w, s=service, a=account: self.bridge.request(
+                    {"action": "secret_delete", "service": s, "account": a},
+                    lambda resp: (self._secret_clear_mirror(s, a), self._bridge_done(resp, refresh=True), self._list_secrets())))
+                row.pack_start(label, True, True, 0)
+                row.pack_start(reveal, False, False, 0)
+                row.pack_start(delete, False, False, 0)
+                self.secret_list_box.pack_start(row, False, False, 0)
+            self.secret_list_box.show_all()
+
+        self.bridge.request({"action": "secret_list"}, done, timeout=15)
+
+    def _reveal_secret(self, service, account):
+        def done(response):
+            if response.get("ok"):
+                dialog = Gtk.Dialog(title=f"{service} / {account}", transient_for=self, flags=0)
+                dialog.add_button("Copy", Gtk.ResponseType.OK)
+                dialog.add_button("Close", Gtk.ResponseType.CANCEL)
+                entry = Gtk.Entry()
+                entry.set_text(response.get("value", ""))
+                entry.set_visibility(False)
+                entry.set_invisible_char("●")
+                entry.set_size_request(360, -1)
+                dialog.get_content_area().pack_start(entry, False, False, 0)
+                dialog.show_all()
+                choice = dialog.run()
+                if choice == Gtk.ResponseType.OK:
+                    try:
+                        from gi.repository import Gdk
+
+                        Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).set_text(entry.get_text(), -1)
+                    except Exception:
+                        pass
+                dialog.destroy()
+            else:
+                self.show_message(response.get("message", "Could not read secret."))
+
+        self.bridge.request({"action": "secret_get", "service": service, "account": account}, done, timeout=15)
+
+    def _secrets_status_refresh(self, status):
+        vault = status.get("secrets", {})
+        if vault:
+            self.secret_count.set_text(f"{vault.get('count', 0)} secret(s) · {vault.get('algorithm', '')}")
+        entries = status.get("secrets", {}).get("count")
+        if entries is not None and self._signatures.get("secret-count") != entries:
+            self._signatures["secret-count"] = entries
+            self._list_secrets()
+        self._keyring_refresh()
+
+    @staticmethod
+    def _dbus_env():
+        env = dict(os.environ)
+        if not env.get("DBUS_SESSION_BUS_ADDRESS"):
+            runtime = Path(env.get("XDG_RUNTIME_DIR", str(PREFIX / "tmp")))
+            bus = runtime / "bus"
+            if bus.exists():
+                env["DBUS_SESSION_BUS_ADDRESS"] = f"unix:path={bus}"
+        return env
+
+    def _keyring_refresh(self):
+        runtime = Path(os.environ.get("XDG_RUNTIME_DIR", str(PREFIX / "tmp")))
+        running = (runtime / "keyring" / "control").exists()
+        keyrings = list((HOME / ".local/share/keyrings").glob("*.keyring")) if (HOME / ".local/share/keyrings").exists() else []
+        _rc, out = run_cmd(["pgrep", "-f", "gnome-keyring-daemon"], timeout=5)
+        proc_running = bool(out.strip())
+        self.keyring_status.set_text(
+            f"gnome-keyring-daemon: {'running' if proc_running or running else 'not running'} · "
+            f"{len(keyrings)} keyring file(s) in ~/.local/share/keyrings"
+        )
+
+    def _start_keyring(self):
+        env = self._dbus_env()
+        runtime = Path(env.get("XDG_RUNTIME_DIR", str(PREFIX / "tmp")))
+        runtime.mkdir(parents=True, exist_ok=True)
+        if not env.get("DBUS_SESSION_BUS_ADDRESS"):
+            subprocess.run(["dbus-daemon", "--session", "--fork", f"--address=unix:path={runtime / 'bus'}"], capture_output=True)
+            env["DBUS_SESSION_BUS_ADDRESS"] = f"unix:path={runtime / 'bus'}"
+        subprocess.Popen(
+            ["gnome-keyring-daemon", "--start", "--components=secrets"],
+            env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+        GLib.timeout_add(1200, lambda: (self._keyring_refresh(), False)[1])
+
+    def _unlock_keyring(self):
+        dialog = Gtk.Dialog(title="Unlock keyring", transient_for=self, flags=0)
+        dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
+        dialog.add_button("Unlock", Gtk.ResponseType.OK)
+        entry = Gtk.Entry()
+        entry.set_visibility(False)
+        entry.set_invisible_char("●")
+        entry.set_placeholder_text("Keyring password")
+        dialog.get_content_area().pack_start(entry, False, False, 0)
+        dialog.show_all()
+        response = dialog.run()
+        password = entry.get_text()
+        dialog.destroy()
+        if response == Gtk.ResponseType.OK and password:
+            try:
+                subprocess.run(
+                    ["gnome-keyring-daemon", "--unlock"], input=password + "\n", text=True,
+                    timeout=15, capture_output=True, env=self._dbus_env(),
+                )
+            except Exception as exc:  # noqa: BLE001
+                self.show_message(f"Unlock failed: {exc}")
+                return
+            self._keyring_refresh()
+
+    def _open_seahorse(self):
+        if shutil.which("seahorse"):
+            subprocess.Popen(["seahorse"])
+        else:
+            self.show_message("Seahorse is not installed. Install it with: pkg install seahorse")
 
     # ------------------------------------------------------------------ termux
 
@@ -989,6 +1386,8 @@ class SettingsWindow(Gtk.Window):
         self._audio_signature_refresh(status)
         self._wifi_signature_refresh(status)
         self._camera_signature_refresh(status)
+        self._passkey_status_refresh(status)
+        self._secrets_status_refresh(status)
         self._pulse_refresh()
 
         self.clear(self.perm_box)
@@ -996,7 +1395,71 @@ class SettingsWindow(Gtk.Window):
         return True
 
 
+def cli_secret(argv):
+    """nativedesk-secret CLI: set/get/list/delete against the Android vault."""
+    bridge = Bridge()
+    if not argv:
+        argv = ["list"]
+    command = argv[0]
+    if command == "set":
+        if len(argv) < 3:
+            print("usage: nativedesk-secret set <service> <account> [value]", file=sys.stderr)
+            return 2
+        service, account = argv[1], argv[2]
+        value = argv[3] if len(argv) > 3 else getpass.getpass("Secret: ")
+        response = bridge.request_sync({"action": "secret_set", "service": service, "account": account, "value": value})
+        if response.get("ok") and shutil.which("secret-tool"):
+            subprocess.run(
+                ["secret-tool", "store", "--label=nativedesk", "service", service, "account", account],
+                input=value + "\n", text=True, capture_output=True,
+            )
+        print(response.get("message", ""))
+        return 0 if response.get("ok") else 1
+    if command == "get":
+        if len(argv) < 3:
+            print("usage: nativedesk-secret get <service> <account>", file=sys.stderr)
+            return 2
+        service, account = argv[1], argv[2]
+        if shutil.which("secret-tool"):
+            proc = subprocess.run(["secret-tool", "lookup", "service", service, "account", account],
+                                  capture_output=True, text=True)
+            if proc.returncode == 0 and proc.stdout.strip():
+                print(proc.stdout.rstrip("\n"))
+                return 0
+        response = bridge.request_sync({"action": "secret_get", "service": service, "account": account})
+        if response.get("ok"):
+            print(response.get("value", ""))
+            return 0
+        print(response.get("message", ""), file=sys.stderr)
+        return 1
+    if command == "list":
+        response = bridge.request_sync({"action": "secret_list"})
+        if not response.get("ok"):
+            print(response.get("message", ""), file=sys.stderr)
+            return 1
+        for entry in response.get("entries", []):
+            print(f"{entry.get('service')}\t{entry.get('account')}")
+        return 0
+    if command == "delete":
+        if len(argv) < 3:
+            print("usage: nativedesk-secret delete <service> <account>", file=sys.stderr)
+            return 2
+        service, account = argv[1], argv[2]
+        response = bridge.request_sync({"action": "secret_delete", "service": service, "account": account})
+        if response.get("ok") and shutil.which("secret-tool"):
+            run_cmd(["secret-tool", "clear", "service", service, "account", account])
+        print(response.get("message", ""))
+        return 0 if response.get("ok") else 1
+    print("usage: nativedesk-secret set|get|list|delete ...", file=sys.stderr)
+    return 2
+
+
 def main():
+    invoked_as_secret = "secret" in Path(sys.argv[0]).name
+    if len(sys.argv) > 1 and sys.argv[1] == "secret":
+        raise SystemExit(cli_secret(sys.argv[2:]))
+    if invoked_as_secret:
+        raise SystemExit(cli_secret(sys.argv[1:]))
     window = SettingsWindow()
     window.connect("destroy", Gtk.main_quit)
     window.show_all()

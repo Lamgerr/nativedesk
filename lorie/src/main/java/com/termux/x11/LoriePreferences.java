@@ -136,6 +136,7 @@ public class LoriePreferences extends AppCompatActivity implements PreferenceFra
         // PreferenceFragment implementation below is retained unreachable for
         // reference/fallback, as are PrefsProto and Receiver, which the
         // generated Prefs class and the termux-x11-preference loader use.
+        boolean forwarded = false;
         try {
             Intent intent = new Intent();
             intent.setComponent(new android.content.ComponentName(getPackageName(), "com.termux.app.NativeDeskX11PreferencesActivity"));
@@ -145,10 +146,13 @@ public class LoriePreferences extends AppCompatActivity implements PreferenceFra
                     intent.putExtras(getIntent().getExtras());
             }
             startActivity(intent);
+            forwarded = true;
         } catch (Exception ignored) {
         }
-        finish();
-        return;
+        if (forwarded) {
+            finish();
+            return;
+        }
         getSupportFragmentManager().beginTransaction().replace(android.R.id.content, new LoriePreferenceFragment(null)).commit();
 
         ActionBar actionBar = getSupportActionBar();
