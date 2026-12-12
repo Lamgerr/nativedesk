@@ -1,5 +1,3 @@
-@file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
-
 package com.termux.app
 
 import android.Manifest
@@ -18,7 +16,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.animateFloatAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -78,9 +76,8 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.MotionScheme
+import androidx.compose.material3.Typography
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Surface
@@ -256,11 +253,9 @@ fun startDesktop(context: Context) {
 @Composable fun NativeDeskSetupTheme(content: @Composable () -> Unit) {
     val dark = isSystemInDarkTheme(); val context = LocalContext.current; val dynamic = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     val scheme = when { dynamic && dark -> dynamicDarkColorScheme(context); dynamic -> dynamicLightColorScheme(context); dark -> darkColorScheme(primary = DarkTokens.pri, onPrimary = DarkTokens.onPri, background = DarkTokens.bg, surface = DarkTokens.card, onSurface = DarkTokens.text, onSurfaceVariant = DarkTokens.t2, surfaceVariant = DarkTokens.hi, outline = DarkTokens.line, secondaryContainer = DarkTokens.sel); else -> lightColorScheme(primary = LightTokens.pri, onPrimary = LightTokens.onPri, background = LightTokens.bg, surface = LightTokens.card, onSurface = LightTokens.text, onSurfaceVariant = LightTokens.t2, surfaceVariant = LightTokens.hi, outline = LightTokens.line, secondaryContainer = LightTokens.sel) }
-    val reducedMotion = remember { Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f }
-    MaterialExpressiveTheme(
+    MaterialTheme(
         colorScheme = scheme,
-        motionScheme = if (reducedMotion) MotionScheme.standard() else MotionScheme.expressive(),
-        typography = MaterialTheme.typography,
+        typography = Typography(),
         shapes = Shapes(RoundedCornerShape(8.dp), RoundedCornerShape(12.dp), RoundedCornerShape(16.dp), RoundedCornerShape(24.dp), RoundedCornerShape(32.dp)),
         content = content,
     )
@@ -365,7 +360,91 @@ private fun recommendedLabel(question: Question, recommendedValue: String): Stri
 
 @Composable private fun FullScreenInstallation(title: String, lines: List<ConsoleLine>, progress: Float, tokens: NativeDeskTokens, timeLeft: Int, timeLeftLabel: String? = null) { val animated by animateFloatAsState(progress.coerceIn(0f, 1f), label = "progress"); val scroll = rememberScrollState(); LaunchedEffect(lines.size) { scroll.animateScrollTo(Int.MAX_VALUE) }; Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) { Row(Modifier.padding(top = 44.dp, start = 8.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(20.dp)) { NativeDeskLogo(68.dp); Text(title, style = TextStyle(fontFamily = Poppins, fontSize = 34.sp, fontWeight = FontWeight.Medium, lineHeight = 37.sp), color = tokens.text) }; Spacer(Modifier.height(28.dp)); Box(Modifier.fillMaxWidth().height(300.dp).clip(RoundedCornerShape(28.dp)).background(Color(0xFF0A1018)).padding(horizontal = 22.dp, vertical = 20.dp)) { Column(Modifier.fillMaxSize().verticalScroll(scroll)) { lines.forEach { Text(it.text, style = TextStyle(fontFamily = JetBrainsMono, fontSize = 12.5.sp, lineHeight = 21.875.sp), color = if (it.style == ConsoleStyle.Error) Color(0xFFFF8A8A) else if (it.style == ConsoleStyle.Primary || it.style == ConsoleStyle.Ok) tokens.consolePri else tokens.consoleText) }; Text("▌", style = TextStyle(fontFamily = JetBrainsMono, fontSize = 12.5.sp), color = tokens.consolePri) } }; Column(Modifier.padding(start = 8.dp, end = 8.dp, top = 28.dp)) { Row(Modifier.fillMaxWidth().padding(bottom = 14.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Bottom) { Text("${(progress * 100).toInt().coerceIn(0, 100)}%", style = TextStyle(fontFamily = Poppins, fontSize = 34.sp, fontWeight = FontWeight.Medium, lineHeight = 34.sp), color = tokens.text); Text(timeLeftLabel ?: formatTimeLeft(timeLeft, progress), style = TextStyle(fontFamily = Poppins, fontSize = 15.sp), color = tokens.t2) }; LinearProgressIndicator({ animated }, Modifier.fillMaxWidth().height(12.dp).clip(RoundedCornerShape(6.dp)), tokens.pri, tokens.hi) } } }
 
-@Composable fun NativeDeskBootScreen(onFinished: () -> Unit) { val context = LocalContext.current; var phase by rememberSaveable { mutableStateOf(0) }; val infinite = rememberInfiniteTransition(label = "boot"); val pulse by infinite.animateFloat(0.92f, 1.08f, infiniteRepeatable(tween(1200, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "pulse"); val rotation by infinite.animateFloat(0f, 360f, infiniteRepeatable(tween(1800, easing = LinearEasing)), label = "rotation"); val reduced = remember { Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f }; LaunchedEffect(Unit) { phase = 0; if (reduced) { phase = 3; onFinished(); return@LaunchedEffect }; delay(900); phase = 1; delay(1200); phase = 2; delay(1200); phase = 3; onFinished() }; Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) { Column(horizontalAlignment = Alignment.CenterHorizontally) { Box(contentAlignment = Alignment.Center) { if (phase in 1..2) Box(Modifier.size(150.dp).rotate(if (phase == 2) rotation else 0f)) { Surface(Modifier.fillMaxSize().padding(20.dp).scale(pulse), CircleShape, Color.Transparent, border = BorderStroke(3.dp, Brush.linearGradient(listOf(Color(0xFF4F93EC), Color(0xFFB8D9FF)))) {} }; AnimatedVisibility(phase >= 0, enter = fadeIn(tween(700)) + scaleIn(tween(700), initialScale = 0.8f), exit = fadeOut() + scaleOut()) { NativeDeskLogo(if (phase == 0) 68.dp else 88.dp) } }; AnimatedVisibility(phase >= 1) { Column(horizontalAlignment = Alignment.CenterHorizontally) { Spacer(Modifier.height(24.dp)); Text(if (phase >= 2) "Booting NativeDesk…" else "Welcome", style = TextStyle(fontFamily = Poppins, fontSize = 17.sp, fontWeight = FontWeight.Medium), Color.White); Spacer(Modifier.height(8.dp)); if (phase >= 2) Box(Modifier.width(140.dp).height(4.dp).clip(RoundedCornerShape(2.dp)).background(Color(0xFF1A2433))) { Box(Modifier.fillMaxWidth(0.65f).height(4.dp).clip(RoundedCornerShape(2.dp)).background(Color(0xFF9ECAFF))) } } } } } }
+@Composable fun NativeDeskBootScreen(onFinished: () -> Unit) {
+    val context = LocalContext.current
+    var phase by rememberSaveable { mutableStateOf(0) }
+    val infinite = rememberInfiniteTransition(label = "boot")
+    val pulse by infinite.animateFloat(
+        0.92f, 1.08f,
+        infiniteRepeatable(tween(1200, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "pulse",
+    )
+    val rotation by infinite.animateFloat(
+        0f, 360f,
+        infiniteRepeatable(tween(1800, easing = LinearEasing)),
+        label = "rotation",
+    )
+    val reduced = remember {
+        Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
+    }
+    LaunchedEffect(Unit) {
+        phase = 0
+        if (reduced) {
+            phase = 3
+            onFinished()
+            return@LaunchedEffect
+        }
+        delay(900)
+        phase = 1
+        delay(1200)
+        phase = 2
+        delay(1200)
+        phase = 3
+        onFinished()
+    }
+    Box(
+        Modifier.fillMaxSize().background(Color.Black),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Box(contentAlignment = Alignment.Center) {
+                if (phase in 1..2) {
+                    Box(
+                        Modifier.size(150.dp).rotate(if (phase == 2) rotation else 0f),
+                    ) {
+                        Surface(
+                            Modifier.fillMaxSize().padding(20.dp).scale(pulse),
+                            CircleShape,
+                            Color.Transparent,
+                            border = BorderStroke(3.dp, Brush.linearGradient(listOf(Color(0xFF4F93EC), Color(0xFFB8D9FF)))),
+                        ) {}
+                    }
+                }
+                AnimatedVisibility(
+                    phase >= 0,
+                    enter = fadeIn(tween(700)) + scaleIn(tween(700), initialScale = 0.8f),
+                    exit = fadeOut() + scaleOut(),
+                ) {
+                    NativeDeskLogo(if (phase == 0) 68.dp else 88.dp)
+                }
+            }
+            AnimatedVisibility(phase >= 1, enter = fadeIn(tween(500)), exit = fadeOut(tween(200))) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Spacer(Modifier.height(24.dp))
+                    Text(
+                        if (phase >= 2) "Booting NativeDesk…" else "Welcome",
+                        style = TextStyle(fontFamily = Poppins, fontSize = 17.sp, fontWeight = FontWeight.Medium),
+                        color = Color.White,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    if (phase >= 2) {
+                        Box(
+                            Modifier.width(140.dp).height(4.dp)
+                                .clip(RoundedCornerShape(2.dp))
+                                .background(Color(0xFF1A2433)),
+                        ) {
+                            Box(
+                                Modifier.fillMaxWidth(0.65f).height(4.dp)
+                                    .clip(RoundedCornerShape(2.dp))
+                                    .background(Color(0xFF9ECAFF)),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
 
 @Composable private fun NativeDeskLogo(size: Dp) { Image(painterResource(R.drawable.ic_nativedesk), null, Modifier.size(size).clip(RoundedCornerShape(size * 0.4f)), contentScale = ContentScale.Fit) }
 private fun formatTimeLeft(seconds: Int, progress: Float): String { if (progress <= 0f) return "Starting…"; if (progress >= 1f) return "Done"; return when { seconds >= 90 -> "About ${kotlin.math.round(seconds / 60f).toInt()} min left"; seconds >= 15 -> "About ${kotlin.math.round(seconds / 10f).toInt() * 10} sec left"; else -> "Almost done" } }
