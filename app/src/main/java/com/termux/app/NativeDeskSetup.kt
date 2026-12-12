@@ -343,20 +343,20 @@ private fun themeFolder(de: String): String = if (de == "xfce" || de == "mate") 
 @Composable private fun Intro(tokens: NativeDeskTokens) { Column(Modifier.fillMaxWidth().fillMaxSize().padding(horizontal = 8.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) { NativeDeskLogo(104.dp); Spacer(Modifier.height(28.dp)); Text("NativeDesk", style = TextStyle(fontFamily = Poppins, fontSize = 44.sp, fontWeight = FontWeight.Medium), color = tokens.text) } }
 
 @Composable private fun QuestionScreen(question: Question, rawSelected: List<String>, tokens: NativeDeskTokens, choose: (Question, String) -> Unit, toggle: (Question, String) -> Unit, freeText: (String, String) -> Unit, currentStep: Int, total: Int) {
-    SegmentedProgress(currentStep, total, tokens); Spacer(Modifier.height(40.dp)); Text(question.title, Modifier.padding(horizontal = 8.dp), style = TextStyle(fontFamily = Poppins, fontSize = 34.sp, fontWeight = FontWeight.Medium, lineHeight = 37.sp, letterSpacing = (-0.34).sp), color = tokens.text); Spacer(Modifier.height(8.dp)); if (question.recommended != null) Text("Recommended for your device: ${recommendedLabel(question, question.recommended)}", Modifier.padding(horizontal = 8.dp), style = TextStyle(fontFamily = Poppins, fontSize = 14.5.sp), color = tokens.t2); if (question.note != null) Text(question.note, Modifier.padding(horizontal = 8.dp, top = 4.dp), style = TextStyle(fontFamily = Poppins, fontSize = 14.5.sp), color = tokens.t2); Spacer(Modifier.height(20.dp))
+    SegmentedProgress(currentStep, total, tokens); Spacer(Modifier.height(40.dp)); Text(question.title, Modifier.padding(horizontal = 8.dp), style = TextStyle(fontFamily = Poppins, fontSize = 34.sp, fontWeight = FontWeight.Medium, lineHeight = 37.sp, letterSpacing = (-0.34).sp), color = tokens.text); Spacer(Modifier.height(8.dp)); if (question.recommended != null) Text("Recommended for your device: ${recommendedLabel(question, question.recommended)}", Modifier.padding(horizontal = 8.dp), style = TextStyle(fontFamily = Poppins, fontSize = 14.5.sp), color = tokens.t2); if (question.note != null) Text(question.note, Modifier.padding(start = 8.dp, top = 4.dp, end = 8.dp), style = TextStyle(fontFamily = Poppins, fontSize = 14.5.sp), color = tokens.t2); Spacer(Modifier.height(20.dp))
     if (question.freeText || question.secureText) { Surface(Modifier.fillMaxWidth().padding(2.dp), RoundedCornerShape(28.dp), tokens.card) { BasicTextField(rawSelected.firstOrNull().orEmpty(), { freeText(question.key, it) }, Modifier.fillMaxWidth().padding(20.dp), textStyle = TextStyle(fontFamily = Poppins, fontSize = 17.sp, color = tokens.text), keyboardOptions = KeyboardOptions(keyboardType = if (question.secureText) KeyboardType.Password else KeyboardType.Text), visualTransformation = if (question.secureText) PasswordVisualTransformation() else VisualTransformation.None, singleLine = true) }; Spacer(Modifier.height(12.dp)); Text(if (question.secureText) "Password characters are hidden." else "Type your answer, then continue.", Modifier.padding(horizontal = 8.dp), color = tokens.t2, style = TextStyle(fontFamily = Poppins, fontSize = 14.5.sp)) }
-    else { Column(verticalArrangement = Arrangement.spacedBy(2.dp), Modifier.fillMaxWidth()) { question.options.forEachIndexed { index, option -> val first = index == 0; val last = index == question.options.lastIndex; val shape = if (question.options.size == 1) RoundedCornerShape(28.dp) else if (first) RoundedCornerShape(28.dp, 28.dp, 6.dp, 6.dp) else if (last) RoundedCornerShape(6.dp, 6.dp, 28.dp, 28.dp) else RoundedCornerShape(6.dp); OptionRow(option, option.value in rawSelected, question.multi, shape, tokens, question.recommended == option.value) { if (question.multi) toggle(question, option.value) else choose(question, option.value) } } } }
+    else { Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) { question.options.forEachIndexed { index, option -> val first = index == 0; val last = index == question.options.lastIndex; val shape = if (question.options.size == 1) RoundedCornerShape(28.dp) else if (first) RoundedCornerShape(28.dp, 28.dp, 6.dp, 6.dp) else if (last) RoundedCornerShape(6.dp, 6.dp, 28.dp, 28.dp) else RoundedCornerShape(6.dp); OptionRow(option, option.value in rawSelected, question.multi, shape, tokens, question.recommended == option.value) { if (question.multi) toggle(question, option.value) else choose(question, option.value) } } } }
 }
 
 private fun recommendedLabel(question: Question, recommendedValue: String): String = question.options.firstOrNull { it.value == recommendedValue }?.label ?: recommendedValue
 
-@Composable private fun Review(questions: List<Question>, answers: Map<String, List<String>>, tokens: NativeDeskTokens, edit: (Question) -> Unit) { SegmentedProgress(questions.size - 1, questions.size, tokens, true); Spacer(Modifier.height(40.dp)); Text("Ready to install?", Modifier.padding(horizontal = 8.dp), style = TextStyle(fontFamily = Poppins, fontSize = 34.sp, fontWeight = FontWeight.Medium, letterSpacing = (-0.34).sp), color = tokens.text); Spacer(Modifier.height(28.dp)); Column(verticalArrangement = Arrangement.spacedBy(2.dp), Modifier.fillMaxWidth()) { questions.forEachIndexed { index, question -> val shape = if (index == 0) RoundedCornerShape(28.dp, 28.dp, 6.dp, 6.dp) else if (index == questions.lastIndex) RoundedCornerShape(6.dp, 6.dp, 28.dp, 28.dp) else RoundedCornerShape(6.dp); val raw = answers[question.key].orEmpty(); val value = if (question.secureText) if (raw.firstOrNull().isNullOrEmpty()) "None" else "Set" else raw.map { r -> question.options.firstOrNull { it.value == r }?.label ?: r }.joinToString(", ").ifEmpty { "None" }; Surface(Modifier.fillMaxWidth().heightIn(min = 92.dp).clip(shape).clickable(role = Role.Button) { edit(question) }, shape, tokens.card) { Row(Modifier.padding(start = 20.dp, end = 22.dp, top = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(18.dp)) { Text(question.title, Modifier.weight(1f), style = TextStyle(fontFamily = Poppins, fontSize = 17.sp, fontWeight = FontWeight.Medium), color = tokens.text, maxLines = 1, overflow = TextOverflow.Ellipsis); Text(value, Modifier.weight(1f, fill = false), style = TextStyle(fontFamily = Poppins, fontSize = 14.5.sp), color = tokens.t2, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.End) } } } } }
+@Composable private fun Review(questions: List<Question>, answers: Map<String, List<String>>, tokens: NativeDeskTokens, edit: (Question) -> Unit) { SegmentedProgress(questions.size - 1, questions.size, tokens, true); Spacer(Modifier.height(40.dp)); Text("Ready to install?", Modifier.padding(horizontal = 8.dp), style = TextStyle(fontFamily = Poppins, fontSize = 34.sp, fontWeight = FontWeight.Medium, letterSpacing = (-0.34).sp), color = tokens.text); Spacer(Modifier.height(28.dp)); Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) { questions.forEachIndexed { index, question -> val shape = if (index == 0) RoundedCornerShape(28.dp, 28.dp, 6.dp, 6.dp) else if (index == questions.lastIndex) RoundedCornerShape(6.dp, 6.dp, 28.dp, 28.dp) else RoundedCornerShape(6.dp); val raw = answers[question.key].orEmpty(); val value = if (question.secureText) if (raw.firstOrNull().isNullOrEmpty()) "None" else "Set" else raw.map { r -> question.options.firstOrNull { it.value == r }?.label ?: r }.joinToString(", ").ifEmpty { "None" }; Surface(Modifier.fillMaxWidth().heightIn(min = 92.dp).clip(shape).clickable(role = Role.Button) { edit(question) }, shape, tokens.card) { Row(Modifier.padding(start = 20.dp, end = 22.dp, top = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(18.dp)) { Text(question.title, Modifier.weight(1f), style = TextStyle(fontFamily = Poppins, fontSize = 17.sp, fontWeight = FontWeight.Medium), color = tokens.text, maxLines = 1, overflow = TextOverflow.Ellipsis); Text(value, Modifier.weight(1f, fill = false), style = TextStyle(fontFamily = Poppins, fontSize = 14.5.sp), color = tokens.t2, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.End) } } } } }
 
 @Composable private fun OptionRow(option: Option, selected: Boolean, multi: Boolean, shape: RoundedCornerShape, tokens: NativeDeskTokens, recommended: Boolean, onClick: () -> Unit) { val bg by animateColorAsState(if (selected) tokens.sel else tokens.card, label = "option-bg"); Surface(Modifier.fillMaxWidth().heightIn(min = 92.dp).clip(shape).toggleable(selected, role = if (multi) Role.Checkbox else Role.RadioButton, onValueChange = { onClick() }), shape, bg) { Row(Modifier.padding(start = 20.dp, end = 22.dp, top = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(18.dp)) { Box(Modifier.size(56.dp).clip(CircleShape).background(tokens.pri), contentAlignment = Alignment.Center) { if (option.iconRes != null) Icon(painterResource(option.iconRes), null, Modifier.size(26.dp), tokens.onPri) else Icon(option.icon, null, Modifier.size(26.dp), tokens.onPri) }; Text(option.label, Modifier.weight(1f), style = TextStyle(fontFamily = Poppins, fontSize = 17.sp, fontWeight = FontWeight.Medium), color = tokens.text, maxLines = 1, overflow = TextOverflow.Ellipsis); Box(Modifier.size(24.dp).clip(if (multi) RoundedCornerShape(7.dp) else CircleShape).background(if (selected) tokens.pri else Color.Transparent).padding(2.dp), contentAlignment = Alignment.Center) { if (selected) Icon(Icons.Filled.Check, null, Modifier.size(16.dp), tokens.onPri) }; if (recommended && !selected) Text("Recommended", style = TextStyle(fontFamily = Poppins, fontSize = 12.sp), color = tokens.t2) } } }
 
 @Composable private fun SegmentedProgress(current: Int, total: Int, tokens: NativeDeskTokens, allOn: Boolean = false) { Row(Modifier.fillMaxWidth().padding(top = 30.dp, start = 8.dp, end = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) { repeat(total) { i -> Box(Modifier.weight(1f).height(4.dp).clip(RoundedCornerShape(2.dp)).background(if (allOn || i <= current) tokens.pri else tokens.hi)) } } }
 
-@Composable private fun Dock(step: Int, total: Int, editing: Boolean, tokens: NativeDeskTokens, back: () -> Unit, next: () -> Unit, label: String) { Box(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 12.dp).systemBarsPadding(), contentAlignment = Alignment.Center) { Row(Modifier.widthIn(max = 416.dp).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) { if (step >= 0) IconButton(back, Modifier.size(64.dp).clip(CircleShape).background(tokens.card)) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tokens.text, Modifier.size(28.dp)) }; Button(next, Modifier.weight(1f).height(64.dp), shape = RoundedCornerShape(32.dp), colors = ButtonDefaults.buttonColors(tokens.pri, tokens.onPri), contentPadding = PaddingValues(0.dp)) { Text(label, style = TextStyle(fontFamily = Poppins, fontSize = 17.sp, fontWeight = FontWeight.Medium), maxLines = 1, overflow = TextOverflow.Ellipsis) } } } }
+@Composable private fun Dock(step: Int, total: Int, editing: Boolean, tokens: NativeDeskTokens, back: () -> Unit, next: () -> Unit, label: String) { Box(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 12.dp).systemBarsPadding(), contentAlignment = Alignment.Center) { Row(Modifier.widthIn(max = 416.dp).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) { if (step >= 0) IconButton(back, Modifier.size(64.dp).clip(CircleShape).background(tokens.card)) { Icon(imageVector = Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", modifier = Modifier.size(28.dp), tint = tokens.text) }; Button(next, Modifier.weight(1f).height(64.dp), shape = RoundedCornerShape(32.dp), colors = ButtonDefaults.buttonColors(tokens.pri, tokens.onPri), contentPadding = PaddingValues(0.dp)) { Text(label, style = TextStyle(fontFamily = Poppins, fontSize = 17.sp, fontWeight = FontWeight.Medium), maxLines = 1, overflow = TextOverflow.Ellipsis) } } } }
 
 @Composable private fun FullScreenInstallation(title: String, lines: List<ConsoleLine>, progress: Float, tokens: NativeDeskTokens, timeLeft: Int, timeLeftLabel: String? = null) { val animated by animateFloatAsState(progress.coerceIn(0f, 1f), label = "progress"); val scroll = rememberScrollState(); LaunchedEffect(lines.size) { scroll.animateScrollTo(Int.MAX_VALUE) }; Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) { Row(Modifier.padding(top = 44.dp, start = 8.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(20.dp)) { NativeDeskLogo(68.dp); Text(title, style = TextStyle(fontFamily = Poppins, fontSize = 34.sp, fontWeight = FontWeight.Medium, lineHeight = 37.sp), color = tokens.text) }; Spacer(Modifier.height(28.dp)); Box(Modifier.fillMaxWidth().height(300.dp).clip(RoundedCornerShape(28.dp)).background(Color(0xFF0A1018)).padding(horizontal = 22.dp, vertical = 20.dp)) { Column(Modifier.fillMaxSize().verticalScroll(scroll)) { lines.forEach { Text(it.text, style = TextStyle(fontFamily = JetBrainsMono, fontSize = 12.5.sp, lineHeight = 21.875.sp), color = if (it.style == ConsoleStyle.Error) Color(0xFFFF8A8A) else if (it.style == ConsoleStyle.Primary || it.style == ConsoleStyle.Ok) tokens.consolePri else tokens.consoleText) }; Text("▌", style = TextStyle(fontFamily = JetBrainsMono, fontSize = 12.5.sp), color = tokens.consolePri) } }; Column(Modifier.padding(start = 8.dp, end = 8.dp, top = 28.dp)) { Row(Modifier.fillMaxWidth().padding(bottom = 14.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Bottom) { Text("${(progress * 100).toInt().coerceIn(0, 100)}%", style = TextStyle(fontFamily = Poppins, fontSize = 34.sp, fontWeight = FontWeight.Medium, lineHeight = 34.sp), color = tokens.text); Text(timeLeftLabel ?: formatTimeLeft(timeLeft, progress), style = TextStyle(fontFamily = Poppins, fontSize = 15.sp), color = tokens.t2) }; LinearProgressIndicator({ animated }, Modifier.fillMaxWidth().height(12.dp).clip(RoundedCornerShape(6.dp)), tokens.pri, tokens.hi) } } }
 
@@ -365,12 +365,14 @@ private fun recommendedLabel(question: Question, recommendedValue: String): Stri
     var phase by rememberSaveable { mutableStateOf(0) }
     val infinite = rememberInfiniteTransition(label = "boot")
     val pulse by infinite.animateFloat(
-        0.92f, 1.08f,
+        0.92f,
+        1.08f,
         infiniteRepeatable(tween(1200, easing = FastOutSlowInEasing), RepeatMode.Reverse),
         label = "pulse",
     )
     val rotation by infinite.animateFloat(
-        0f, 360f,
+        0f,
+        360f,
         infiniteRepeatable(tween(1800, easing = LinearEasing)),
         label = "rotation",
     )
@@ -406,39 +408,42 @@ private fun recommendedLabel(question: Question, recommendedValue: String): Stri
                             Modifier.fillMaxSize().padding(20.dp).scale(pulse),
                             CircleShape,
                             Color.Transparent,
-                            border = BorderStroke(3.dp, Brush.linearGradient(listOf(Color(0xFF4F93EC), Color(0xFFB8D9FF)))),
+                            border = BorderStroke(
+                                3.dp,
+                                Brush.linearGradient(listOf(Color(0xFF4F93EC), Color(0xFFB8D9FF))),
+                            ),
                         ) {}
                     }
                 }
-                AnimatedVisibility(
-                    phase >= 0,
-                    enter = fadeIn(tween(700)) + scaleIn(tween(700), initialScale = 0.8f),
-                    exit = fadeOut() + scaleOut(),
-                ) {
-                    NativeDeskLogo(if (phase == 0) 68.dp else 88.dp)
-                }
+                NativeDeskLogo(if (phase == 0) 68.dp else 88.dp)
             }
-            AnimatedVisibility(phase >= 1, enter = fadeIn(tween(500)), exit = fadeOut(tween(200))) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Spacer(Modifier.height(24.dp))
-                    Text(
-                        if (phase >= 2) "Booting NativeDesk…" else "Welcome",
-                        style = TextStyle(fontFamily = Poppins, fontSize = 17.sp, fontWeight = FontWeight.Medium),
-                        color = Color.White,
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    if (phase >= 2) {
+            if (phase >= 1) {
+                Spacer(Modifier.height(24.dp))
+                Text(
+                    if (phase >= 2) "Booting NativeDesk…" else "Welcome",
+                    style = TextStyle(
+                        fontFamily = Poppins,
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Medium,
+                    ),
+                    color = Color.White,
+                )
+                Spacer(Modifier.height(8.dp))
+                if (phase >= 2) {
+                    Box(
+                        Modifier
+                            .width(140.dp)
+                            .height(4.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(Color(0xFF1A2433)),
+                    ) {
                         Box(
-                            Modifier.width(140.dp).height(4.dp)
+                            Modifier
+                                .fillMaxWidth(0.65f)
+                                .height(4.dp)
                                 .clip(RoundedCornerShape(2.dp))
-                                .background(Color(0xFF1A2433)),
-                        ) {
-                            Box(
-                                Modifier.fillMaxWidth(0.65f).height(4.dp)
-                                    .clip(RoundedCornerShape(2.dp))
-                                    .background(Color(0xFF9ECAFF)),
-                            )
-                        }
+                                .background(Color(0xFF9ECAFF)),
+                        )
                     }
                 }
             }
