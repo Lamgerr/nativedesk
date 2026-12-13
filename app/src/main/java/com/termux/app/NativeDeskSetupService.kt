@@ -149,7 +149,7 @@ class NativeDeskSetupService : Service() {
             .setContentTitle(getString(R.string.application_name))
             .setContentText(text)
             .setSmallIcon(R.drawable.ic_service_notification)
-            .setColor(0xFF607D8B)
+            .setColor(0xFF607D8B.toInt())
             .setOngoing(true)
             .setSilent(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
