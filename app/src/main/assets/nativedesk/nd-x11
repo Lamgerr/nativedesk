@@ -1,0 +1,38 @@
+#!/data/data/com.termux/files/usr/bin/bash
+# NativeDesk: start the merged X server without the Termux:X11 companion command.
+set -u
+
+export HOME="${HOME:-/data/data/com.termux/files/home}"
+export PREFIX="${PREFIX:-/data/data/com.termux/files/usr}"
+export TMPDIR="${TMPDIR:-$PREFIX/tmp}"
+export PATH="$PREFIX/bin:/system/bin:/system/xbin:$PATH"
+[ -f "$HOME/.nativedesk/app.env" ] && . "$HOME/.nativedesk/app.env"
+
+STATE="$HOME/.nativedesk"
+LOG="${ND_X11_LOG:-$STATE/logs/x11.log}"
+NATIVE_DIR="${ND_X11_NATIVE_DIR:-${NATIVEDESK_NATIVE_LIB_DIR:-}}"
+APK="${NATIVEDESK_APK_PATH:-}"
+DISPLAY_NAME="${1:-:0}"
+
+mkdir -p "$STATE/logs" "$TMPDIR/.X11-unix"
+chmod 1777 "$TMPDIR/.X11-unix" 2>/dev/null || true
+
+if [ -z "$APK" ] || [ ! -r "$APK" ]; then
+    echo "nd-x11: APK is missing; run the app once to refresh ~/.nativedesk/app.env" | tee -a "$LOG" >&2
+    exit 2
+fi
+
+for xkb in "$PREFIX/share/xkeyboard-config-2" "$PREFIX/share/X11/xkb"; do
+    if [ -d "$xkb" ]; then
+        export XKB_CONFIG_ROOT="$xkb"
+        break
+    fi
+done
+
+unset LD_PRELOAD
+unset LD_LIBRARY_PATH
+export CLASSPATH="$APK"
+export ND_X11_NATIVE_DIR="$NATIVE_DIR"
+export ND_X11_LOG="$LOG"
+
+exec /system/bin/app_process -Xnoimage-dex2oat / com.termux.x11.CmdEntryPoint "$DISPLAY_NAME" >>"$LOG" 2>&1

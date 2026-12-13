@@ -16,7 +16,8 @@ class NdSessionScriptTest {
         assertTrue(script.contains("set -m"))
         assertTrue(script.contains("kill -TERM -\"\$g\""))
         assertTrue(script.contains("PGIDFILE"))
-        assertTrue(script.contains("termux-x11 \"\$DISPLAY\""))
+        assertTrue(script.contains("nd-x11 \"\$DISPLAY\""))
+        assertFalse(script.contains("command -v termux-x11"))
     }
 
     @Test

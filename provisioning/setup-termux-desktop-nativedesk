@@ -184,7 +184,7 @@ progress "Installing minimal base system, display, audio, and keyring"
 base_packages=(
     termux-am termux-api
     kitty
-    termux-x11-nightly
+    xkeyboard-config
     pulseaudio dbus gnome-keyring
     python pygobject gtk3 libsecret
     fontconfig freetype
