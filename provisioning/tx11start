@@ -83,12 +83,17 @@ trap on_signal INT TERM
 # original server still held the display lock.
 server_alive() {
     [ -S "$X_SOCKET" ] || return 1
-    # A socket without a live X lock is normally a stale file from a killed
-    # session. Do not hand it to a new desktop: remove it and start a real
-    # server instead.
-    [ -f "$X_LOCK" ] || return 1
-    lock_pid="$(head -n 1 "$X_LOCK" 2>/dev/null | tr -d ' ' || true)"
-    [ -n "$lock_pid" ] && kill -0 "$lock_pid" 2>/dev/null
+    # Termux:X11 starts Xwayland with -displayfd, which implies -nolock, so
+    # an X0-lock file is normally absent. Trust the socket in that case
+    # rather than deleting a live server and racing a second one.
+    if [ -f "$X_LOCK" ]; then
+        lock_pid="$(head -n 1 "$X_LOCK" 2>/dev/null | tr -d ' ' || true)"
+        if [ -n "$lock_pid" ] && kill -0 "$lock_pid" 2>/dev/null; then
+            return 0
+        fi
+        return 1
+    fi
+    return 0
 }
 
 if [ -S "$X_SOCKET" ] && server_alive; then
