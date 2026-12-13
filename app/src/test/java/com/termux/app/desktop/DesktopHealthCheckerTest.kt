@@ -21,7 +21,8 @@ class DesktopHealthCheckerTest {
     private fun runner(glxExit: Int = 0): FakeCommandRunner = FakeCommandRunner { command, _ ->
         val script = command.lastOrNull().orEmpty()
         when {
-            script.contains("glxinfo") -> CommandResult(glxExit, stdout = if (glxExit == 0) "OpenGL renderer string: Adreno" else "")
+            script.contains("command -v glxinfo") -> CommandResult(0)
+            script.contains("glxinfo -B") -> CommandResult(glxExit, stdout = if (glxExit == 0) "OpenGL renderer string: Adreno" else "")
             script.contains("dpkg --audit") -> CommandResult(0)
             script.contains("ps -p") -> CommandResult(0, stdout = "termux-x11\n")
             else -> CommandResult(0)
