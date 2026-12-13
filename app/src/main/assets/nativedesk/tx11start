@@ -21,11 +21,18 @@ enable_hw_acc="${enable_hw_acc:-y}"
 
 export DISPLAY=":$display_number"
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-$TMPDIR}"
+export XDG_SESSION_TYPE=x11
+export XDG_CURRENT_DESKTOP=XFCE
+export XDG_SESSION_DESKTOP=xfce
+export XAUTHORITY="${XAUTHORITY:-$HOME/.Xauthority}"
 mkdir -p "$XDG_RUNTIME_DIR" "$TMPDIR/.X11-unix" "$HOME/.nativedesk" 2>/dev/null || true
+touch "$XAUTHORITY" 2>/dev/null || true
 
 LOG="$HOME/.nativedesk/desktop.log"
+STATUS="$HOME/.nativedesk/display-status"
 exec >>"$LOG" 2>&1
 printf '\n[%s] NativeDesk display %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$DISPLAY"
+printf 'starting %s\n' "$DISPLAY" >"$STATUS" 2>/dev/null || true
 
 display_suffix="${DISPLAY#:}"
 display_suffix="${display_suffix%%.*}"
@@ -63,26 +70,19 @@ on_signal() {
 trap cleanup EXIT
 trap on_signal INT TERM
 
-# True only when the existing X server actually answers, so a stale socket or
-# lock left by a killed session is cleaned up instead of blocking startup.
+# Trust a live socket. The old xrdb probe could fail for an unauthenticated
+# server, delete its socket, and then fail to start a replacement while the
+# original server still held the display lock.
 server_alive() {
+    [ -S "$X_SOCKET" ] || return 1
     if [ -f "$X_LOCK" ]; then
         lock_pid="$(head -n 1 "$X_LOCK" 2>/dev/null | tr -d ' ' || true)"
         if [ -n "$lock_pid" ] && kill -0 "$lock_pid" 2>/dev/null; then
             return 0
         fi
+        return 1
     fi
-    if [ -S "$X_SOCKET" ]; then
-        if ! command -v xrdb >/dev/null 2>&1; then
-            # No probe available; trust a socket that still exists rather than
-            # killing a live X server and starting a second one.
-            return 0
-        fi
-        if xrdb -display "$DISPLAY" -query >/dev/null 2>&1; then
-            return 0
-        fi
-    fi
-    return 1
+    return 0
 }
 
 if [ -S "$X_SOCKET" ] && server_alive; then
@@ -91,11 +91,16 @@ if [ -S "$X_SOCKET" ] && server_alive; then
 else
     x_server_reused=0
     rm -f "$X_LOCK" "$X_SOCKET" 2>/dev/null || true
+    if ! command -v termux-x11 >/dev/null 2>&1; then
+        echo "ERROR: termux-x11 is not installed"
+        printf 'failed termux-x11-missing\n' >"$STATUS" 2>/dev/null || true
+        exit 1
+    fi
     echo "Starting termux-x11 $DISPLAY"
     termux-x11 "$DISPLAY" &
     x11_pid=$!
     i=0
-    while [ "$i" -lt 50 ]; do
+    while [ "$i" -lt 150 ]; do
         [ -S "$X_SOCKET" ] && break
         if ! kill -0 "$x11_pid" 2>/dev/null; then
             echo "termux-x11 exited before creating $X_SOCKET"
@@ -108,8 +113,10 @@ fi
 
 if [ ! -S "$X_SOCKET" ]; then
     echo "ERROR: X server socket $X_SOCKET is not available; see $LOG"
+    printf 'failed x-socket-missing\n' >"$STATUS" 2>/dev/null || true
     exit 1
 fi
+printf 'ready %s\n' "$DISPLAY" >"$STATUS" 2>/dev/null || true
 
 if [ "${NATIVEDESK_NO_ACTIVITY:-0}" != 1 ]; then
     # Only the in-app display activity; a standalone Termux:X11 package would
@@ -171,14 +178,21 @@ esac
 
 if ! command -v "$de_startup" >/dev/null 2>&1; then
     echo "ERROR: desktop command '$de_startup' is not installed"
+    printf 'failed desktop-command-missing %s\n' "$de_startup" >"$STATUS" 2>/dev/null || true
     exit 1
 fi
 
-if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && command -v dbus-launch >/dev/null 2>&1; then
-    eval "$(dbus-launch --sh-syntax)"
+if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
+    if command -v dbus-launch >/dev/null 2>&1; then
+        eval "$(dbus-launch --sh-syntax)"
+    elif command -v dbus-daemon >/dev/null 2>&1; then
+        dbus-daemon --session --fork --address="unix:path=$XDG_RUNTIME_DIR/bus" >/dev/null 2>&1 || true
+        export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
+    fi
 fi
 
 echo "Starting desktop: $de_startup"
+printf 'desktop-starting %s\n' "$de_startup" >"$STATUS" 2>/dev/null || true
 if command -v nohup >/dev/null 2>&1; then
     nohup "$de_startup" >>"$LOG" 2>&1 &
 else
@@ -186,5 +200,6 @@ else
 fi
 DESKTOP_PID=$!
 printf '%s\n' "$DESKTOP_PID" >"$PIDFILE"
+printf 'running %s pid %s\n' "$de_startup" "$DESKTOP_PID" >"$STATUS" 2>/dev/null || true
 wait "$DESKTOP_PID"
 exit $?

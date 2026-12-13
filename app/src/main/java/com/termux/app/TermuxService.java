@@ -120,7 +120,10 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
 
         mShellManager = TermuxShellManager.getShellManager();
 
-        runStartForeground();
+        if (!runStartForeground()) {
+            stopSelf();
+            return;
+        }
 
         SystemEventReceiver.registerPackageUpdateEvents(this);
     }
@@ -131,7 +134,10 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
         Logger.logDebug(LOG_TAG, "onStartCommand");
 
         // Run again in case service is already started and onCreate() is not called
-        runStartForeground();
+        if (!runStartForeground()) {
+            stopSelf();
+            return Service.START_NOT_STICKY;
+        }
 
         String action = null;
         if (intent != null) {
@@ -214,9 +220,18 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
     }
 
     /** Make service run in foreground mode. */
-    private void runStartForeground() {
-        setupNotificationChannel();
-        startForeground(TermuxConstants.TERMUX_APP_NOTIFICATION_ID, buildNotification());
+    private boolean runStartForeground() {
+        try {
+            setupNotificationChannel();
+            startForeground(TermuxConstants.TERMUX_APP_NOTIFICATION_ID, buildNotification());
+            return true;
+        } catch (RuntimeException exception) {
+            // Android 12+ can reject a foreground start if the app moved to the
+            // background between startForegroundService() and this call. Never
+            // let that take down the whole app process.
+            Logger.logError(LOG_TAG, "Could not start foreground service: " + exception);
+            return false;
+        }
     }
 
     /** Make service leave foreground mode. */

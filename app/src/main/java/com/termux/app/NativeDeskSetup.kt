@@ -234,7 +234,7 @@ private fun preflightQuestions(answers: Map<String, List<String>>, rec: Recommen
     add(Question("camera", "Camera support", listOf(Option("No", "no"), Option("VSouchi on aarch64", "yes")), recommended = "no"))
     add(Question("storage", "Storage permission", listOf(Option("Skip", "no"), Option("Request shared storage", "yes")), recommended = "yes"))
     add(Question("notifications", "Notifications permission", listOf(Option("No", "no"), Option("Yes", "yes")), recommended = "yes"))
-    add(Question("startup", "Startup", listOf(Option("When app opens", "app"), Option("Also at boot (best effort)", "boot"), Option("Do not start display", "never")), recommended = "app"))
+    add(Question("startup", "Startup", listOf(Option("When app opens", "app"), Option("Also at boot (best effort)", "boot"), Option("Do not start display", "never")), recommended = "boot"))
     add(Question("distro", "Optional Linux container", listOf(Option("No", "no"), Option("Yes", "yes")), recommended = "no"))
     if (one(answers, "distro") == "yes") {
         add(Question("distroType", "Container type", listOf(Option("Proot Distro", "proot"), Option("Chroot Distro", "chroot")), recommended = "proot"))
@@ -263,7 +263,12 @@ private fun preflightQuestions(answers: Map<String, List<String>>, rec: Recommen
  *    activity could not be opened -> home screen with explicit actions.
  */
 class NativeDeskSetupActivity : ComponentActivity() {
+    companion object {
+        const val EXTRA_AUTOSTART = "com.termux.app.NATIVEDESK_AUTOSTART"
+    }
+
     private var screen by mutableStateOf("loading")
+    private var desktopOpening = false
     private var homeMessage by mutableStateOf("Your desktop is ready. Open it to use Kitty and your apps inside the display.")
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -281,34 +286,73 @@ class NativeDeskSetupActivity : ComponentActivity() {
         if (File(File(filesDir, "usr"), "bin/bash").isFile) routeInitial() else TermuxInstaller.setupBootstrapIfNeeded(this) { routeInitial() }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        routeInitial()
+    }
+
     private fun routeInitial() {
         val provisioned = File(File(filesDir, "home"), ".nativedesk-provisioned").isFile
         val startOnApp = getSharedPreferences("nativedesk-preflight", Context.MODE_PRIVATE).getBoolean("startOnApp", true)
+        val bootAutostart = intent.getBooleanExtra(EXTRA_AUTOSTART, false)
         screen = when {
             !provisioned -> "setup"
-            !startOnApp -> "home"
+            !startOnApp && !bootAutostart -> "home"
             else -> {
                 // Start the X server and desktop while the boot animation runs,
                 // so the display usually has something to show when it opens.
-                startDesktop(applicationContext)
+                try {
+                    startDesktop(applicationContext)
+                } catch (throwable: Throwable) {
+                    android.util.Log.e("NativeDesk", "Could not start the desktop", throwable)
+                }
                 "boot"
             }
         }
     }
 
     fun openDesktop() {
+        if (desktopOpening) return
+        desktopOpening = true
         NativeDeskDeviceBridge.start(applicationContext)
-        if (!startDesktop(applicationContext)) {
-            homeMessage = "The desktop launcher couldn't be started. You can retry, or open a terminal for recovery."
-            screen = "home"
-            return
-        }
-        if (tryOpenDisplay()) {
-            finish()
-        } else {
-            homeMessage = "The desktop display couldn't be opened yet. You can retry, or open a terminal for recovery. Normally you will use the terminal inside the desktop (Kitty)."
-            screen = "home"
-        }
+        Thread {
+            val started = try {
+                startDesktop(applicationContext)
+            } catch (throwable: Throwable) {
+                android.util.Log.e("NativeDesk", "Could not start the desktop", throwable)
+                false
+            }
+            // The X server is ready only when its socket exists. Waiting here
+            // avoids opening a black display when the launcher is still starting
+            // or has failed.
+            val socket = File(File(File(filesDir, "usr"), "tmp/.X11-unix"), "X0")
+            val statusFile = File(File(filesDir, "home"), ".nativedesk/display-status")
+            var ready = false
+            var failure = ""
+            for (attempt in 0 until 150) {
+                val status = try { statusFile.readText().trim() } catch (ignored: Exception) { "" }
+                if (status.startsWith("failed")) { failure = status; break }
+                if (socket.exists()) {
+                    ready = true
+                    if (status.startsWith("running") || status.startsWith("desktop-starting")) break
+                }
+                try { Thread.sleep(100) } catch (ignored: InterruptedException) { Thread.currentThread().interrupt(); break }
+            }
+            runOnUiThread {
+                desktopOpening = false
+                if (started && ready && failure.isEmpty() && tryOpenDisplay()) {
+                    finish()
+                } else {
+                    homeMessage = when {
+                        failure.isNotEmpty() -> "The desktop failed to start ($failure). Open a terminal and run tx11start for details, then retry."
+                        started -> "The X server did not start. Open a terminal and run tx11start to see the error, then retry."
+                        else -> "The desktop launcher couldn't be started. You can retry, or open a terminal for recovery."
+                    }
+                    screen = "home"
+                }
+            }
+        }.start()
     }
 
     /** Opens the single in-app X11 display activity. */
@@ -348,7 +392,12 @@ fun startDesktop(context: Context): Boolean {
     // creating a terminal session or opening TermuxActivity. The launcher is
     // refreshed here so an existing install picks up startup fixes.
     if (!NativeDeskProvisioner.ensureSupportScripts(context)) return false
-    return NativeDeskProvisioner.runTermuxCommand(context, "DISPLAY=:0; export DISPLAY; NATIVEDESK_NO_ACTIVITY=1; export NATIVEDESK_NO_ACTIVITY; if command -v tx11start >/dev/null 2>&1; then tx11start; else echo 'tx11start missing' >&2; exit 1; fi", File(context.filesDir, "home").absolutePath, "NativeDesk desktop", true)
+    return try {
+        NativeDeskProvisioner.runTermuxCommand(context, "DISPLAY=:0; export DISPLAY; NATIVEDESK_NO_ACTIVITY=1; export NATIVEDESK_NO_ACTIVITY; if command -v tx11start >/dev/null 2>&1; then tx11start; else echo 'tx11start missing' >&2; exit 1; fi", File(context.filesDir, "home").absolutePath, "NativeDesk desktop", true)
+    } catch (throwable: Throwable) {
+        android.util.Log.e("NativeDesk", "Desktop start failed", throwable)
+        false
+    }
 }
 
 @Composable fun NativeDeskSetupTheme(content: @Composable () -> Unit) {
@@ -468,7 +517,7 @@ fun startDesktop(context: Context): Boolean {
 }
 
 private fun initialAnswers(rec: Recommendations): Map<String, List<String>> = mapOf(
-    "de" to listOf(rec.desktop), "style" to listOf(DesktopStyleCatalog.defaultStyleNumber(rec.desktop).toString()), "browser" to listOf(rec.browser), "communication" to listOf(rec.communication), "editor" to listOf(rec.editor), "nvimConfig" to listOf("stock"), "media" to listOf("none"), "photo" to listOf("none"), "wine" to listOf("none"), "shell" to listOf(rec.shell), "zshTheme" to listOf("pure"), "font" to listOf("0xProto"), "fmTools" to listOf("no"), "gfx" to listOf(rec.rendering), "renderer" to listOf(rec.renderer), "gpu" to listOf(rec.gpu), "vulkanDriver" to listOf("skip"), "guiMode" to listOf("termux_x11"), "extWall" to listOf("no"), "terminalUtils" to listOf("no"), "mic" to listOf("no"), "camera" to listOf("no"), "storage" to listOf("yes"), "notifications" to listOf("yes"), "startup" to listOf("app"), "distro" to listOf("no"), "distroType" to listOf("proot"), "distroName" to listOf("debian"), "accountType" to listOf("user"), "userName" to listOf("nativedesk"), "userPass" to listOf(""), "pdAudio" to listOf("no"), "pdHw" to listOf("virgl"),
+    "de" to listOf(rec.desktop), "style" to listOf(DesktopStyleCatalog.defaultStyleNumber(rec.desktop).toString()), "browser" to listOf(rec.browser), "communication" to listOf(rec.communication), "editor" to listOf(rec.editor), "nvimConfig" to listOf("stock"), "media" to listOf("none"), "photo" to listOf("none"), "wine" to listOf("none"), "shell" to listOf(rec.shell), "zshTheme" to listOf("pure"), "font" to listOf("0xProto"), "fmTools" to listOf("no"), "gfx" to listOf(rec.rendering), "renderer" to listOf(rec.renderer), "gpu" to listOf(rec.gpu), "vulkanDriver" to listOf("skip"), "guiMode" to listOf("termux_x11"), "extWall" to listOf("no"), "terminalUtils" to listOf("no"), "mic" to listOf("no"), "camera" to listOf("no"), "storage" to listOf("yes"), "notifications" to listOf("yes"), "startup" to listOf("boot"), "distro" to listOf("no"), "distroType" to listOf("proot"), "distroName" to listOf("debian"), "accountType" to listOf("user"), "userName" to listOf("nativedesk"), "userPass" to listOf(""), "pdAudio" to listOf("no"), "pdHw" to listOf("virgl"),
 )
 
 private fun renderProfile(a: Map<String, List<String>>, styles: List<DesktopStyle>): String {

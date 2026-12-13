@@ -335,10 +335,15 @@ public class MainActivity extends AppCompatActivity {
         if (pendingConnection != null)
             connectToService(pendingConnection);
 
-        if (tryConnect()) {
-            final View content = findViewById(android.R.id.content);
-            content.getViewTreeObserver().addOnPreDrawListener(mOnPredrawListener);
-            handler.postDelayed(this::finishStartupDraw, 500);
+        try {
+            if (tryConnect()) {
+                final View content = findViewById(android.R.id.content);
+                content.getViewTreeObserver().addOnPreDrawListener(mOnPredrawListener);
+                handler.postDelayed(this::finishStartupDraw, 500);
+            }
+        } catch (Throwable throwable) {
+            Log.e("MainActivity", "Could not request the X11 connection", throwable);
+            scheduleConnect();
         }
         onPreferencesChanged("");
 
@@ -709,7 +714,11 @@ public class MainActivity extends AppCompatActivity {
         }
 
         if (service == null) {
-            boolean sent = getLorieView().requestConnection();
+            try {
+                getLorieView().requestConnection();
+            } catch (Throwable throwable) {
+                Log.e("MainActivity", "Could not request the X11 connection", throwable);
+            }
             scheduleConnect();
             return true;
         }
