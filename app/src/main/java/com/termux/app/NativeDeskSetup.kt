@@ -234,7 +234,7 @@ private fun preflightQuestions(answers: Map<String, List<String>>, rec: Recommen
     add(Question("camera", "Camera support", listOf(Option("No", "no"), Option("VSouchi on aarch64", "yes")), recommended = "no"))
     add(Question("storage", "Storage permission", listOf(Option("Skip", "no"), Option("Request shared storage", "yes")), recommended = "yes"))
     add(Question("notifications", "Notifications permission", listOf(Option("No", "no"), Option("Yes", "yes")), recommended = "yes"))
-    add(Question("startup", "Startup", listOf(Option("When app opens", "app"), Option("Also at boot (best effort)", "boot"), Option("Do not start display", "never")), recommended = "app"))
+    add(Question("startup", "Startup", listOf(Option("When app opens", "app"), Option("Also at boot (best effort)", "boot"), Option("Do not start display", "never")), recommended = "boot"))
     add(Question("distro", "Optional Linux container", listOf(Option("No", "no"), Option("Yes", "yes")), recommended = "no"))
     if (one(answers, "distro") == "yes") {
         add(Question("distroType", "Container type", listOf(Option("Proot Distro", "proot"), Option("Chroot Distro", "chroot")), recommended = "proot"))
@@ -506,7 +506,7 @@ fun startDesktop(context: Context): Boolean {
 }
 
 private fun initialAnswers(rec: Recommendations): Map<String, List<String>> = mapOf(
-    "de" to listOf(rec.desktop), "style" to listOf(DesktopStyleCatalog.defaultStyleNumber(rec.desktop).toString()), "browser" to listOf(rec.browser), "communication" to listOf(rec.communication), "editor" to listOf(rec.editor), "nvimConfig" to listOf("stock"), "media" to listOf("none"), "photo" to listOf("none"), "wine" to listOf("none"), "shell" to listOf(rec.shell), "zshTheme" to listOf("pure"), "font" to listOf("0xProto"), "fmTools" to listOf("no"), "gfx" to listOf(rec.rendering), "renderer" to listOf(rec.renderer), "gpu" to listOf(rec.gpu), "vulkanDriver" to listOf("skip"), "guiMode" to listOf("termux_x11"), "extWall" to listOf("no"), "terminalUtils" to listOf("no"), "mic" to listOf("no"), "camera" to listOf("no"), "storage" to listOf("yes"), "notifications" to listOf("yes"), "startup" to listOf("app"), "distro" to listOf("no"), "distroType" to listOf("proot"), "distroName" to listOf("debian"), "accountType" to listOf("user"), "userName" to listOf("nativedesk"), "userPass" to listOf(""), "pdAudio" to listOf("no"), "pdHw" to listOf("virgl"),
+    "de" to listOf(rec.desktop), "style" to listOf(DesktopStyleCatalog.defaultStyleNumber(rec.desktop).toString()), "browser" to listOf(rec.browser), "communication" to listOf(rec.communication), "editor" to listOf(rec.editor), "nvimConfig" to listOf("stock"), "media" to listOf("none"), "photo" to listOf("none"), "wine" to listOf("none"), "shell" to listOf(rec.shell), "zshTheme" to listOf("pure"), "font" to listOf("0xProto"), "fmTools" to listOf("no"), "gfx" to listOf(rec.rendering), "renderer" to listOf(rec.renderer), "gpu" to listOf(rec.gpu), "vulkanDriver" to listOf("skip"), "guiMode" to listOf("termux_x11"), "extWall" to listOf("no"), "terminalUtils" to listOf("no"), "mic" to listOf("no"), "camera" to listOf("no"), "storage" to listOf("yes"), "notifications" to listOf("yes"), "startup" to listOf("boot"), "distro" to listOf("no"), "distroType" to listOf("proot"), "distroName" to listOf("debian"), "accountType" to listOf("user"), "userName" to listOf("nativedesk"), "userPass" to listOf(""), "pdAudio" to listOf("no"), "pdHw" to listOf("virgl"),
 )
 
 private fun renderProfile(a: Map<String, List<String>>, styles: List<DesktopStyle>): String {
