@@ -92,19 +92,6 @@ public class MainActivity extends AppCompatActivity {
     public static final String ACTION_STOP = "com.termux.x11.ACTION_STOP";
     public static final String ACTION_CUSTOM = "com.termux.x11.ACTION_CUSTOM";
 
-    /** Lets the host app observe the single display surface without a module cycle. */
-    public interface SurfaceLifecycleListener {
-        void onSurfaceAttached();
-        void onSurfaceDetached();
-        void onFrame();
-    }
-
-    private static volatile SurfaceLifecycleListener surfaceLifecycleListener;
-
-    public static void setSurfaceLifecycleListener(SurfaceLifecycleListener listener) {
-        surfaceLifecycleListener = listener;
-    }
-
     public static Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable connectRetry = this::tryConnect;
     FrameLayout frm;
@@ -395,7 +382,7 @@ public class MainActivity extends AppCompatActivity {
         handler.removeCallbacks(serverWatchdog);
         if (mInputHandler != null)
             mInputHandler.onDestroy();
-        SurfaceLifecycleListener listener = surfaceLifecycleListener;
+        SurfaceLifecycleBridge.Listener listener = SurfaceLifecycleBridge.listener();
         if (listener != null)
             listener.onSurfaceDetached();
         instances.values().removeIf(ref -> ref.get() == this);
@@ -702,7 +689,7 @@ public class MainActivity extends AppCompatActivity {
 
     /** The X server draws into the surface itself. */
     void windowChanged(Surface surface) {
-        SurfaceLifecycleListener listener = surfaceLifecycleListener;
+        SurfaceLifecycleBridge.Listener listener = SurfaceLifecycleBridge.listener();
         if (listener != null) {
             if (surface != null)
                 listener.onSurfaceAttached();
@@ -851,7 +838,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void checkServerHeartbeat() {
-        SurfaceLifecycleListener listener = surfaceLifecycleListener;
+        SurfaceLifecycleBridge.Listener listener = SurfaceLifecycleBridge.listener();
         if (listener != null && getLorieView().connected())
             listener.onFrame();
         long now = SystemClock.uptimeMillis();
