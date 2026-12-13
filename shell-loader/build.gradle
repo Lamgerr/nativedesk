@@ -5,7 +5,10 @@ def lorieAppProject = project.findProject(':lorie-app')
 def keyStore = lorieAppProject != null ? lorieAppProject.android.signingConfigs.debug.storeFile : file("$rootDir/app/testkey_untrusted.jks")
 def commit = "git rev-parse HEAD\n".execute().getText().trim() ?: (System.getenv('CURRENT_COMMIT') ?: "NO_COMMIT")
 
-ext.targetApplicationId = "com.termux.x11"
+// The loader is the X server process inside the merged NativeDesk APK. It must
+// query and launch the host application, not the old standalone Termux:X11
+// package.
+ext.targetApplicationId = "com.termux"
 ext.embeddedApplicationId = "com.termux"
 ext.loaderDir = layout.buildDirectory.dir('loader').get().asFile
 

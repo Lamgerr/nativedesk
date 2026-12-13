@@ -53,8 +53,9 @@ fi
 chmod 700 "$XDG_RUNTIME_DIR" "$HOME/.ssh/agent" 2>/dev/null || true
 touch "$XAUTHORITY" 2>/dev/null || true
 
-LOG="$HOME/.nativedesk/desktop.log"
+LOG="${NATIVEDESK_LOG:-$HOME/.nativedesk/desktop.log}"
 STATUS="$HOME/.nativedesk/display-status"
+mkdir -p "$(dirname "$LOG")" 2>/dev/null || true
 exec >>"$LOG" 2>&1
 printf '\n[%s] NativeDesk display %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$DISPLAY"
 printf 'starting %s\n' "$DISPLAY" >"$STATUS" 2>/dev/null || true
@@ -69,24 +70,30 @@ X_LOCK="$TMPDIR/.X$display_suffix-lock"
 X_PIDFILE="$TMPDIR/nativedesk-x11.pid"
 
 # One launcher at a time. A stale lock is reclaimed when its owner is gone.
+# The X-only session lives as long as the server, so it must not hold the
+# launcher lock: the separate session-only run needs to acquire it.
 LOCKDIR="$TMPDIR/nativedesk-tx11start.lock"
-if ! mkdir "$LOCKDIR" 2>/dev/null; then
-    lock_owner="$(cat "$LOCKDIR/pid" 2>/dev/null || true)"
-    if [ -n "$lock_owner" ] && kill -0 "$lock_owner" 2>/dev/null; then
-        lock_cmd="$(tr '\000' ' ' <"/proc/$lock_owner/cmdline" 2>/dev/null || true)"
-        case "$lock_cmd" in
-            *tx11start*) echo "Another tx11start is already running (pid $lock_owner)"; exit 0 ;;
-        esac
+if [ "${NATIVEDESK_X_ONLY:-0}" = 1 ]; then
+    LOCKDIR=""
+else
+    if ! mkdir "$LOCKDIR" 2>/dev/null; then
+        lock_owner="$(cat "$LOCKDIR/pid" 2>/dev/null || true)"
+        if [ -n "$lock_owner" ] && kill -0 "$lock_owner" 2>/dev/null; then
+            lock_cmd="$(tr '\000' ' ' <"/proc/$lock_owner/cmdline" 2>/dev/null || true)"
+            case "$lock_cmd" in
+                *tx11start*) echo "Another tx11start is already running (pid $lock_owner)"; exit 0 ;;
+            esac
+        fi
+        rm -rf "$LOCKDIR" 2>/dev/null || true
+        mkdir "$LOCKDIR" 2>/dev/null || { echo "Could not acquire the NativeDesk startup lock"; exit 1; }
     fi
-    rm -rf "$LOCKDIR" 2>/dev/null || true
-    mkdir "$LOCKDIR" 2>/dev/null || { echo "Could not acquire the NativeDesk startup lock"; exit 1; }
+    printf '%s\n' "$$" >"$LOCKDIR/pid"
 fi
-printf '%s\n' "$$" >"$LOCKDIR/pid"
 
 PIDFILE="$TMPDIR/nativedesk-desktop.pid"
 DESKTOP_PID=""
 cleanup() {
-    rm -rf "$LOCKDIR" 2>/dev/null || true
+    if [ -n "$LOCKDIR" ]; then rm -rf "$LOCKDIR" 2>/dev/null || true; fi
     if [ -n "$DESKTOP_PID" ] && [ -f "$PIDFILE" ] && [ "$(cat "$PIDFILE" 2>/dev/null || true)" = "$DESKTOP_PID" ]; then
         rm -f "$PIDFILE" 2>/dev/null || true
     fi
@@ -147,7 +154,23 @@ server_alive() {
     return 0
 }
 
-if [ -S "$X_SOCKET" ] && server_alive; then
+if [ "${NATIVEDESK_SESSION_ONLY:-0}" = 1 ]; then
+    # The supervisor starts X in its own Termux session first. This session
+    # must never create a second server, but it may briefly wait for the
+    # socket when both components were launched back-to-back by a repair.
+    i=0
+    while [ ! -S "$X_SOCKET" ] && [ "$i" -lt 150 ]; do
+        i=$((i + 1))
+        sleep 0.1
+    done
+    if [ ! -S "$X_SOCKET" ]; then
+        echo "ERROR: session-only start requested but $X_SOCKET is missing"
+        printf 'failed x-socket-missing\n' >"$STATUS" 2>/dev/null || true
+        exit 1
+    fi
+    echo "Using the X server already running on $DISPLAY"
+    x_server_reused=1
+elif [ -S "$X_SOCKET" ] && server_alive; then
     echo "Using the X server already running on $DISPLAY"
     x_server_reused=1
 else
@@ -194,6 +217,20 @@ fi
 # the socket races with X server startup on slower devices.
 sleep 0.5
 printf 'ready %s\n' "$DISPLAY" >"$STATUS" 2>/dev/null || true
+
+if [ "${NATIVEDESK_X_ONLY:-0}" = 1 ]; then
+    if [ "$x_server_reused" = 1 ]; then
+        echo "X server is already owned by another session"
+        exit 0
+    fi
+    x11_pid="$(cat "$X_PIDFILE" 2>/dev/null || true)"
+    # Keep this Termux session alive for the lifetime of the server so it
+    # appears as one session and is not reaped immediately.
+    while [ -n "$x11_pid" ] && kill -0 "$x11_pid" 2>/dev/null; do
+        sleep 5
+    done
+    exit 0
+fi
 
 if [ "${NATIVEDESK_NO_ACTIVITY:-1}" != 1 ]; then
     # Only the in-app display activity; a standalone Termux:X11 package would

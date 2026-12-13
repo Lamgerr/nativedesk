@@ -21,6 +21,8 @@ jobs:
       with:
         distribution: 'temurin'
         java-version: '17'
+    - name: Reject old Termux:X11 package targets
+      run: python3 tools/check-package-targets.py
     - name: Execute tests
       run: |
         ./gradlew test

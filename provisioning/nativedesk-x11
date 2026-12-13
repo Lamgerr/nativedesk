@@ -1,0 +1,13 @@
+#!/data/data/com.termux/files/usr/bin/sh
+# Starts only the X server. The supervisor runs this as a named Termux
+# session, so the session list shows the display server while it is alive.
+set -u
+export HOME="${HOME:-/data/data/com.termux/files/home}"
+export PREFIX="${PREFIX:-/data/data/com.termux/files/usr}"
+export TMPDIR="${TMPDIR:-$PREFIX/tmp}"
+export PATH="$PREFIX/bin:$HOME/.local/bin:$PATH"
+export NATIVEDESK_X_ONLY=1
+export NATIVEDESK_NO_ACTIVITY=1
+export NATIVEDESK_LOG="$HOME/.nativedesk/logs/x11.log"
+mkdir -p "$HOME/.nativedesk/logs" "$TMPDIR/.X11-unix" 2>/dev/null || true
+exec "$PREFIX/bin/tx11start"

@@ -14,12 +14,14 @@ class DesktopSupervisorTest {
         val state: StateStore,
         val runner: FakeCommandRunner,
         val supervisor: DesktopSupervisor,
+        val starter: DesktopStarter? = null,
     )
 
     private fun fixture(
         complete: Boolean = true,
         healthy: Boolean = true,
         free: Long = 10L * 1024 * 1024 * 1024,
+        starterFactory: ((DesktopPaths) -> DesktopStarter)? = null,
     ): Fixture {
         val root = Files.createTempDirectory("nativedesk-supervisor").toFile()
         val paths = DesktopPaths(root, root.resolve("usr"))
@@ -41,6 +43,12 @@ class DesktopSupervisorTest {
             val script = command.lastOrNull().orEmpty()
             when {
                 script.contains("glxinfo") -> CommandResult(0, stdout = "OpenGL renderer string: Adreno")
+                script.contains("rm -f") && script.contains("X11-unix") -> {
+                    paths.xSocket.delete()
+                    paths.xLock.delete()
+                    paths.xPidFile.delete()
+                    CommandResult(1)
+                }
                 script.contains("ps -p") -> CommandResult(0, stdout = "termux-x11\n")
                 else -> CommandResult(0)
             }
@@ -61,6 +69,7 @@ class DesktopSupervisorTest {
             sessionBinary = { "xfce4-session" },
         )
         val software = SoftwareRenderingStore(paths.renderingMode)
+        val actualStarter = starterFactory?.invoke(paths) ?: NoopDesktopStarter
         val ladder = RepairLadder(paths, runner, software)
         val supervisor = DesktopSupervisor(
             paths = paths,
@@ -69,11 +78,13 @@ class DesktopSupervisorTest {
             ladder = ladder,
             healthStore = HealthStore(paths.healthFile),
             installLock = InstallLock(paths.installLockFile),
+            runner = runner,
+            starter = actualStarter,
             softwareRendering = software,
             clock = { now },
             log = {},
         )
-        return Fixture(paths, state, runner, supervisor)
+        return Fixture(paths, state, runner, supervisor, actualStarter)
     }
 
     @Test
@@ -159,5 +170,68 @@ class DesktopSupervisorTest {
         assertTrue(f.paths.healthFile.isFile)
         val saved = HealthStore(f.paths.healthFile).load()
         assertEquals(HealthStatus.HEALTHY, saved?.status)
+    }
+
+    @Test
+    fun explicitStartStartsXThenSessionAndRepeatedCallsJoinIt() {
+        lateinit var starter: FakeDesktopStarter
+        val f = fixture(healthy = false, starterFactory = {
+            FakeDesktopStarter(it).also { created -> starter = created }
+        })
+        val beforeThreads = Thread.activeCount()
+
+        val first = f.supervisor.ensureRunning(requireSurface = false, allowStart = true)
+        repeat(99) { f.supervisor.ensureRunning(requireSurface = false, allowStart = true) }
+
+        assertEquals(HealthStatus.HEALTHY, first.status)
+        assertEquals(1, starter.xStarts)
+        assertEquals(1, starter.sessionStarts)
+        assertTrue(Thread.activeCount() <= beforeThreads + 2)
+    }
+
+    @Test
+    fun aFailedXStartIsReportedWithTheLogTail() {
+        lateinit var starter: FakeDesktopStarter
+        val f = fixture(healthy = false, starterFactory = {
+            FakeDesktopStarter(it, failX = true).also { created -> starter = created }
+        })
+        f.paths.x11Log.writeText("termux-x11: cannot open display :0\n")
+
+        val state = f.supervisor.ensureRunning(requireSurface = false, allowStart = true)
+
+        assertEquals(HealthStatus.DOWN, state.status)
+        assertTrue(state.message.contains("X server could not be started"))
+        assertEquals(1, starter.xStarts)
+    }
+
+    @Test
+    fun staleSocketAndLockAreRemovedBeforeStarting() {
+        lateinit var starter: FakeDesktopStarter
+        val f = fixture(healthy = false, starterFactory = {
+            FakeDesktopStarter(it).also { created -> starter = created }
+        })
+        f.paths.xSocket.writeText("")
+        f.paths.xLock.writeText("999")
+        f.paths.xPidFile.delete()
+
+        val state = f.supervisor.ensureRunning(requireSurface = false, allowStart = true)
+
+        assertEquals(HealthStatus.HEALTHY, state.status)
+        assertEquals(1, starter.xStarts)
+        assertTrue(f.runner.scripts().any { it.contains("rm -f") && it.contains("X11-unix") })
+    }
+
+    @Test
+    fun checksNeverStartTheDesktopWithoutAnExplicitAllowStart() {
+        lateinit var starter: FakeDesktopStarter
+        val f = fixture(healthy = false, starterFactory = {
+            FakeDesktopStarter(it).also { created -> starter = created }
+        })
+
+        val state = f.supervisor.ensureRunning(requireSurface = false, allowStart = false)
+
+        assertEquals(HealthStatus.DOWN, state.status)
+        assertEquals(0, starter.xStarts)
+        assertEquals(0, starter.sessionStarts)
     }
 }

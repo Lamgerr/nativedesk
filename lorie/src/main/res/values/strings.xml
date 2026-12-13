@@ -7,6 +7,8 @@
     <string name="lorie_app_name">&TERMUX_X11_APP_NAME;</string>
 
     <string name="not_connected">Not connected</string>
+    <string name="start_desktop">Start desktop</string>
+    <string name="desktop_not_running">The desktop is not running. Tap Start desktop.</string>
     <string name="no_server_signal">X server stalled</string>
     <string name="preferences_button_text">Preferences</string>
     <string name="help_button_text">Help</string>

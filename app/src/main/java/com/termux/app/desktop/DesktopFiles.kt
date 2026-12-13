@@ -45,7 +45,14 @@ object DesktopLog {
     }
 
     fun read(paths: DesktopPaths, maxChars: Int = 120_000): String {
-        val sections = listOf(paths.setupLog, paths.desktopLog, paths.healthLog)
+        val sections = listOf(
+            paths.setupLog,
+            paths.x11Log,
+            paths.sessionLog,
+            paths.anrLog,
+            paths.desktopLog,
+            paths.healthLog,
+        )
             .filter { it.isFile }
             .map { "===== ${it.name} =====\n" + runCatching { it.readText() }.getOrDefault("") }
         return sections.joinToString("\n\n").takeLast(maxChars)

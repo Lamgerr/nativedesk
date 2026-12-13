@@ -24,6 +24,7 @@ class RepairLadder(
     private val runner: CommandRunner,
     private val softwareRendering: SoftwareRenderingStore,
     private val missingSteps: MissingStepRepair? = null,
+    private val starter: DesktopStarter? = null,
     private val log: (String) -> Unit = {},
 ) {
     fun execute(rung: RepairRung, failingCheck: CheckId?): Boolean {
@@ -58,7 +59,7 @@ class RepairLadder(
 
     private fun restartSession(): Boolean {
         killSessionProcesses()
-        return startDesktop()
+        return if (starter != null) starter.startDesktopSession() else startDesktop()
     }
 
     private fun hardReset(): Boolean {
@@ -92,6 +93,9 @@ class RepairLadder(
     }
 
     private fun startDesktop(): Boolean {
+        if (starter != null) {
+            return starter.startXServer() && starter.startDesktopSession()
+        }
         if (!paths.tx11start.isFile) return false
         val command = buildString {
             append("NATIVEDESK_NO_ACTIVITY=1 nohup ")

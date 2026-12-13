@@ -110,7 +110,10 @@ public final class NativeDeskProvisioner {
             if (!nativeDeskDirectory.isDirectory() && !nativeDeskDirectory.mkdirs())
                 throw new IOException("Cannot create " + nativeDeskDirectory);
 
-            for (String name : new String[]{"tx11start", "nativedesk-mirror", "nativedesk-health.sh"}) {
+            for (String name : new String[]{
+                "tx11start", "nativedesk-x11", "nativedesk-session",
+                "nativedesk-mirror", "nativedesk-health.sh"
+            }) {
                 copyAssetAtomic(appContext, ASSET_DIRECTORY + "/" + name, new File(prefixBin, name));
                 copyAssetAtomic(appContext, ASSET_DIRECTORY + "/" + name, new File(nativeDeskDirectory, name));
             }

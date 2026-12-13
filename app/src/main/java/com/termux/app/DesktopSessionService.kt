@@ -44,6 +44,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Owns the single X server and desktop session, and hosts DesktopSupervisor.
@@ -53,23 +55,26 @@ import kotlinx.coroutines.launch
 class DesktopSessionService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val handler = Handler(Looper.getMainLooper())
+    private val worker = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "nativedesk-desktop").apply { isDaemon = true }
+    }
+    private val ensureLock = Any()
+    private val ensureInFlight = AtomicBoolean(false)
+    @Volatile private var pendingEnsure: EnsureRequest? = null
     private lateinit var paths: DesktopPaths
     private lateinit var stateStore: StateStore
     private lateinit var supervisor: DesktopSupervisor
-    private var visible = false
-    private var lastStatus: HealthStatus? = null
-    private var lowStorageWarned = false
+    @Volatile private var visible = false
+    @Volatile private var lastStatus: HealthStatus? = null
+    @Volatile private var lowStorageWarned = false
 
     private val periodicCheck = object : Runnable {
         override fun run() {
-            val setup = stateStore.load()
-            // The home screen is visible without a display surface. Only the
-            // X11 activity can satisfy the surface check.
             val surfaceVisible = DesktopRuntime.surfaceMonitor.isAttached()
-            if (setup.isComplete) {
-                supervisor.ensureRunning(surfaceVisible)
-                warnIfStorageLow()
-            }
+            // Boot and periodic checks must not autostart the desktop. The
+            // explicit Open desktop path sets allowStart=true.
+            requestEnsure(surfaceVisible, allowStart = false)
+            if (visible || surfaceVisible) worker.execute { warnIfStorageLow() }
             handler.postDelayed(this, if (visible || surfaceVisible) VISIBLE_INTERVAL_MS else BACKGROUND_INTERVAL_MS)
         }
     }
@@ -99,11 +104,13 @@ class DesktopSessionService : Service() {
             requestStore = SetupRequestStore(paths.setupRequestFile),
             autostart = AutostartRunner(paths, runner),
         )
+        val starter = TermuxDesktopStarter(this, paths)
         val ladder = RepairLadder(
             paths = paths,
             runner = runner,
             softwareRendering = software,
             missingSteps = MissingStepRepair { setupEngine.resumeMissingSteps() },
+            starter = starter,
             log = { DesktopLog.append(paths.healthLog, it) },
         )
         supervisor = DesktopSupervisor(
@@ -113,6 +120,8 @@ class DesktopSessionService : Service() {
             ladder = ladder,
             healthStore = healthStore,
             installLock = InstallLock(paths.installLockFile),
+            runner = runner,
+            starter = starter,
             softwareRendering = software,
             gate = RepairGate(),
             log = { DesktopLog.append(paths.healthLog, it) },
@@ -128,15 +137,26 @@ class DesktopSessionService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        when (intent?.action) {
+        if (intent == null) {
+            // START_STICKY after a process kill: restore only a desktop the
+            // user explicitly opened before. Boot uses ACTION_FULL_CHECK.
+            if (paths.desktopRequested.isFile) {
+                requestEnsure(DesktopRuntime.surfaceMonitor.isAttached(), allowStart = true)
+            }
+            return START_STICKY
+        }
+        when (intent.action) {
             ACTION_ENSURE -> {
                 visible = intent.getBooleanExtra(EXTRA_VISIBLE, visible)
-                handler.post { supervisor.ensureRunning(DesktopRuntime.surfaceMonitor.isAttached()) }
+                requestEnsure(
+                    DesktopRuntime.surfaceMonitor.isAttached(),
+                    allowStart = intent.getBooleanExtra(EXTRA_ALLOW_START, true),
+                )
             }
-            ACTION_FULL_CHECK -> handler.post { supervisor.ensureRunning(false) }
+            ACTION_FULL_CHECK -> requestEnsure(false, allowStart = false)
             ACTION_VISIBLE -> {
                 visible = true
-                handler.post { supervisor.ensureRunning(DesktopRuntime.surfaceMonitor.isAttached()) }
+                requestEnsure(DesktopRuntime.surfaceMonitor.isAttached(), allowStart = true)
                 reschedule()
             }
             ACTION_INVISIBLE -> {
@@ -146,13 +166,14 @@ class DesktopSessionService : Service() {
             ACTION_SURFACE_ATTACHED -> {
                 visible = true
                 DesktopRuntime.attachSurface()
-                handler.post { supervisor.ensureRunning(true) }
+                requestEnsure(true, allowStart = true)
             }
             ACTION_SURFACE_DETACHED -> DesktopRuntime.detachSurface()
             ACTION_FRAME -> DesktopRuntime.onFrame()
-            ACTION_FIX -> handler.post { supervisor.repair(userInitiated = true) }
+            ACTION_FIX -> worker.execute { supervisor.repair(userInitiated = true) }
             ACTION_STOP -> {
                 handler.removeCallbacks(periodicCheck)
+                paths.desktopRequested.delete()
                 stopForeground(true)
                 stopSelf()
             }
@@ -162,6 +183,7 @@ class DesktopSessionService : Service() {
 
     override fun onDestroy() {
         handler.removeCallbacks(periodicCheck)
+        worker.shutdownNow()
         scope.cancel()
         stopForeground(true)
         super.onDestroy()
@@ -173,6 +195,36 @@ class DesktopSessionService : Service() {
         handler.removeCallbacks(periodicCheck)
         handler.post(periodicCheck)
     }
+
+    private fun requestEnsure(requireSurface: Boolean, allowStart: Boolean) {
+        synchronized(ensureLock) {
+            if (ensureInFlight.get()) {
+                pendingEnsure = EnsureRequest(requireSurface, allowStart)
+                return
+            }
+            ensureInFlight.set(true)
+        }
+        worker.execute {
+            try {
+                if (allowStart) paths.desktopRequested.writeText("1\n")
+                var request = EnsureRequest(requireSurface, allowStart)
+                while (true) {
+                    supervisor.ensureRunning(request.requireSurface, request.allowStart)
+                    val next = synchronized(ensureLock) {
+                        pendingEnsure.also { pendingEnsure = null }
+                    } ?: break
+                    request = next
+                }
+            } finally {
+                synchronized(ensureLock) {
+                    ensureInFlight.set(false)
+                    pendingEnsure = null
+                }
+            }
+        }
+    }
+
+    private data class EnsureRequest(val requireSurface: Boolean, val allowStart: Boolean)
 
     private fun startAsForeground() {
         createChannel()
@@ -292,9 +344,16 @@ class DesktopSessionService : Service() {
         const val ACTION_FIX = "com.termux.app.desktop.FIX"
         const val ACTION_STOP = "com.termux.app.desktop.STOP"
         private const val EXTRA_VISIBLE = "visible"
+        private const val EXTRA_ALLOW_START = "allow_start"
 
-        fun ensureRunning(context: Context, visible: Boolean = false) {
-            start(context, Intent(context, DesktopSessionService::class.java).setAction(ACTION_ENSURE).putExtra(EXTRA_VISIBLE, visible))
+        fun ensureRunning(context: Context, visible: Boolean = false, allowStart: Boolean = true) {
+            start(
+                context,
+                Intent(context, DesktopSessionService::class.java)
+                    .setAction(ACTION_ENSURE)
+                    .putExtra(EXTRA_VISIBLE, visible)
+                    .putExtra(EXTRA_ALLOW_START, allowStart),
+            )
         }
 
         fun fullCheck(context: Context) {
