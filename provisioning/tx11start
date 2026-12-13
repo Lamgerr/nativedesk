@@ -46,6 +46,10 @@ display_suffix="${DISPLAY#:}"
 display_suffix="${display_suffix%%.*}"
 X_SOCKET="$TMPDIR/.X11-unix/X$display_suffix"
 X_LOCK="$TMPDIR/.X$display_suffix-lock"
+# termux-x11 runs Xwayland with -displayfd (nolock), so X_LOCK is normally
+# absent. Keep the launcher's own PID so a later launch can tell a live server
+# from a socket left behind by a killed one.
+X_PIDFILE="$TMPDIR/nativedesk-x11.pid"
 
 # One launcher at a time. A stale lock is reclaimed when its owner is gone.
 LOCKDIR="$TMPDIR/nativedesk-tx11start.lock"
@@ -83,9 +87,16 @@ trap on_signal INT TERM
 # original server still held the display lock.
 server_alive() {
     [ -S "$X_SOCKET" ] || return 1
+    if [ -f "$X_PIDFILE" ]; then
+        x_pid="$(cat "$X_PIDFILE" 2>/dev/null | tr -d ' ' || true)"
+        if [ -n "$x_pid" ] && kill -0 "$x_pid" 2>/dev/null; then
+            return 0
+        fi
+        return 1
+    fi
     # Termux:X11 starts Xwayland with -displayfd, which implies -nolock, so
-    # an X0-lock file is normally absent. Trust the socket in that case
-    # rather than deleting a live server and racing a second one.
+    # an X0-lock file is normally absent. Trust the socket when no launcher
+    # PID was recorded rather than deleting a live server.
     if [ -f "$X_LOCK" ]; then
         lock_pid="$(head -n 1 "$X_LOCK" 2>/dev/null | tr -d ' ' || true)"
         if [ -n "$lock_pid" ] && kill -0 "$lock_pid" 2>/dev/null; then
@@ -101,7 +112,7 @@ if [ -S "$X_SOCKET" ] && server_alive; then
     x_server_reused=1
 else
     x_server_reused=0
-    rm -f "$X_LOCK" "$X_SOCKET" 2>/dev/null || true
+    rm -f "$X_LOCK" "$X_SOCKET" "$X_PIDFILE" 2>/dev/null || true
     if ! command -v termux-x11 >/dev/null 2>&1; then
         echo "ERROR: termux-x11 is not installed"
         printf 'failed termux-x11-missing\n' >"$STATUS" 2>/dev/null || true
@@ -110,6 +121,7 @@ else
     echo "Starting termux-x11 $DISPLAY"
     termux-x11 "$DISPLAY" &
     x11_pid=$!
+    printf '%s\n' "$x11_pid" >"$X_PIDFILE"
     i=0
     while [ "$i" -lt 150 ]; do
         [ -S "$X_SOCKET" ] && break
