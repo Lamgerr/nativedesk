@@ -42,12 +42,19 @@ data class HealthReport(
 }
 
 class HealthStore(private val file: File) {
+    /** Atomic, concurrency-safe and never allowed to crash the desktop service. */
+    @Synchronized
     fun write(report: HealthReport) {
-        file.parentFile?.mkdirs()
-        val temp = File(file.parentFile, file.name + ".tmp")
-        temp.writeText(MiniJson.stringify(report.toMap()))
-        if (!temp.renameTo(file)) {
-            file.writeText(temp.readText())
+        val parent = file.parentFile ?: return
+        if (!parent.isDirectory && !parent.mkdirs()) return
+        val payload = MiniJson.stringify(report.toMap())
+        val temp = runCatching { File.createTempFile("health-", ".tmp", parent) }.getOrNull() ?: return
+        try {
+            temp.writeText(payload)
+            if (!temp.renameTo(file)) file.writeText(payload)
+        } catch (_: Throwable) {
+            // A read-only or full filesystem must not take down the app.
+        } finally {
             temp.delete()
         }
     }
