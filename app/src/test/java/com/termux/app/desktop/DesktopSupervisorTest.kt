@@ -149,4 +149,22 @@ class DesktopSupervisorTest {
         assertTrue(f.paths.safeModeFile.isFile)
         assertEquals("software", f.paths.renderingMode.readText().trim())
     }
+
+    @Test
+    fun healthStoreCreatesMissingDirectoryAndSurvivesConcurrentWrites() {
+        val root = Files.createTempDirectory("nativedesk-health-store").toFile()
+        val file = root.resolve("missing/.nativedesk/health.json")
+        val store = HealthStore(file)
+        store.write(HealthReport(HealthStatus.HEALTHY, null))
+        assertTrue(file.isFile)
+        val threads = (1..8).map {
+            Thread {
+                repeat(50) { store.write(HealthReport(HealthStatus.HEALTHY, null)) }
+            }
+        }
+        threads.forEach { it.start() }
+        threads.forEach { it.join() }
+        assertTrue(file.isFile)
+        assertTrue(file.readText().contains("healthy"))
+    }
 }
