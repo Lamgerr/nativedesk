@@ -15,7 +15,7 @@ if [ -f "$CONFIG" ]; then
 fi
 
 display_number=0
-de_startup="${de_startup:-startxfce4}"
+de_startup="${de_startup:-xfce4-session}"
 termux_hw_answer="${termux_hw_answer:-virgl_angle}"
 enable_hw_acc="${enable_hw_acc:-y}"
 
