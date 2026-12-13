@@ -49,7 +49,12 @@ jobs:
           bash -n app/src/main/assets/nativedesk/setup-termux-desktop-nativedesk
           bash -n provisioning/setup-termux-desktop-nativedesk
           bash -n app/src/main/assets/nativedesk/nd-session
-          shellcheck -S warning app/src/main/assets/nativedesk/nd-session
+          bash -n app/src/main/assets/nativedesk/nd-x11
+          bash -n provisioning/nd-session
+          bash -n provisioning/nd-x11
+          bash -n tools/nd-x11-selftest.sh
+          bash -n tools/nd-collect.sh
+          shellcheck -S warning app/src/main/assets/nativedesk/nd-session app/src/main/assets/nativedesk/nd-x11 provisioning/nd-session provisioning/nd-x11 tools/nd-x11-selftest.sh tools/nd-collect.sh
 
       - name: Resolve app version and release tag
         env:
@@ -101,6 +106,9 @@ jobs:
 
       - name: Verify JNI registrations match compiled Java
         run: python3 tools/verify-jni-registration.py app/build/outputs/apk/debug/*.apk
+
+      - name: Verify libXlorie packaging and load strategy
+        run: python3 tools/verify-x11-loader.py app/build/outputs/apk/debug/*.apk
 
       - name: Prepare release APK
         if: env.RELEASE_TAG != ''

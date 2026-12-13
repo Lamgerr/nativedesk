@@ -24,10 +24,14 @@ import androidx.annotation.Keep;
 
 import dalvik.annotation.optimization.CriticalNative;
 
+import java.io.File;
+import java.io.FileOutputStream;
 import java.io.OutputStream;
 import java.io.PrintStream;
+import java.io.PrintWriter;
 import java.lang.reflect.Method;
 import java.net.URL;
+import java.util.List;
 
 @Keep @SuppressLint({"StaticFieldLeak", "UnsafeDynamicallyLoadedCode"})
 public class CmdEntryPoint extends ICmdEntryInterface.Stub {
@@ -224,12 +228,16 @@ public class CmdEntryPoint extends ICmdEntryInterface.Stub {
         handler = new Handler();
     }
 
-    // Path of the APK this class was loaded from; its native libraries are reachable as "<apk>!/lib/<abi>/<library>".
+    // Path of the APK this class was loaded from; used only for the last-resort
+    // APK-internal candidate, which is compressed in this build.
     private static String apkPath() {
         ClassLoader loader = CmdEntryPoint.class.getClassLoader();
         URL res = loader != null ? loader.getResource("AndroidManifest.xml") : null;
         String path = res != null ? res.getFile().replace("file:", "") : null;
-        return path != null && path.contains("!/") ? path.substring(0, path.indexOf("!/")) : null;
+        if (path != null && path.contains("!/"))
+            return path.substring(0, path.indexOf("!/"));
+        String classpath = X11NativeLoader.firstClasspathEntry(System.getenv("CLASSPATH"));
+        return classpath != null && classpath.endsWith(".apk") ? classpath : null;
     }
 
     // Records one way of sending the intent; a way that throws is dropped whole so no half of it gets replayed.
@@ -302,20 +310,59 @@ public class CmdEntryPoint extends ICmdEntryInterface.Stub {
     }
 
     private static void initEntryPoint() {
-        ctx = createContext();
+        try {
+            String abi = Build.SUPPORTED_ABIS != null && Build.SUPPORTED_ABIS.length > 0
+                ? Build.SUPPORTED_ABIS[0] : "arm64-v8a";
+            List<X11NativeLoader.Attempt> attempts = X11NativeLoader.attempts(
+                System.getenv("ND_X11_NATIVE_DIR"),
+                System.getenv("CLASSPATH"),
+                abi,
+                apkPath()
+            );
+            boolean loaded = X11NativeLoader.load(attempts, new X11NativeLoader.Loader() {
+                @Override public void load(String path) {
+                    System.load(path);
+                }
 
-        String path = "lib/" + (android.os.Process.is64Bit() ? Build.SUPPORTED_64_BIT_ABIS[0] : Build.SUPPORTED_32_BIT_ABIS[0]) + "/libXlorie.so";
-        ClassLoader loader = CmdEntryPoint.class.getClassLoader();
-        URL res = loader != null ? loader.getResource(path) : null;
-        String libPath = res != null ? res.getFile().replace("file:", "") : null;
-        if (libPath != null) {
-            try {
-                System.load(libPath);
-            } catch (Exception e) {
-                Log.e("CmdEntryPoint", "Failed to dlopen " + libPath, e);
-                System.err.println("Failed to load native library.");
-                System.exit(134);
-            }
+                @Override public void loadLibrary(String name) {
+                    System.loadLibrary(name);
+                }
+            }, new X11NativeLoader.Log() {
+                @Override public void line(String message) {
+                    System.err.println(message);
+                    appendNativeLog(message);
+                }
+            });
+            if (!loaded)
+                throw new UnsatisfiedLinkError("libXlorie.so could not be loaded from any candidate");
+            ctx = createContext();
+        } catch (Throwable throwable) {
+            String message = "CmdEntryPoint native library load failed: " + throwable;
+            System.err.println(message);
+            throwable.printStackTrace(System.err);
+            appendNativeLog(message);
+            appendNativeLog(stackTrace(throwable));
+            System.exit(1);
+        }
+    }
+
+    private static String stackTrace(Throwable throwable) {
+        java.io.StringWriter writer = new java.io.StringWriter();
+        throwable.printStackTrace(new PrintWriter(writer));
+        return writer.toString().trim();
+    }
+
+    private static void appendNativeLog(String message) {
+        String path = System.getenv("ND_X11_LOG");
+        if (path == null || path.isEmpty()) return;
+        File file = new File(path);
+        File directory = file.getParentFile();
+        if (directory != null && !directory.isDirectory()) directory.mkdirs();
+        try (FileOutputStream output = new FileOutputStream(file, true);
+             PrintStream stream = new PrintStream(output, true, "UTF-8")) {
+            stream.println(message);
+        } catch (Throwable ignored) {
+            // The console copy above is still available when the log cannot be written.
         }
     }
 }

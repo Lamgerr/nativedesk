@@ -44,7 +44,7 @@ data class DesktopPaths(val home: File, val prefix: File) {
     val aptGet: File get() = File(prefixBin, "apt-get")
     val dpkg: File get() = File(prefixBin, "dpkg")
     val aptTermLog: File get() = File(prefix, "var/log/apt/term.log")
-    val xServer: File get() = File(prefixBin, "termux-x11")
+    val xServer: File get() = File(prefixBin, "nd-x11")
     val ndSession: File get() = File(prefixBin, "nd-session")
     val kitty: File get() = File(prefixBin, "kitty")
 

@@ -221,7 +221,7 @@ class SetupEngine(
 
     /** Removes desktop launch hooks so only the app's state machine can start X. */
     private fun removeDesktopHooks() {
-        val markers = listOf("tx11start", "termux-x11", "startxfce4", "xfce4-session", "nd-session", "de_on_startup")
+        val markers = listOf("tx11start", "termux-x11", "nd-x11", "startxfce4", "xfce4-session", "nd-session", "de_on_startup")
         for (name in listOf(".bashrc", ".profile", ".bash_profile", ".zshrc")) {
             val file = File(paths.home, name)
             if (!file.isFile) continue

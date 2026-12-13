@@ -13,7 +13,8 @@ class SetupScriptTest {
 
     @Test
     fun packageListOnlyUsesPackagesThatExistInTermuxRepositories() {
-        assertTrue(script.contains("termux-x11-nightly"))
+        assertTrue(script.contains("xkeyboard-config"))
+        assertFalse(script.contains("termux-x11-nightly"))
         assertFalse(Regex("\\bxorg-xset\\b").containsMatchIn(script))
     }
 

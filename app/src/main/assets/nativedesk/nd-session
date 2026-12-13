@@ -37,7 +37,7 @@ stop() {
         for _ in 1 2 3 4 5 6 7 8 9 10; do alive || break; sleep 0.2; done
         kill -KILL -"$g" 2>/dev/null || true
     fi
-    pkill -f '[t]ermux-x11|[X]wayland|[x]fce4-session|[x]fwm4|[x]fce4-panel|[t]hunar' 2>/dev/null || true
+    pkill -f '[n]d-x11|[C]mdEntryPoint|[t]ermux-x11|[X]wayland|[x]fce4-session|[x]fwm4|[x]fce4-panel|[t]hunar' 2>/dev/null || true
     rm -f "$SOCKET" "$TMPDIR/.X0-lock" "$PIDFILE" "$PGIDFILE" "$X_PIDFILE" /tmp/.X0-lock /tmp/.X11-unix/X0 2>/dev/null || true
 }
 
@@ -67,18 +67,18 @@ post-frame)
 start)
     alive && { echo "running"; exit 0; }
     if [ -e "$SOCKET" ] || [ -e "$TMPDIR/.X0-lock" ] || [ -e /tmp/.X0-lock ]; then
-        if pgrep -f '[t]ermux-x11.*:0' >/dev/null 2>&1; then
-            pkill -f '[t]ermux-x11.*:0' 2>/dev/null || true
+        if pgrep -f '([n]d-x11|[C]mdEntryPoint|[t]ermux-x11).*:0' >/dev/null 2>&1; then
+            pkill -f '([n]d-x11|[C]mdEntryPoint|[t]ermux-x11).*:0' 2>/dev/null || true
             sleep 0.3
         fi
     fi
     rm -f "$SOCKET" "$TMPDIR/.X0-lock" "$PIDFILE" "$PGIDFILE" "$X_PIDFILE" /tmp/.X0-lock /tmp/.X11-unix/X0 2>/dev/null || true
-    command -v termux-x11 >/dev/null 2>&1 || { echo "termux-x11 is missing" >&2; exit 1; }
+    command -v nd-x11 >/dev/null 2>&1 || { echo "nd-x11 is missing" >&2; exit 1; }
     command -v "$DE" >/dev/null 2>&1 || { echo "desktop $DE is missing" >&2; exit 1; }
 
     set -m
     (
-        termux-x11 "$DISPLAY" >>"$LOG" 2>&1 &
+        nd-x11 "$DISPLAY" >>"$LOG" 2>&1 &
         echo $! >"$X_PIDFILE"
         for _ in $(seq 1 80); do [ -S "$SOCKET" ] && break; sleep 0.1; done
         [ -S "$SOCKET" ] || exit 1
