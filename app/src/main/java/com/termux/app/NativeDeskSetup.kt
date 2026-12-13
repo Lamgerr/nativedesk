@@ -356,11 +356,13 @@ class NativeDeskSetupActivity : ComponentActivity() {
         val storage = checkStorage(paths.usableSpace())
         storageMessage = storage.message
         if (!storage.ok && !showStorageDialog) showStorageDialog = true
-        DesktopSessionService.setVisible(applicationContext, true)
+        // The desktop health service must not run (or load its native display
+        // dependencies) before setup has completed. Setup has its own service.
+        if (stateStore.load().isComplete) DesktopSessionService.setVisible(applicationContext, true)
     }
 
     override fun onPause() {
-        DesktopSessionService.setVisible(applicationContext, false)
+        if (stateStore.load().isComplete) DesktopSessionService.setVisible(applicationContext, false)
         super.onPause()
     }
 

@@ -115,13 +115,13 @@ class DesktopSessionService : Service() {
             gate = RepairGate(),
             log = { DesktopLog.append(paths.healthLog, it) },
         )
+        startAsForeground()
         scope.launch {
             supervisor.state.collectLatest { state ->
                 DesktopRuntime.publish(state)
                 updateNotification(state)
             }
         }
-        startAsForeground()
         handler.post(periodicCheck)
     }
 
@@ -196,6 +196,7 @@ class DesktopSessionService : Service() {
     }
 
     private fun buildNotification(state: DesktopHealthState): Notification {
+        createChannel()
         val open = Intent(this, NativeDeskSetupActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         val content = PendingIntent.getActivity(
