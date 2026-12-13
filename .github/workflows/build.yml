@@ -121,4 +121,5 @@ jobs:
           name: NativeDesk ${{ env.RELEASE_TAG }}
           tag_name: ${{ env.RELEASE_TAG }}
           generate_release_notes: true
+          overwrite_files: true
           files: release/*.apk
