@@ -290,9 +290,23 @@ fi
 
 bus_address="${DBUS_SESSION_BUS_ADDRESS:-}"
 bus_path="${bus_address#unix:path=}"
-if [ -z "$bus_address" ] || [ "$bus_path" = "$bus_address" ] || [ ! -S "$bus_path" ]; then
+bus_alive=1
+if command -v dbus-send >/dev/null 2>&1; then
+    dbus-send --session --dest=org.freedesktop.DBus --type=method_call \
+        /org/freedesktop/DBus org.freedesktop.DBus.Peer.Ping >/dev/null 2>&1 || bus_alive=0
+elif command -v gdbus >/dev/null 2>&1; then
+    gdbus call --session --dest org.freedesktop.DBus \
+        --object-path /org/freedesktop/DBus \
+        --method org.freedesktop.DBus.Peer.Ping >/dev/null 2>&1 || bus_alive=0
+fi
+if [ -z "$bus_address" ] || [ "$bus_path" = "$bus_address" ] || [ ! -S "$bus_path" ] ||
+   [ "$bus_alive" -ne 1 ]; then
     # Prefer a deterministic socket so the app's health checks use the same
-    # bus as the desktop session.
+    # bus as the desktop session. A stale socket from a killed session
+    # answers no ping, so remove it before starting a new daemon.
+    if [ -n "$bus_path" ] && [ "$bus_path" != "$bus_address" ]; then
+        rm -f "$bus_path" 2>/dev/null || true
+    fi
     if command -v dbus-daemon >/dev/null 2>&1; then
         dbus-daemon --session --fork --address="unix:path=$XDG_RUNTIME_DIR/bus" >/dev/null 2>&1 || true
         export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
@@ -303,13 +317,17 @@ fi
 
 # PulseAudio and the keyring belong to the desktop session, not to the
 # Android app process. Start them after the session bus exists.
+mkdir -p "$XDG_RUNTIME_DIR/pulse" 2>/dev/null || true
 if command -v pulseaudio >/dev/null 2>&1; then
-    pulseaudio --start --exit-idle-time=-1 >/dev/null 2>&1 || true
+    env -u PULSE_SERVER pulseaudio --start --exit-idle-time=-1 >/dev/null 2>&1 || true
+    export PULSE_SERVER="unix:$XDG_RUNTIME_DIR/pulse/native"
 fi
 if command -v gnome-keyring-daemon >/dev/null 2>&1; then
     mkdir -p "$XDG_RUNTIME_DIR/keyring" 2>/dev/null || true
     chmod 700 "$XDG_RUNTIME_DIR/keyring" 2>/dev/null || true
-    eval "$(gnome-keyring-daemon --start --components=secrets 2>/dev/null)" || true
+    if ! pgrep -f '[g]nome-keyring-daemon' >/dev/null 2>&1; then
+        eval "$(gnome-keyring-daemon --start --components=secrets 2>/dev/null)" || true
+    fi
 fi
 
 # Start the file-manager daemon before the session so the health check sees
@@ -334,8 +352,8 @@ printf 'running %s pid %s\n' "$de_startup" "$DESKTOP_PID" >"$STATUS" 2>/dev/null
 if command -v pgrep >/dev/null 2>&1; then
     i=0
     while [ "$i" -lt 50 ]; do
-        if pgrep -f 'xfce4-panel|polybar|mate-panel|lxpanel|tint2|plasma' >/dev/null 2>&1 &&
-           pgrep -f 'thunar|nemo|caja|nautilus|pcmanfm' >/dev/null 2>&1; then
+        if pgrep -f '[x]fce4-panel|[p]olybar|[m]ate-panel|[l]xpanel|[t]int2|[p]lasma' >/dev/null 2>&1 &&
+           pgrep -f '[t]hunar|[n]emo|[c]aja|[n]autilus|[p]cmanfm' >/dev/null 2>&1; then
             break
         fi
         i=$((i + 1))

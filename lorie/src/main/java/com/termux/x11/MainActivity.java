@@ -59,6 +59,7 @@ import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageButton;
 import android.widget.LinearLayout;
+import android.widget.Toast;
 
 import androidx.annotation.Keep;
 import androidx.annotation.NonNull;
@@ -242,6 +243,11 @@ public class MainActivity extends AppCompatActivity {
     @SuppressLint({"AppCompatMethod", "ObsoleteSdkInt", "ClickableViewAccessibility", "WrongConstant", "UnspecifiedRegisterReceiverFlag"})
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        if (!X11NativeLibrary.isLoaded()) {
+            Toast.makeText(this, "The desktop display could not start. Open Settings > Copy log for details.", Toast.LENGTH_LONG).show();
+            finish();
+            return;
+        }
 
         app = (LorieApp) getApplication();
 

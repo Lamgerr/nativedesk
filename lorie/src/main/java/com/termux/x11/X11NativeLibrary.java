@@ -1,14 +1,13 @@
 package com.termux.x11;
 
 /**
- * Loads libXlorie once. Unit tests run the X11 classes on a host JVM where the
- * Android native library cannot load, so only that case is tolerated. On a
- * device a missing library is a real error and must not be swallowed: doing so
- * lets rendering continue until a native method crashes with a less useful
- * signal.
+ * Loads libXlorie once. A failed load is recorded and reported by the display
+ * activity instead of being thrown from a static initializer, which would
+ * close the whole app before it can show a useful message.
  */
 final class X11NativeLibrary {
     private static volatile boolean loaded;
+    private static volatile Throwable loadError;
 
     private X11NativeLibrary() {
     }
@@ -18,9 +17,14 @@ final class X11NativeLibrary {
         try {
             System.loadLibrary("Xlorie");
             loaded = true;
+            loadError = null;
         } catch (Throwable throwable) {
-            if (isHostJvm()) return;
-            throw new ExceptionInInitializerError(throwable);
+            loadError = throwable;
+            try {
+                android.util.Log.e("NativeDesk", "libXlorie could not be loaded", throwable);
+            } catch (Throwable ignored) {
+                // android.util.Log is a stub on a plain host JVM.
+            }
         }
     }
 
@@ -28,10 +32,7 @@ final class X11NativeLibrary {
         return loaded;
     }
 
-    private static boolean isHostJvm() {
-        if (Boolean.getBoolean("nativedesk.hostJvm")) return true;
-        String vm = System.getProperty("java.vm.name", "");
-        String vendor = System.getProperty("java.vendor", "");
-        return vm.contains("HotSpot") || vm.contains("OpenJDK") || vendor.contains("Robolectric");
+    static Throwable getLoadError() {
+        return loadError;
     }
 }

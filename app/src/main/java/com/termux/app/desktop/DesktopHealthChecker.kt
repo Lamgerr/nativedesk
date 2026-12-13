@@ -119,17 +119,23 @@ class DesktopHealthChecker(
             "thunar|nemo|caja|nautilus|pcmanfm" to "file manager",
         )
         for ((pattern, label) in required) {
-            val result = shell("pgrep -f ${quote(pattern)} >/dev/null 2>&1", 3_000)
+            val result = shell("pgrep -f ${quote(selfSafePattern(pattern))} >/dev/null 2>&1", 3_000)
             if (!result.succeeded) return fail(CheckId.SESSION, "The $label is not running", result)
         }
         return CheckResult(CheckId.SESSION, CheckStatus.PASS, "D-Bus and the desktop session are running")
     }
 
     private fun checkAudioAndKeyring(): CheckResult {
+        for (binary in listOf("pulseaudio", "pactl", "dbus-daemon", "gnome-keyring-daemon")) {
+            val present = shell("command -v $binary >/dev/null 2>&1", 3_000)
+            if (!present.succeeded) {
+                return fail(CheckId.AUDIO_KEYRING, "$binary is not installed", present)
+            }
+        }
         val audio = shell("pactl info >/dev/null 2>&1", 4_000)
         if (!audio.succeeded) return fail(CheckId.AUDIO_KEYRING, "PulseAudio does not answer", audio)
 
-        val keyring = shell("pgrep -f gnome-keyring-daemon >/dev/null 2>&1", 3_000)
+        val keyring = shell("pgrep -f ${quote(selfSafePattern("gnome-keyring-daemon"))} >/dev/null 2>&1", 3_000)
         if (!keyring.succeeded) return fail(CheckId.AUDIO_KEYRING, "The keyring daemon is not running", keyring)
 
         val gdbus = shell("command -v gdbus >/dev/null 2>&1", 3_000)
@@ -195,6 +201,12 @@ class DesktopHealthChecker(
     }
 
     private fun quote(value: String): String = "'" + value.replace("'", "'\\''") + "'"
+
+    /** A regex whose own text cannot match the shell command that runs it. */
+    private fun selfSafePattern(pattern: String): String =
+        pattern.split("|").joinToString("|") { part ->
+            if (part.length > 1) "[" + part.take(1) + "]" + part.drop(1) else part
+        }
 
     private companion object {
         const val SURFACE_FRAME_TIMEOUT_MS = 10_000L

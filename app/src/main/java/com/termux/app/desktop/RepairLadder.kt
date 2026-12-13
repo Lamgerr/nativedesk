@@ -47,7 +47,7 @@ class RepairLadder(
     }
 
     private fun restartX(): Boolean {
-        run("pkill -f 'termux-x11|Xwayland' 2>/dev/null || true", 5_000)
+        run("pkill -f '[t]ermux-x11|[X]wayland' 2>/dev/null || true", 5_000)
         // The old session cannot survive losing its X server. Leaving its
         // children behind makes the next session hit "another window manager"
         // and "another desktop manager" errors.
@@ -62,7 +62,7 @@ class RepairLadder(
     }
 
     private fun hardReset(): Boolean {
-        run("pkill -f 'termux-x11|Xwayland' 2>/dev/null || true", 5_000)
+        run("pkill -f '[t]ermux-x11|[X]wayland' 2>/dev/null || true", 5_000)
         killSessionProcesses(8_000)
         cleanupDisplayFiles()
         return startDesktop()
@@ -70,10 +70,10 @@ class RepairLadder(
 
     private fun killSessionProcesses(timeoutMs: Long = 5_000): CommandResult =
         run(
-            "pkill -f 'xfce4-session|xfwm4|xfce4-panel|xfdesktop|xfsettingsd|" +
-                "xfce4-power-manager|xfce4-notifyd|thunar|tumblerd|" +
-                "startlxqt|mate-session|openbox-session|startplasma-x11|" +
-                "cinnamon-session|light-locker|xscreensaver' 2>/dev/null || true",
+            "pkill -f '[x]fce4-session|[x]fwm4|[x]fce4-panel|[x]fdesktop|[x]fsettingsd|" +
+                "[x]fce4-power-manager|[x]fce4-notifyd|[t]hunar|[t]umblerd|" +
+                "[s]tartlxqt|[m]ate-session|[o]penbox-session|[s]tartplasma-x11|" +
+                "[c]innamon-session|[l]ight-locker|[x]screensaver' 2>/dev/null || true",
             timeoutMs,
         )
 
@@ -113,10 +113,19 @@ class RepairLadder(
     }
 
     private fun restartAudioAndKeyring(): Boolean {
-        val script = "pulseaudio --kill >/dev/null 2>&1 || true; " +
-            "pulseaudio --start >/dev/null 2>&1 || true; " +
-            "gnome-keyring-daemon --start --components=secrets >/dev/null 2>&1 || true"
-        return run(script, 8_000).succeeded
+        val runtime = paths.runtimeDir.absolutePath
+        val bus = "$runtime/bus"
+        val script = "mkdir -p " + quote(runtime) + " " + quote("$runtime/pulse") + " " +
+            quote("$runtime/keyring") + " 2>/dev/null || true; " +
+            "chmod 700 " + quote(runtime) + " " + quote("$runtime/keyring") + " 2>/dev/null || true; " +
+            "if [ ! -S " + quote(bus) + " ]; then " +
+            "dbus-daemon --session --fork --address=unix:path=$bus >/dev/null 2>&1 || true; fi; " +
+            "pulseaudio --kill >/dev/null 2>&1 || true; " +
+            "env -u PULSE_SERVER pulseaudio --start --exit-idle-time=-1 >/dev/null 2>&1 || true; " +
+            "if ! pgrep -f '[g]nome-keyring-daemon' >/dev/null 2>&1; then " +
+            "eval \"\$(gnome-keyring-daemon --start --components=secrets 2>/dev/null)\" || true; fi; " +
+            "pactl info >/dev/null 2>&1 && pgrep -f '[g]nome-keyring-daemon' >/dev/null 2>&1"
+        return run(script, 12_000).succeeded
     }
 
     private fun repairPackages(): Boolean {
@@ -125,8 +134,19 @@ class RepairLadder(
             "DEBIAN_FRONTEND=noninteractive apt-get -y -o Dpkg::Options::=--force-confold --fix-broken install",
             10 * 60_000,
         )
-        val resumed = missingSteps?.runMissingSteps() ?: false
-        return configure.succeeded && fix.succeeded && resumed
+        // A failed earlier setup can leave the audio/keyring binaries absent.
+        // Install them explicitly instead of relying on the setup script.
+        run("DEBIAN_FRONTEND=noninteractive apt-get update", 5 * 60_000)
+        val install = run(
+            "DEBIAN_FRONTEND=noninteractive apt-get -y -o Dpkg::Options::=--force-confold " +
+                "install pulseaudio dbus gnome-keyring",
+            10 * 60_000,
+        )
+        val audio = restartAudioAndKeyring()
+        // Resume any interrupted idempotent setup steps, but do not make a
+        // successful package repair depend on an old setup request existing.
+        missingSteps?.runMissingSteps()
+        return configure.succeeded && fix.succeeded && install.succeeded && audio
     }
 
     private fun resetDesktopConfig(): Boolean {

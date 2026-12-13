@@ -118,10 +118,10 @@ check_display() {
 
 check_session() {
     local missing=""
-    pgrep -f 'dbus-daemon' >/dev/null 2>&1 || missing="$missing dbus"
-    pgrep -f 'xfwm4|openbox|metacity|kwin|mutter|i3|bspwm|awesome|fluxbox|icewm|marco|cinnamon' >/dev/null 2>&1 || missing="$missing window-manager"
-    pgrep -f 'xfce4-panel|polybar|mate-panel|lxpanel|tint2|plasma' >/dev/null 2>&1 || missing="$missing panel"
-    pgrep -f 'thunar|nemo|caja|nautilus|pcmanfm' >/dev/null 2>&1 || missing="$missing file-manager"
+    pgrep -f '[d]bus-daemon' >/dev/null 2>&1 || missing="$missing dbus"
+    pgrep -f '[x]fwm4|[o]penbox|[m]etacity|[k]win|[m]utter|[i]3|[b]spwm|[a]wesome|[f]luxbox|[i]cewm|[m]arco|[c]innamon' >/dev/null 2>&1 || missing="$missing window-manager"
+    pgrep -f '[x]fce4-panel|[p]olybar|[m]ate-panel|[l]xpanel|[t]int2|[p]lasma' >/dev/null 2>&1 || missing="$missing panel"
+    pgrep -f '[t]hunar|[n]emo|[c]aja|[n]autilus|[p]cmanfm' >/dev/null 2>&1 || missing="$missing file-manager"
     if [ -n "$missing" ]; then
         record session fail "missing:$missing"
         return
@@ -130,11 +130,19 @@ check_session() {
 }
 
 check_audio_keyring() {
+    local missing=""
+    for binary in pulseaudio pactl dbus-daemon gnome-keyring-daemon; do
+        have "$binary" || missing="$missing $binary"
+    done
+    if [ -n "$missing" ]; then
+        record audio_keyring fail "missing:$missing"
+        return
+    fi
     if ! pactl info >/dev/null 2>&1; then
         record audio_keyring fail "PulseAudio does not answer"
         return
     fi
-    if ! pgrep -f 'gnome-keyring-daemon' >/dev/null 2>&1; then
+    if ! pgrep -f '[g]nome-keyring-daemon' >/dev/null 2>&1; then
         record audio_keyring fail "keyring daemon is not running"
         return
     fi
