@@ -102,6 +102,7 @@ public final class NativeDeskProvisioner {
         Context appContext = context.getApplicationContext();
         File prefixBin = new File(appContext.getFilesDir(), "usr/bin");
         File nativeDeskDirectory = new File(new File(appContext.getFilesDir(), "home"), ".nativedesk");
+        ensureLoginShell(appContext);
 
         try {
             if (!prefixBin.isDirectory() && !prefixBin.mkdirs())
@@ -117,6 +118,22 @@ public final class NativeDeskProvisioner {
         } catch (Exception exception) {
             android.util.Log.e("NativeDesk", "Failed to install support scripts", exception);
             return false;
+        }
+    }
+
+    /**
+     * Repairs a login-shell symlink left by old Termux chsh versions. Those
+     * versions always prepend {@code $PREFIX/bin/}, so an absolute shell path
+     * became {@code $PREFIX/bin//data/.../zsh}. Termux then cannot start the
+     * terminal at all, which looks like a terminal rendering crash.
+     */
+    public static void ensureLoginShell(Context context) {
+        if (context == null) return;
+        Context appContext = context.getApplicationContext();
+        File home = new File(appContext.getFilesDir(), "home");
+        File prefixBin = new File(appContext.getFilesDir(), "usr/bin");
+        if (com.termux.app.desktop.LoginShellRepair.repair(home, prefixBin)) {
+            android.util.Log.i("NativeDesk", "Repaired a broken Termux login shell link");
         }
     }
 

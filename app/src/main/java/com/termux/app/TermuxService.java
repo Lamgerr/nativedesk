@@ -20,6 +20,7 @@ import androidx.annotation.Nullable;
 import androidx.core.app.NotificationCompat;
 
 import com.termux.R;
+import com.termux.app.desktop.DesktopRuntime;
 import com.termux.x11.MainActivity;
 import com.termux.x11.input.TouchInputHandler;
 import com.termux.app.event.SystemEventReceiver;
@@ -170,7 +171,7 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
                     // too while anything is running.
                     Logger.logDebug(LOG_TAG, "ACTION_REFRESH_NOTIFICATION intent received");
                     if (mWakeLock != null || !mShellManager.mTermuxSessions.isEmpty() ||
-                            !mShellManager.mTermuxTasks.isEmpty() || MainActivity.getFocusedOrAnyInstance() != null)
+                            !mShellManager.mTermuxTasks.isEmpty() || hasX11Display())
                         updateNotification();
                     break;
                 default:
@@ -840,7 +841,10 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
         final boolean wakeLockHeld = mWakeLock != null;
         if (wakeLockHeld) notificationText += " (wake lock held)";
 
-        MainActivity x11Activity = MainActivity.getFocusedOrAnyInstance();
+        // Do not load MainActivity (and libXlorie) just because a terminal
+        // session started. The display activity only exists once a surface is
+        // attached, so a terminal-only start stays independent of X11.
+        MainActivity x11Activity = hasX11Display() ? MainActivity.getFocusedOrAnyInstance() : null;
         if (x11Activity != null) notificationText += " • " + getString(R.string.notification_x11_display);
 
         // If holding a wake or wifi lock consider the notification of high priority since it's using power,
@@ -885,9 +889,14 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
     }
 
     /** Update the shown foreground service notification after making any changes that affect it. */
+    private boolean hasX11Display() {
+        return DesktopRuntime.INSTANCE.getSurfaceMonitor().isAttached() &&
+            MainActivity.getFocusedOrAnyInstance() != null;
+    }
+
     private synchronized void updateNotification() {
         if (mWakeLock == null && mShellManager.mTermuxSessions.isEmpty() && mShellManager.mTermuxTasks.isEmpty() &&
-                MainActivity.getFocusedOrAnyInstance() == null) {
+                !hasX11Display()) {
             // Exit if we are updating after the user disabled all locks with no sessions or tasks running.
             requestStopService();
         } else {

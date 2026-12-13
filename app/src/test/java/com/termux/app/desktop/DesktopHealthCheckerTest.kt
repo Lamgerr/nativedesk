@@ -124,6 +124,25 @@ class DesktopHealthCheckerTest {
     }
 
     @Test
+    fun missingGlxinfoIsNotADegradedDesktop() {
+        val (paths, state, monitor) = fixture()
+        monitor.attach()
+        monitor.onFrame(System.currentTimeMillis())
+        val runner = FakeCommandRunner { command, _ ->
+            val script = command.lastOrNull().orEmpty()
+            when {
+                script.contains("command -v glxinfo") -> CommandResult(1)
+                script.contains("dpkg --audit") -> CommandResult(0)
+                script.contains("ps -p") -> CommandResult(0, stdout = "termux-x11\n")
+                else -> CommandResult(0)
+            }
+        }
+        val report = checker(paths, state, monitor, runner).check(requireSurface = false)
+        assertEquals(HealthStatus.HEALTHY, report.status)
+        assertEquals(null, report.failingCheck)
+    }
+
+    @Test
     fun renderFailureIsDegradedNotDown() {
         val (paths, state, monitor) = fixture()
         monitor.attach()

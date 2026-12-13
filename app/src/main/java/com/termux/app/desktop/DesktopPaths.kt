@@ -43,6 +43,8 @@ data class DesktopPaths(val home: File, val prefix: File) {
     val healthScript: File get() = File(prefixBin, "nativedesk-health.sh")
 
     val tmpDir: File get() = File(prefix, "tmp")
+    /** Private XDG runtime dir; dbus refuses a world-writable directory. */
+    val runtimeDir: File get() = File(home, ".cache/nativedesk-runtime")
     val xSocket: File get() = File(tmpDir, ".X11-unix/X$NATIVEDESK_DISPLAY_NUMBER")
     val xLock: File get() = File(tmpDir, ".X$NATIVEDESK_DISPLAY_NUMBER-lock")
     val xPidFile: File get() = File(tmpDir, "nativedesk-x11.pid")
@@ -55,6 +57,10 @@ data class DesktopPaths(val home: File, val prefix: File) {
         stateDir.mkdirs()
         autostartDir.mkdirs()
         File(tmpDir, ".X11-unix").mkdirs()
+        runtimeDir.mkdirs()
+        runtimeDir.setReadable(true, true)
+        runtimeDir.setWritable(true, true)
+        runtimeDir.setExecutable(true, true)
         prefixBin.mkdirs()
     }
 
@@ -71,7 +77,9 @@ data class DesktopPaths(val home: File, val prefix: File) {
         put("TMPDIR", tmpDir.absolutePath)
         put("PATH", "${prefixBin.absolutePath}:/system/bin:/system/xbin")
         put("DISPLAY", display)
-        put("XDG_RUNTIME_DIR", tmpDir.absolutePath)
+        put("XAUTHORITY", File(home, ".Xauthority").absolutePath)
+        put("XDG_RUNTIME_DIR", runtimeDir.absolutePath)
+        put("DBUS_SESSION_BUS_ADDRESS", "unix:path=${runtimeDir.absolutePath}/bus")
         putAll(extra)
     }
 }

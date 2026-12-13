@@ -48,20 +48,34 @@ class RepairLadder(
 
     private fun restartX(): Boolean {
         run("pkill -f 'termux-x11|Xwayland' 2>/dev/null || true", 5_000)
+        // The old session cannot survive losing its X server. Leaving its
+        // children behind makes the next session hit "another window manager"
+        // and "another desktop manager" errors.
+        killSessionProcesses()
         cleanupDisplayFiles()
         return startDesktop()
     }
 
     private fun restartSession(): Boolean {
-        run("pkill -f 'xfce4-session|startlxqt|mate-session|openbox-session|startplasma-x11|cinnamon-session' 2>/dev/null || true", 5_000)
+        killSessionProcesses()
         return startDesktop()
     }
 
     private fun hardReset(): Boolean {
-        run("pkill -f 'termux-x11|Xwayland|xfce4-session|startlxqt|mate-session|openbox-session|startplasma-x11|cinnamon-session|xfwm4|xfce4-panel|thunar' 2>/dev/null || true", 8_000)
+        run("pkill -f 'termux-x11|Xwayland' 2>/dev/null || true", 5_000)
+        killSessionProcesses(8_000)
         cleanupDisplayFiles()
         return startDesktop()
     }
+
+    private fun killSessionProcesses(timeoutMs: Long = 5_000): CommandResult =
+        run(
+            "pkill -f 'xfce4-session|xfwm4|xfce4-panel|xfdesktop|xfsettingsd|" +
+                "xfce4-power-manager|xfce4-notifyd|thunar|tumblerd|" +
+                "startlxqt|mate-session|openbox-session|startplasma-x11|" +
+                "cinnamon-session|light-locker|xscreensaver' 2>/dev/null || true",
+            timeoutMs,
+        )
 
     private fun cleanupDisplayFiles(): Boolean {
         val script = buildString {

@@ -10,6 +10,8 @@ STATE_FILE="$STATE_DIR/state.json"
 DISPLAY_NUM=0
 export DISPLAY=":$DISPLAY_NUM"
 export PATH="$PREFIX/bin:/system/bin:/system/xbin:${PATH:-}"
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-$HOME/.cache/nativedesk-runtime}"
+export XAUTHORITY="${XAUTHORITY:-$HOME/.Xauthority}"
 
 overall=0
 checks=""
@@ -105,7 +107,7 @@ check_display() {
     local name
     name=$(ps -p "$pid" -o comm= 2>/dev/null)
     case "$name" in
-        *termux-x11*|*Xwayland*|*Xlorie*) ;;
+        *termux-x11*|*Xwayland*|*Xlorie*|*Loader*) ;;
         *)
             record display fail "pid does not match the X server"
             return
@@ -141,7 +143,7 @@ check_audio_keyring() {
 
 check_rendering() {
     if ! have glxinfo; then
-        record rendering warn "glxinfo is unavailable; software rendering will be used"
+        record rendering pass "glxinfo is unavailable; render test skipped"
         return
     fi
     local output

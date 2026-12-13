@@ -328,6 +328,37 @@ task downloadBootstraps() {
     }
 }
 
+
+// Fails the build if a future change reintroduces a second desktop task.
+tasks.register("checkLaunchPolicy") {
+    doLast {
+        def manifests = [file("src/main/AndroidManifest.xml"), file("../lorie/src/main/AndroidManifest.xml")]
+        manifests.each { manifest ->
+            def text = manifest.text
+            if (text.contains("documentLaunchMode"))
+                throw new GradleException("documentLaunchMode is not allowed: ${manifest}")
+            if (text.contains("android:process"))
+                throw new GradleException("A second Android process is not allowed: ${manifest}")
+        }
+        [file("src/main/java"), file("../lorie/src/main/java")].each { root ->
+            if (!root.exists()) return
+            root.eachFileRecurse { source ->
+                if (!source.name.endsWith(".java") && !source.name.endsWith(".kt")) return
+                def text = source.text
+                if (text.contains("FLAG_ACTIVITY_NEW_DOCUMENT") || text.contains("FLAG_ACTIVITY_MULTIPLE_TASK"))
+                    throw new GradleException("Document/multiple-task launch flag in ${source}")
+            }
+        }
+        def manifest = file("src/main/AndroidManifest.xml").text
+        def launcher = (manifest =~ /(?s)<activity\b[^>]*?>.*?<\/activity>/).findAll()
+            .find { it.contains("LAUNCHER") }
+        if (launcher == null || !launcher.contains('android:launchMode="singleTask"'))
+            throw new GradleException("The launcher activity must use launchMode=singleTask")
+    }
+}
+
+tasks.matching { it.name == "preBuild" }.configureEach { dependsOn("checkLaunchPolicy") }
+
 afterEvaluate {
     android.applicationVariants.all { variant ->
         variant.javaCompileProvider.get().dependsOn(downloadBootstraps)

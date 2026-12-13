@@ -1367,7 +1367,7 @@ class SettingsWindow(Gtk.Window):
         return page.get_parent()
 
     def _restart_desktop(self):
-        run_cmd(["bash", "-lc", "pkill -f tx11start; sleep 1; command -v tx11start >/dev/null && (tx11start >/dev/null 2>&1 &)"])
+        run_cmd(["bash", "-lc", "pkill -f tx11start; sleep 1; command -v tx11start >/dev/null && (NATIVEDESK_NO_ACTIVITY=1 tx11start >/dev/null 2>&1 &)"])
         self.show_message("Desktop restart requested. If the display does not come back, reopen NativeDesk from the launcher.")
 
     # ------------------------------------------------------------------ shared
