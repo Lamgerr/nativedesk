@@ -1322,6 +1322,9 @@ public class MainActivity extends AppCompatActivity {
         getLorieView().requestFocus();
     }
 
+    @Keep
+    private static native void nativeSetLaunchWindowingModeFreeform(Object activityOptions);
+
     static {
         X11NativeLibrary.load();
     }

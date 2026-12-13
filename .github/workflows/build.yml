@@ -80,6 +80,9 @@ jobs:
           find app/build/outputs/apk/debug -maxdepth 1 -name '*.apk' -type f -print0 | xargs -0 sha256sum
           test -n "$(find app/build/outputs/apk/debug -maxdepth 1 -name '*.apk' -type f -print -quit)"
 
+      - name: Verify JNI registrations match compiled Java
+        run: python3 tools/verify-jni-registration.py app/build/outputs/apk/debug/*.apk
+
       - name: Prepare release APK
         if: env.RELEASE_TAG != ''
         run: |

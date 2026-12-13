@@ -1,5 +1,10 @@
 -keepattributes SourceFile,LineNumberTable
 
+# JNI_OnLoad registers methods by class and exact name/signature. R8 must not
+# strip or rename these even when no Java code calls them.
+-keep class com.termux.x11.** { *; }
+-keepclasseswithmembernames class * { native <methods>; }
+
 # Keep classes/members referenced from JNI (FindClass/GetMethodID/RegisterNatives) + main entrypoint
 -keep class com.termux.x11.LorieView {
     native <methods>;
