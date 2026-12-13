@@ -17,6 +17,7 @@ class DesktopSessionTest {
 
     private fun fixture(
         processAlive: (Int) -> Boolean = { true },
+        socketCheck: (java.io.File, Long) -> Boolean = { _, _ -> true },
         handler: (List<String>, Map<String, String>) -> CommandResult = { _, _ -> CommandResult(0) },
     ): Fixture {
         val root = Files.createTempDirectory("nativedesk-session").toFile()
@@ -29,7 +30,7 @@ class DesktopSessionTest {
             paths = paths,
             runner = runner,
             machine = machine,
-            socketCheck = { _, _ -> true },
+            socketCheck = socketCheck,
             processAlive = processAlive,
             clock = { 1_000L },
         )
@@ -97,6 +98,49 @@ class DesktopSessionTest {
         assertEquals("The desktop session pid is missing.", f.session.check())
         f.paths.sessionPidFile.writeText("not-a-pid")
         assertEquals("The desktop session pid is missing.", f.session.check())
+    }
+
+    @Test
+    fun localSocketFailureFallsBackToTheXProtocolProbe() {
+        val f = fixture(
+            socketCheck = { _, _ -> false },
+            handler = { command, _ ->
+                if (command.lastOrNull()?.contains("xdpyinfo") == true) CommandResult(0)
+                else CommandResult(1)
+            },
+        )
+        f.paths.xSocket.writeText("")
+        f.paths.bash.writeText("")
+        f.paths.sessionPidFile.writeText("123\n")
+        assertNull(f.session.check())
+    }
+
+    @Test
+    fun ensureRunningDoesNotRestartWhenLocalSocketFailsButXAnswers() = runBlocking {
+        val f = fixture(
+            socketCheck = { _, _ -> false },
+            handler = { command, _ ->
+                if (command.lastOrNull()?.contains("xdpyinfo") == true) CommandResult(0)
+                else CommandResult(0)
+            },
+        )
+        f.paths.xSocket.writeText("")
+        f.paths.bash.writeText("")
+        f.paths.sessionPidFile.writeText("123\n")
+        assertEquals(DesktopPhase.RUNNING, f.session.ensureRunning().status)
+        assertEquals(0, f.runner.calls.count { it.command.getOrNull(1) == "start" })
+    }
+
+    @Test
+    fun socketAndXProtocolFailureIsNotHealthy() {
+        val f = fixture(
+            socketCheck = { _, _ -> false },
+            handler = { _, _ -> CommandResult(1) },
+        )
+        f.paths.xSocket.writeText("")
+        f.paths.bash.writeText("")
+        f.paths.sessionPidFile.writeText("123\n")
+        assertEquals("The X server does not answer.", f.session.check())
     }
 
     @Test
