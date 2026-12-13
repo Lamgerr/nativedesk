@@ -27,6 +27,8 @@ class SetupEngine(
     private val log: (String) -> Unit = {},
     private val onProgress: (SetupStep, Float, String) -> Unit = { _, _, _ -> },
 ) {
+    private val apt by lazy { AptInstaller(paths, runner, ::log, freeBytes) }
+
     fun run(request: SetupRequest): SetupResult = runLocked(request, SetupStep.entries)
 
     fun resume(): SetupResult {
@@ -65,8 +67,6 @@ class SetupEngine(
         log("setup start: steps=${steps.map { it.key }}")
         val total = steps.size.coerceAtLeast(1)
 
-        var scriptRan = state.completedSteps.contains(SetupStep.CHECK) &&
-            (state.step?.let { it >= SetupStep.VERIFY } ?: false)
         for ((index, step) in steps.withIndex()) {
             if (step in state.completedSteps) {
                 onProgress(step, (index + 1f) / total, "${step.title} (already done)")
@@ -87,30 +87,31 @@ class SetupEngine(
             val result = when (step) {
                 SetupStep.VALIDATE -> validate()
                 SetupStep.STORAGE -> checkStorageStep()
-                SetupStep.VERIFY -> verifyInteractiveShells()
-                else -> {
-                    // The provisioning script is one idempotent, resumable unit.
-                    // Run it once and record the remaining milestones as done.
-                    if (scriptRan) {
-                        log("setup step ${step.key}: covered by the provisioning script")
-                        CommandResult(0)
-                    } else {
-                        scriptRan = true
-                        removeDesktopHooks()
-                        runShellStep(request, step).also { removeDesktopHooks() }
-                    }
+                SetupStep.CHECK -> preparePackagePlan(request, step)
+                SetupStep.BASE -> installBatch(request, step, 0)
+                SetupStep.DESKTOP -> installBatch(request, step, 1)
+                SetupStep.EXTRAS -> installBatch(request, step, 2)
+                SetupStep.CONFIGURE -> {
+                    removeDesktopHooks()
+                    runShellStep(request, step, mapOf("NATIVEDESK_SKIP_PACKAGES" to "1"))
+                        .also { removeDesktopHooks() }
                 }
+                SetupStep.VERIFY -> verifyInteractiveShells()
+                SetupStep.FINALIZE -> CommandResult(0)
             }
 
             if (!result.succeeded) {
-                val detail = result.stderr.ifBlank { result.stdout }.trim().takeLast(2_000)
+                val detail = result.stderr.ifBlank { result.stdout }.trim().takeLast(8_000)
+                val summary = detail.lineSequence().firstOrNull { it.isNotBlank() }
+                    ?.take(200)
+                    ?: "${step.title} failed."
                 stateStore.update {
                     it.copy(
                         step = step,
                         status = InstallStatus.FAILED,
                         exitCode = result.exitCode,
                         timestamp = clock(),
-                        message = if (result.timedOut) "Timed out during ${step.title}" else "${step.title} failed",
+                        message = if (result.timedOut) "Timed out during ${step.title}" else summary,
                     )
                 }
                 log("setup step ${step.key} failed exit=${result.exitCode} timeout=${result.timedOut}")
@@ -235,7 +236,47 @@ class SetupEngine(
         }
     }
 
-    private fun runShellStep(request: SetupRequest, step: SetupStep): CommandResult {
+    private fun preparePackagePlan(request: SetupRequest, step: SetupStep): CommandResult {
+        val result = runShellStep(
+            request,
+            step,
+            mapOf("NATIVEDESK_PLAN_ONLY" to "1"),
+        )
+        if (!result.succeeded) return result
+        val batches = AptPlan.parse(result.combined())
+        AptPlan.write(paths.aptPlanFile, batches)
+        if (batches.isEmpty()) {
+            log("No package batches were emitted; continuing without an apt transaction.")
+            return CommandResult(0)
+        }
+        log("apt plan: ${batches.joinToString { "${it.name}=${it.packages.size}" }}")
+        val preflight = apt.preflight(batches)
+        return if (preflight.ok) {
+            CommandResult(0, stdout = preflight.message)
+        } else {
+            CommandResult(1, stderr = preflight.message)
+        }
+    }
+
+    private fun installBatch(request: SetupRequest, step: SetupStep, index: Int): CommandResult {
+        if (!paths.aptPlanFile.isFile) {
+            val prepared = preparePackagePlan(request, step)
+            if (!prepared.succeeded) return prepared
+        }
+        val batch = AptPlan.read(paths.aptPlanFile).getOrNull(index) ?: return CommandResult(0)
+        val result = apt.installBatch(batch)
+        return if (result.ok) {
+            CommandResult(0, stdout = result.message)
+        } else {
+            CommandResult(result.exitCode.coerceAtLeast(1), stderr = result.message)
+        }
+    }
+
+    private fun runShellStep(
+        request: SetupRequest,
+        step: SetupStep,
+        extraEnvironment: Map<String, String> = emptyMap(),
+    ): CommandResult {
         if (!paths.bash.isFile) return CommandResult(127, stderr = "Termux bash is missing")
         val script = File(request.scriptPath)
         if (!script.isFile) return CommandResult(127, stderr = "Setup script is missing: ${request.scriptPath}")
@@ -246,7 +287,7 @@ class SetupEngine(
                 "NATIVEDESK_PACKAGES_FILE" to paths.packages.absolutePath,
                 "NATIVEDESK_LOG" to paths.setupLog.absolutePath,
                 "de_on_startup" to "n",
-            ),
+            ) + extraEnvironment,
         )
         val command = listOf(paths.bash.absolutePath, script.absolutePath)
         log("$ ${command.joinToString(" ")}")
