@@ -88,6 +88,20 @@ class AptInstaller(
         return AptPreflight(true, "Need 5 GB free, have ${gb(free)}.", free)
     }
 
+    fun fullUpgrade(): CommandResult {
+        val command = fullUpgradeCommand()
+        val result = runCommand("apt full-upgrade", command, 0)
+        if (result.succeeded) return result
+        return CommandResult(
+            exitCode = result.exitCode,
+            stderr = buildString {
+                appendLine("Failing command: ${command.joinToString(" ")}")
+                append(termTail())
+            },
+            timedOut = result.timedOut,
+        )
+    }
+
     fun install(batches: List<AptBatch>): AptInstallResult {
         for (batch in batches) {
             val result = installBatch(batch)
@@ -105,7 +119,14 @@ class AptInstaller(
             clean()
             return AptInstallResult(ok = true, batch = safe.name, message = "Batch ${safe.name} installed.")
         }
-        log("apt batch ${safe.name} failed with exit ${first.exitCode}; repairing dpkg state before retrying.")
+        if (!isLinkError(first)) {
+            return failure(safe, first, "package install failed.")
+        }
+        log("apt batch ${safe.name} hit a linker error; upgrading packages before retrying.")
+        val upgrade = fullUpgrade()
+        if (!upgrade.succeeded) {
+            return failure(safe, upgrade, "full upgrade failed; not retrying.", fullUpgradeCommand())
+        }
         if (!repair()) {
             return failure(safe, first, "dpkg repair failed; not retrying.")
         }
@@ -155,14 +176,33 @@ class AptInstaller(
         timeoutMs = 0,
     )
 
+    private fun fullUpgradeCommand(): List<String> = listOf(
+        paths.aptGet.absolutePath,
+        "-y",
+        "-o",
+        "Dpkg::Options::=--force-confold",
+        "full-upgrade",
+    )
+
+    private fun isLinkError(result: CommandResult): Boolean {
+        val text = result.combined()
+        return text.contains("CANNOT LINK EXECUTABLE", ignoreCase = true) ||
+            text.contains("cannot locate symbol", ignoreCase = true)
+    }
+
     private fun clean() {
         val result = runCommand("apt-get clean", listOf(paths.aptGet.absolutePath, "clean"), 30_000)
         if (!result.succeeded) log("apt-get clean failed with exit ${result.exitCode}; continuing.")
     }
 
-    private fun failure(batch: AptBatch, result: CommandResult, reason: String): AptInstallResult {
+    private fun failure(
+        batch: AptBatch,
+        result: CommandResult,
+        reason: String,
+        command: List<String> = installCommand(batch),
+    ): AptInstallResult {
         val message = buildString {
-            appendLine("Failing command: ${installCommand(batch).joinToString(" ")}")
+            appendLine("Failing command: ${command.joinToString(" ")}")
             appendLine("Package batch '${batch.name}' failed (exit ${result.exitCode}); $reason")
             append(termTail())
         }

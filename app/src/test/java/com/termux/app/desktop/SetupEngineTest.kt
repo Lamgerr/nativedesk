@@ -186,6 +186,55 @@ class SetupEngineTest {
     }
 
     @Test
+    fun fullUpgradeRunsBeforeTheFirstInstallBatch() {
+        val f = fixture { command, environment ->
+            val script = command.lastOrNull().orEmpty()
+            when {
+                script.endsWith("fake-setup.sh") && environment["NATIVEDESK_STAGE"] == "check" ->
+                    CommandResult(0, stdout = "[ND_BATCH] base xfce4\n")
+                script.endsWith("fake-setup.sh") -> CommandResult(0)
+                command.contains("-s") -> CommandResult(0)
+                else -> CommandResult(0)
+            }
+        }
+
+        assertEquals(SetupResult.SUCCESS, f.engine.run(f.requests.read()!!))
+        val commands = f.runner.calls.map { it.command.joinToString(" ") }
+        val upgrade = commands.indexOfFirst { it.contains("full-upgrade") }
+        val install = commands.indexOfFirst { it.contains(" install ") && !it.contains(" -s ") }
+        assertTrue("commands=$commands", upgrade >= 0)
+        assertTrue("commands=$commands", install > upgrade)
+    }
+
+    @Test
+    fun fullUpgradeFailureFailsAtTheUpgradeStep() {
+        val f = fixture { command, environment ->
+            val script = command.lastOrNull().orEmpty()
+            when {
+                script.endsWith("fake-setup.sh") && environment["NATIVEDESK_STAGE"] == "check" ->
+                    CommandResult(0, stdout = "[ND_BATCH] base xfce4\n")
+                script.endsWith("fake-setup.sh") -> CommandResult(0)
+                command.contains("full-upgrade") -> CommandResult(100, stderr = "E: full upgrade failed")
+                else -> CommandResult(0)
+            }
+        }
+        f.paths.aptTermLog.parentFile.mkdirs()
+        f.paths.aptTermLog.writeText((1..40).joinToString("\n") { "upgrade-line-$it" } + "\n")
+
+        assertEquals(SetupResult.FAILED, f.engine.run(f.requests.read()!!))
+        val state = f.state.load()
+        assertEquals(SetupStep.UPGRADE, state.step)
+        assertTrue(state.message.contains("Failing command:"))
+        assertTrue(state.message.contains("full-upgrade"))
+        assertTrue(
+            f.runner.calls.none { call ->
+                val command = call.command.joinToString(" ")
+                command.contains(" install ") && !command.contains(" -s ")
+            },
+        )
+    }
+
+    @Test
     fun verifyUsesNonInteractiveShellChecks() {
         val f = fixture()
         assertEquals(SetupResult.SUCCESS, f.engine.run(f.requests.read()!!))

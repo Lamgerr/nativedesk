@@ -88,6 +88,7 @@ class SetupEngine(
                 SetupStep.VALIDATE -> validate()
                 SetupStep.STORAGE -> checkStorageStep()
                 SetupStep.CHECK -> preparePackagePlan(request, step)
+                SetupStep.UPGRADE -> apt.fullUpgrade()
                 SetupStep.BASE -> installBatch(request, step, 0)
                 SetupStep.DESKTOP -> installBatch(request, step, 1)
                 SetupStep.EXTRAS -> installBatch(request, step, 2)
