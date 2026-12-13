@@ -20,17 +20,16 @@
             android:label="@string/lorie_app_name"
             android:theme="@style/LorieAppTheme"
             android:launchMode="singleTask"
+            android:taskAffinity="${TERMUX_PACKAGE_NAME}"
             android:supportsPictureInPicture="true"
             android:configChanges="fontScale|orientation|screenSize|keyboard|keyboardHidden|layoutDirection|locale|mcc|mnc|navigation|screenLayout|touchscreen|uiMode|smallestScreenSize|density"
             android:resizeableActivity="true"
             android:windowSoftInputMode="stateHidden|adjustNothing"
             android:exported="true">
-            <!-- No LAUNCHER filter in the merged NativeDesk app: the single
-                 launcher icon is NativeDeskSetupActivity, which routes here
-                 after the boot animation (see host AndroidManifest.xml). -->
-            <intent-filter>
-                <category android:name="android.intent.category.SECONDARY_HOME" />
-            </intent-filter>
+            <!-- No LAUNCHER or SECONDARY_HOME filter: the single launcher is
+                 NativeDeskSetupActivity and the display lives in that same
+                 task. SECONDARY_HOME made Android treat this as a second
+                 home/desktop entry in recents. -->
             <meta-data android:name="android.app.shortcuts" android:resource="@xml/lorie_shortcuts" />
         </activity>
         <activity
@@ -44,7 +43,6 @@
                  the host app manifest owns APPLICATION_PREFERENCES and the
                  launcher shortcut. This activity remains only as a forwarder. -->
         </activity>
-	    <meta-data android:name="android.allow_multiple_resumed_activities" android:value="true" />
 
         <service android:name=".utils.KeyInterceptor"
             android:exported="true"

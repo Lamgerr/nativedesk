@@ -1,0 +1,134 @@
+package com.termux.app.desktop
+
+enum class RepairRung(val title: String) {
+    COMPONENT("Restart the failed component"),
+    SESSION("Restart the desktop session"),
+    HARD_RESET("Restart the X server and session"),
+    SOFTWARE_RENDERING("Switch to software rendering"),
+    PACKAGES("Repair packages and resume setup"),
+    RESET_CONFIG("Reset desktop configuration"),
+    FAILED("Ask the user"),
+}
+
+fun interface MissingStepRepair {
+    fun runMissingSteps(): Boolean
+}
+
+/**
+ * The repair ladder. It only runs commands through CommandRunner; the
+ * supervisor re-checks health after each rung and stops as soon as it is
+ * healthy.
+ */
+class RepairLadder(
+    private val paths: DesktopPaths,
+    private val runner: CommandRunner,
+    private val softwareRendering: SoftwareRenderingStore,
+    private val missingSteps: MissingStepRepair? = null,
+    private val log: (String) -> Unit = {},
+) {
+    fun execute(rung: RepairRung, failingCheck: CheckId?): Boolean {
+        log("repair rung: ${rung.name} (${failingCheck?.key ?: "unknown"})")
+        return when (rung) {
+            RepairRung.COMPONENT -> restartComponent(failingCheck)
+            RepairRung.SESSION -> restartSession()
+            RepairRung.HARD_RESET -> hardReset()
+            RepairRung.SOFTWARE_RENDERING -> switchToSoftware()
+            RepairRung.PACKAGES -> repairPackages()
+            RepairRung.RESET_CONFIG -> resetDesktopConfig()
+            RepairRung.FAILED -> false
+        }
+    }
+
+    private fun restartComponent(failingCheck: CheckId?): Boolean = when (failingCheck) {
+        CheckId.DISPLAY -> restartX()
+        CheckId.SESSION, CheckId.SURFACE -> restartSession()
+        CheckId.AUDIO_KEYRING -> restartAudioAndKeyring()
+        else -> false
+    }
+
+    private fun restartX(): Boolean {
+        run("pkill -f 'termux-x11|Xwayland' 2>/dev/null || true", 5_000)
+        cleanupDisplayFiles()
+        return startDesktop()
+    }
+
+    private fun restartSession(): Boolean {
+        run("pkill -f 'xfce4-session|startlxqt|mate-session|openbox-session|startplasma-x11|cinnamon-session' 2>/dev/null || true", 5_000)
+        return startDesktop()
+    }
+
+    private fun hardReset(): Boolean {
+        run("pkill -f 'termux-x11|Xwayland|xfce4-session|startlxqt|mate-session|openbox-session|startplasma-x11|cinnamon-session|xfwm4|xfce4-panel|thunar' 2>/dev/null || true", 8_000)
+        cleanupDisplayFiles()
+        return startDesktop()
+    }
+
+    private fun cleanupDisplayFiles(): Boolean {
+        val script = buildString {
+            append("rm -f ")
+            append(quote(paths.xSocket.absolutePath)).append(' ')
+            append(quote(paths.xLock.absolutePath)).append(' ')
+            append(quote(paths.xPidFile.absolutePath)).append(' ')
+            append(quote(paths.desktopPidFile.absolutePath)).append(' ')
+            append(quote("/tmp/.X${NATIVEDESK_DISPLAY_NUMBER}-lock")).append(' ')
+            append(quote("/tmp/.X11-unix/X$NATIVEDESK_DISPLAY_NUMBER"))
+            append(" 2>/dev/null || true")
+        }
+        return run(script, 5_000).succeeded
+    }
+
+    private fun startDesktop(): Boolean {
+        if (!paths.tx11start.isFile) return false
+        val command = buildString {
+            append("NATIVEDESK_NO_ACTIVITY=1 nohup ")
+            append(quote(paths.tx11start.absolutePath))
+            append(" >/dev/null 2>&1 & i=0; ")
+            append("while [ \"\$i\" -lt 200 ]; do ")
+            append("if [ -S ").append(quote(paths.xSocket.absolutePath)).append(" ] && ")
+            append("[ -f ").append(quote(paths.desktopPidFile.absolutePath)).append(" ] && ")
+            append("kill -0 \"\$(cat ").append(quote(paths.desktopPidFile.absolutePath)).append(" 2>/dev/null)\" 2>/dev/null; ")
+            append("then exit 0; fi; i=\$((i + 1)); sleep 0.1; done; exit 1")
+        }
+        return run(command, 25_000).succeeded
+    }
+
+    private fun switchToSoftware(): Boolean {
+        softwareRendering.setSoftware(true)
+        log("software rendering remembered")
+        return restartX()
+    }
+
+    private fun restartAudioAndKeyring(): Boolean {
+        val script = "pulseaudio --kill >/dev/null 2>&1 || true; " +
+            "pulseaudio --start >/dev/null 2>&1 || true; " +
+            "gnome-keyring-daemon --start --components=secrets >/dev/null 2>&1 || true"
+        return run(script, 8_000).succeeded
+    }
+
+    private fun repairPackages(): Boolean {
+        val configure = run("DEBIAN_FRONTEND=noninteractive dpkg --configure -a", 60_000)
+        val fix = run(
+            "DEBIAN_FRONTEND=noninteractive apt-get -y -o Dpkg::Options::=--force-confold --fix-broken install",
+            10 * 60_000,
+        )
+        val resumed = missingSteps?.runMissingSteps() ?: false
+        return configure.succeeded && fix.succeeded && resumed
+    }
+
+    private fun resetDesktopConfig(): Boolean {
+        val script = "for d in \"\$HOME/.config/xfce4\" \"\$HOME/.config/xfce4-session\" " +
+            "\"\$HOME/.config/autostart\" \"\$HOME/.local/share/xfce4\"; do " +
+            "[ -e \"\$d\" ] && mv \"\$d\" \"\$d.nativedesk-reset-\$(date +%s)\"; done; true"
+        val moved = run(script, 10_000).succeeded
+        return moved && restartSession()
+    }
+
+    private fun run(script: String, timeoutMs: Long): CommandResult {
+        val shell = if (paths.bash.isFile) paths.bash.absolutePath else "/system/bin/sh"
+        val result = runner.run(listOf(shell, "-lc", script), paths.environment(), paths.home, timeoutMs)
+        log("command exit=${result.exitCode} timeout=${result.timedOut}: ${script.take(160)}")
+        return result
+    }
+
+    private fun quote(value: String): String = "'" + value.replace("'", "'\\''") + "'"
+}

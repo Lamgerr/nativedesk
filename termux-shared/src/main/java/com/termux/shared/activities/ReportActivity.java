@@ -39,7 +39,7 @@ import io.noties.markwon.recycler.SimpleEntry;
 /**
  * An activity to show reports in markdown format as per CommonMark spec based on config passed as {@link ReportInfo}.
  * Add Following to `AndroidManifest.xml` to use in an app:
- * {@code `<activity android:name="com.termux.shared.activities.ReportActivity" android:theme="@style/Theme.AppCompat.TermuxReportActivity" android:documentLaunchMode="intoExisting" />` }
+ * {@code `<activity android:name="com.termux.shared.activities.ReportActivity" android:theme="@style/Theme.AppCompat.TermuxReportActivity" android:launchMode="singleTask" />` }
  * and
  * {@code `<receiver android:name="com.termux.shared.activities.ReportActivity$ReportActivityBroadcastReceiver"  android:exported="false" />` }
  * Receiver **must not** be `exported="true"`!!!
@@ -363,10 +363,10 @@ public class ReportActivity extends AppCompatActivity {
 
         intent.putExtras(bundle);
 
-        // Note that ReportActivity should have `documentLaunchMode="intoExisting"` set in `AndroidManifest.xml`
-        // which has equivalent behaviour to FLAG_ACTIVITY_NEW_DOCUMENT.
-        // FLAG_ACTIVITY_SINGLE_TOP must also be passed for onNewIntent to be called.
-        intent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NEW_DOCUMENT);
+        // Keep the report inside the single NativeDesk task. NEW_DOCUMENT and
+        // documentLaunchMode create extra recents entries, so they are gone.
+        // FLAG_ACTIVITY_SINGLE_TOP is still needed for onNewIntent.
+        intent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         return intent;
     }
 

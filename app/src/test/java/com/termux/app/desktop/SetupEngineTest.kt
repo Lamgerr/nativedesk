@@ -1,0 +1,142 @@
+package com.termux.app.desktop
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.nio.file.Files
+
+class SetupEngineTest {
+    private data class Fixture(
+        val paths: DesktopPaths,
+        val state: StateStore,
+        val requests: SetupRequestStore,
+        val runner: FakeCommandRunner,
+        val engine: SetupEngine,
+    )
+
+    private fun fixture(free: Long = 10L * 1024 * 1024 * 1024): Fixture {
+        val root = Files.createTempDirectory("nativedesk-setup").toFile()
+        val paths = DesktopPaths(root, root.resolve("usr"))
+        paths.ensureDirectories()
+        paths.bash.writeText("")
+        val script = paths.stateDir.resolve("fake-setup.sh")
+        script.writeText("#!/bin/sh\nexit 0\n")
+        val state = StateStore(paths.stateFile)
+        val requests = SetupRequestStore(paths.setupRequestFile)
+        requests.write(SetupRequest(script.absolutePath))
+        val runner = FakeCommandRunner()
+        val engine = SetupEngine(
+            paths = paths,
+            runner = runner,
+            stateStore = state,
+            lock = InstallLock(paths.installLockFile),
+            requestStore = requests,
+            autostart = AutostartRunner(paths, runner),
+            freeBytes = { free },
+            clock = { 1_000L },
+        )
+        return Fixture(paths, state, requests, runner, engine)
+    }
+
+    @Test
+    fun freshSetupCompletesAndCreatesMarkersOnlyAtTheEnd() {
+        val f = fixture()
+        assertEquals(SetupResult.SUCCESS, f.engine.run(f.requests.read()!!))
+        assertTrue(f.state.load().isComplete)
+        assertTrue(f.paths.provisionedMarker.isFile)
+        assertTrue(f.paths.autostartEnabled.isFile)
+        assertEquals(SetupStep.FINALIZE, f.state.load().step)
+        val stageCalls = f.runner.environments().count { it["NATIVEDESK_STAGE"] != null }
+        assertEquals("the provisioning script must run once, not once per milestone", 1, stageCalls)
+    }
+
+    @Test
+    fun setupRemovesDesktopShellHooksAndForcesAutostartOff() {
+        val f = fixture()
+        f.paths.home.resolve(".bashrc").writeText(
+            "export PATH=\$PATH\n[ -z \"\$DISPLAY\" ] && tx11start\n",
+        )
+        assertEquals(SetupResult.SUCCESS, f.engine.run(f.requests.read()!!))
+        val hook = f.paths.home.resolve(".bashrc").readText()
+        assertTrue(hook.contains("export PATH"))
+        assertTrue(!hook.contains("tx11start"))
+        assertEquals("n", f.runner.environments().first { it["NATIVEDESK_STAGE"] != null }["de_on_startup"])
+    }
+
+    @Test
+    fun repeatedRunIsIdempotent() {
+        val f = fixture()
+        assertEquals(SetupResult.SUCCESS, f.engine.run(f.requests.read()!!))
+        val calls = f.runner.calls.size
+        assertEquals(SetupResult.ALREADY_COMPLETE, f.engine.run(f.requests.read()!!))
+        assertEquals(calls, f.runner.calls.size)
+    }
+
+    @Test
+    fun resumeStartsAtTheFailedStep() {
+        val f = fixture()
+        f.state.save(
+            InstallState(
+                step = SetupStep.BASE,
+                status = InstallStatus.FAILED,
+                completedSteps = listOf(SetupStep.VALIDATE, SetupStep.STORAGE, SetupStep.CHECK),
+            ),
+        )
+        assertEquals(SetupResult.SUCCESS, f.engine.resume())
+        val stages = f.runner.environments().mapNotNull { it["NATIVEDESK_STAGE"] }
+        assertEquals("base", stages.first())
+        assertTrue(stages.none { it == "validate" })
+        assertTrue(f.state.load().isComplete)
+    }
+
+    @Test
+    fun completeStateRestoresFinalizeMarkersAfterAProcessDeath() {
+        val f = fixture()
+        f.state.save(
+            InstallState(
+                status = InstallStatus.COMPLETE,
+                step = SetupStep.FINALIZE,
+                completedSteps = SetupStep.entries,
+            ),
+        )
+        assertEquals(SetupResult.ALREADY_COMPLETE, f.engine.run(f.requests.read()!!))
+        assertTrue(f.paths.autostartEnabled.isFile)
+        assertTrue(f.paths.provisionedMarker.isFile)
+    }
+
+    @Test
+    fun completeStateDoesNotNeedTheOriginalRequest() {
+        val f = fixture()
+        f.state.save(
+            InstallState(
+                status = InstallStatus.COMPLETE,
+                step = SetupStep.FINALIZE,
+                completedSteps = SetupStep.entries,
+            ),
+        )
+        f.requests.clear()
+        assertEquals(SetupResult.ALREADY_COMPLETE, f.engine.resume())
+        assertTrue(f.paths.autostartEnabled.isFile)
+    }
+
+    @Test
+    fun lockPreventsTwoRuns() {
+        val f = fixture()
+        val handle = InstallLock(f.paths.installLockFile).tryAcquire()!!
+        try {
+            assertEquals(SetupResult.BUSY, f.engine.run(f.requests.read()!!))
+        } finally {
+            handle.close()
+        }
+    }
+
+    @Test
+    fun lowStorageFailsAtTheStorageStep() {
+        val f = fixture(free = 1L * 1024 * 1024 * 1024)
+        assertEquals(SetupResult.FAILED, f.engine.run(f.requests.read()!!))
+        val state = f.state.load()
+        assertEquals(InstallStatus.FAILED, state.status)
+        assertEquals(SetupStep.STORAGE, state.step)
+        assertTrue(state.message.contains("storage", ignoreCase = true))
+    }
+}

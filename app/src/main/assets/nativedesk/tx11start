@@ -19,6 +19,14 @@ de_startup="${de_startup:-xfce4-session}"
 termux_hw_answer="${termux_hw_answer:-virgl_angle}"
 enable_hw_acc="${enable_hw_acc:-y}"
 
+# The repair ladder remembers software mode here; it must win over the
+# profile generated during the original setup.
+RENDERING_MODE="$HOME/.nativedesk/rendering.mode"
+if [ -f "$RENDERING_MODE" ] && [ "$(cat "$RENDERING_MODE" 2>/dev/null | tr -d ' ')" = software ]; then
+    termux_hw_answer=software
+    enable_hw_acc=n
+fi
+
 export DISPLAY=":$display_number"
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-$TMPDIR}"
 export XDG_SESSION_TYPE=x11
@@ -56,8 +64,10 @@ LOCKDIR="$TMPDIR/nativedesk-tx11start.lock"
 if ! mkdir "$LOCKDIR" 2>/dev/null; then
     lock_owner="$(cat "$LOCKDIR/pid" 2>/dev/null || true)"
     if [ -n "$lock_owner" ] && kill -0 "$lock_owner" 2>/dev/null; then
-        echo "Another tx11start is already running (pid $lock_owner)"
-        exit 0
+        lock_cmd="$(tr '\000' ' ' <"/proc/$lock_owner/cmdline" 2>/dev/null || true)"
+        case "$lock_cmd" in
+            *tx11start*) echo "Another tx11start is already running (pid $lock_owner)"; exit 0 ;;
+        esac
     fi
     rm -rf "$LOCKDIR" 2>/dev/null || true
     mkdir "$LOCKDIR" 2>/dev/null || { echo "Could not acquire the NativeDesk startup lock"; exit 1; }
@@ -85,14 +95,27 @@ trap on_signal INT TERM
 # Trust a live socket. A process probe avoids the old xrdb failure on an
 # unauthenticated server and still detects a stale socket after an upgrade.
 #
+process_is_x_server() {
+    pid="$1"
+    [ -n "$pid" ] || return 1
+    kill -0 "$pid" 2>/dev/null || return 1
+    name="$(ps -p "$pid" -o comm= 2>/dev/null | tr -d ' ' || true)"
+    if [ -z "$name" ]; then
+        # ps is unavailable or denied; the live PID is the best evidence.
+        return 0
+    fi
+    case "$name" in
+        *termux-x11*|*Xwayland*|*Xlorie*|*Loader*) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
 server_alive() {
     [ -S "$X_SOCKET" ] || return 1
     if [ -f "$X_PIDFILE" ]; then
         x_pid="$(cat "$X_PIDFILE" 2>/dev/null | tr -d ' ' || true)"
-        if [ -n "$x_pid" ] && kill -0 "$x_pid" 2>/dev/null; then
-            return 0
-        fi
-        return 1
+        process_is_x_server "$x_pid"
+        return $?
     fi
     # Termux:X11 starts Xwayland with -displayfd, which implies -nolock, so
     # an X0-lock file is normally absent. For an install upgraded from an
@@ -100,10 +123,8 @@ server_alive() {
     # trusting a socket that a killed session may have left behind.
     if [ -f "$X_LOCK" ]; then
         lock_pid="$(head -n 1 "$X_LOCK" 2>/dev/null | tr -d ' ' || true)"
-        if [ -n "$lock_pid" ] && kill -0 "$lock_pid" 2>/dev/null; then
-            return 0
-        fi
-        return 1
+        process_is_x_server "$lock_pid"
+        return $?
     fi
     legacy_pid="$(ps -A -o PID,ARGS 2>/dev/null | awk '/com\.termux\.x11\.Loader|termux-x11|Xwayland/ && !/awk/ {print $1; exit}')"
     if [ -n "$legacy_pid" ] && kill -0 "$legacy_pid" 2>/dev/null; then
@@ -122,7 +143,8 @@ if [ -S "$X_SOCKET" ] && server_alive; then
     x_server_reused=1
 else
     x_server_reused=0
-    rm -f "$X_LOCK" "$X_SOCKET" "$X_PIDFILE" 2>/dev/null || true
+    rm -f "$X_LOCK" "$X_SOCKET" "$X_PIDFILE" \
+        "/tmp/.X$display_suffix-lock" "/tmp/.X11-unix/X$display_suffix" 2>/dev/null || true
     if ! command -v termux-x11 >/dev/null 2>&1; then
         echo "ERROR: termux-x11 is not installed"
         printf 'failed termux-x11-missing\n' >"$STATUS" 2>/dev/null || true
@@ -142,6 +164,14 @@ else
         i=$((i + 1))
         sleep 0.1
     done
+    # Some termux-x11 builds hand off to Xwayland and the wrapper exits. Keep
+    # the pidfile pointed at the real server so health checks can verify it.
+    if ! kill -0 "$x11_pid" 2>/dev/null; then
+        actual_pid="$(ps -A -o PID,ARGS 2>/dev/null | awk '/com\.termux\.x11\.Loader|termux-x11|Xwayland/ && !/awk/ {print $1; exit}')"
+        if [ -n "$actual_pid" ] && kill -0 "$actual_pid" 2>/dev/null; then
+            printf '%s\n' "$actual_pid" >"$X_PIDFILE"
+        fi
+    fi
 fi
 
 if [ ! -S "$X_SOCKET" ]; then

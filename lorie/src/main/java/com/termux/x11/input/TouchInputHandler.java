@@ -543,12 +543,16 @@ public class TouchInputHandler {
                 intent.setComponent(new ComponentName(ctx.getPackageName(), "com.termux.app.NativeDeskX11PreferencesActivity"));
                 intent.putExtra("key", "value");
                 intent.setAction(Intent.ACTION_MAIN);
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
                 return PendingIntent.getActivity(ctx, requestCode, intent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
             }
             case "restart activity": {
                 MainActivity activity = (MainActivity) ctx;
+                // Restart in the one desktop task instead of makeRestartActivityTask(),
+                // which deliberately creates a new task.
                 return PendingIntent.getActivity(activity, requestCode,
-                        Intent.makeRestartActivityTask(activity.getComponentName())
+                        new Intent(activity, MainActivity.class)
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP)
                                 .setData(activity.getTag().isEmpty() ? null : Uri.parse(activity.getTag())),
                         PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
             }

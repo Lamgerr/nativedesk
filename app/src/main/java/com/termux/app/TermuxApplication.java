@@ -3,6 +3,8 @@ package com.termux.app;
 import android.content.Context;
 
 import com.termux.BuildConfig;
+import com.termux.app.desktop.DesktopRuntime;
+import com.termux.x11.MainActivity;
 import com.termux.shared.errors.Error;
 import com.termux.shared.logger.Logger;
 import com.termux.shared.termux.TermuxBootstrap;
@@ -33,6 +35,14 @@ public class TermuxApplication extends com.termux.x11.LorieApp {
         super.onCreate();
 
         Context context = getApplicationContext();
+
+        // The single X11 activity only reports its surface lifecycle; the
+        // DesktopSessionService owns the X server and session.
+        MainActivity.setSurfaceLifecycleListener(new MainActivity.SurfaceLifecycleListener() {
+            @Override public void onSurfaceAttached() { DesktopRuntime.INSTANCE.attachSurface(); }
+            @Override public void onSurfaceDetached() { DesktopRuntime.INSTANCE.detachSurface(); }
+            @Override public void onFrame() { DesktopRuntime.INSTANCE.onFrame(); }
+        });
 
         // Set crash handler for the app
         TermuxCrashUtils.setDefaultCrashHandler(this);

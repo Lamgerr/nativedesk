@@ -62,6 +62,7 @@
             android:configChanges="orientation|screenSize|smallestScreenSize|density|screenLayout|keyboard|keyboardHidden|navigation"
             android:label="@string/application_name"
             android:launchMode="singleTask"
+            android:taskAffinity="${TERMUX_PACKAGE_NAME}"
             android:resizeableActivity="true"
             android:theme="@style/Theme.TermuxActivity.DayNight.NoActionBar"
             tools:targetApi="n">
@@ -75,7 +76,8 @@
             android:exported="true"
             android:configChanges="orientation|screenSize|smallestScreenSize|density|screenLayout|keyboard|keyboardHidden|navigation"
             android:label="@string/application_name"
-            android:launchMode="singleTop"
+            android:launchMode="singleTask"
+            android:taskAffinity="${TERMUX_PACKAGE_NAME}"
             android:resizeableActivity="true"
             android:theme="@style/Theme.TermuxActivity.DayNight.NoActionBar"
             tools:targetApi="n">
@@ -108,20 +110,6 @@
             </intent-filter>
         </activity>
 
-        <activity-alias
-            android:name=".HomeActivity"
-            android:exported="true"
-            android:targetActivity=".app.NativeDeskSetupActivity">
-
-            <!-- Launch activity automatically on boot on Android Things devices -->
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-
-                <category android:name="android.intent.category.IOT_LAUNCHER" />
-                <category android:name="android.intent.category.DEFAULT" />
-            </intent-filter>
-        </activity-alias>
-
         <activity
             android:name=".app.activities.HelpActivity"
             android:exported="false"
@@ -138,8 +126,9 @@
 
         <activity
             android:name=".shared.activities.ReportActivity"
-            android:theme="@style/Theme.MarkdownViewActivity.DayNight"
-            android:documentLaunchMode="intoExisting" />
+            android:launchMode="singleTask"
+            android:taskAffinity="${TERMUX_PACKAGE_NAME}"
+            android:theme="@style/Theme.MarkdownViewActivity.DayNight" />
 
         <activity
             android:name=".app.api.file.FileReceiverActivity"
@@ -219,6 +208,7 @@
             android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
 
@@ -234,6 +224,31 @@
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Terminal sessions and the NativeDesk X11 desktop" />
+        </service>
+
+        <!-- First-run installer. A foreground service so it survives leaving
+             the app, screen off and a process restart; state.json resumes it. -->
+        <service
+            android:name=".app.NativeDeskSetupService"
+            android:exported="false"
+            android:stopWithTask="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="NativeDesk first-run desktop provisioning" />
+        </service>
+
+        <!-- The only owner of the X server and desktop session. It also hosts
+             DesktopSupervisor and is restarted by BOOT_COMPLETED / package
+             update without opening an activity. -->
+        <service
+            android:name=".app.DesktopSessionService"
+            android:exported="false"
+            android:stopWithTask="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="NativeDesk desktop health and session supervision" />
         </service>
 
         <!-- Polls ~/.nativedesk/bridge/*.json and serves Android device APIs
