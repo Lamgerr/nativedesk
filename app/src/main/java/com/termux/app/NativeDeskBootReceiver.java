@@ -30,6 +30,7 @@ public class NativeDeskBootReceiver extends BroadcastReceiver {
             try {
                 NativeDeskSetupKt.startDesktop(appContext);
                 Intent launch = new Intent(appContext, NativeDeskSetupActivity.class)
+                    .putExtra(NativeDeskSetupActivity.EXTRA_AUTOSTART, true)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
                 appContext.startActivity(launch);
             } catch (Throwable throwable) {

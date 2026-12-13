@@ -263,6 +263,10 @@ private fun preflightQuestions(answers: Map<String, List<String>>, rec: Recommen
  *    activity could not be opened -> home screen with explicit actions.
  */
 class NativeDeskSetupActivity : ComponentActivity() {
+    companion object {
+        const val EXTRA_AUTOSTART = "com.termux.app.NATIVEDESK_AUTOSTART"
+    }
+
     private var screen by mutableStateOf("loading")
     private var desktopOpening = false
     private var homeMessage by mutableStateOf("Your desktop is ready. Open it to use Kitty and your apps inside the display.")
@@ -282,12 +286,19 @@ class NativeDeskSetupActivity : ComponentActivity() {
         if (File(File(filesDir, "usr"), "bin/bash").isFile) routeInitial() else TermuxInstaller.setupBootstrapIfNeeded(this) { routeInitial() }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        routeInitial()
+    }
+
     private fun routeInitial() {
         val provisioned = File(File(filesDir, "home"), ".nativedesk-provisioned").isFile
         val startOnApp = getSharedPreferences("nativedesk-preflight", Context.MODE_PRIVATE).getBoolean("startOnApp", true)
+        val bootAutostart = intent.getBooleanExtra(EXTRA_AUTOSTART, false)
         screen = when {
             !provisioned -> "setup"
-            !startOnApp -> "home"
+            !startOnApp && !bootAutostart -> "home"
             else -> {
                 // Start the X server and desktop while the boot animation runs,
                 // so the display usually has something to show when it opens.
