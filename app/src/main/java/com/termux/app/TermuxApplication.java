@@ -1,8 +1,11 @@
 package com.termux.app;
 
 import android.content.Context;
+import android.os.StrictMode;
 
 import com.termux.BuildConfig;
+import com.termux.app.desktop.AnrTraceWriter;
+import com.termux.app.desktop.DesktopPaths;
 import com.termux.app.desktop.DesktopRuntime;
 import com.termux.x11.SurfaceLifecycleBridge;
 import com.termux.shared.errors.Error;
@@ -33,8 +36,15 @@ public class TermuxApplication extends com.termux.x11.LorieApp {
 
     public void onCreate() {
         super.onCreate();
+        if (BuildConfig.DEBUG) {
+            StrictMode.setThreadPolicy(new StrictMode.ThreadPolicy.Builder()
+                .detectAll().penaltyLog().build());
+            StrictMode.setVmPolicy(new StrictMode.VmPolicy.Builder()
+                .detectAll().penaltyLog().build());
+        }
 
         Context context = getApplicationContext();
+        AnrTraceWriter.INSTANCE.writeAsync(context, DesktopPaths.Companion.fromFilesDir(context.getFilesDir()));
         // Repair a login shell link written by old Termux chsh versions before
         // TermuxActivity can start its terminal.
         NativeDeskProvisioner.ensureLoginShell(context);

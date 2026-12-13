@@ -94,7 +94,11 @@ public class MainActivity extends AppCompatActivity {
     public static final String ACTION_CUSTOM = "com.termux.x11.ACTION_CUSTOM";
 
     public static Handler handler = new Handler(Looper.getMainLooper());
+    private static final int MAX_CONNECT_FAILURES = 3;
     private final Runnable connectRetry = this::tryConnect;
+    private int connectFailures = 0;
+    private boolean connectStopped = false;
+    private long connectBackoffMs = 250L;
     FrameLayout frm;
     TouchInputHandler mInputHandler;
     protected ICmdEntryInterface service = null;
@@ -371,19 +375,16 @@ public class MainActivity extends AppCompatActivity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
-        // The service may have restarted X while this activity stayed alive.
+        // The display was opened while the server was down. Ask the service
+        // once, then use the bounded reconnect path. Never spin here.
         if (!getLorieView().connected()) {
-            try {
-                tryConnect();
-            } catch (Throwable throwable) {
-                Log.e("MainActivity", "Could not reconnect the display", throwable);
-                scheduleConnect();
-            }
+            requestDesktopStart();
         }
     }
 
     @Override
     protected void onDestroy() {
+        handler.removeCallbacks(connectRetry);
         handler.removeCallbacks(screenIdleTimeoutCheck);
         handler.removeCallbacks(serverWatchdog);
         if (mInputHandler != null)
@@ -734,15 +735,22 @@ public class MainActivity extends AppCompatActivity {
 
     boolean tryConnect() {
         if (getLorieView().connected()) {
-            handler.removeCallbacks(connectRetry);
+            resetConnectRetry();
             return false;
         }
+        if (connectStopped) return false;
 
         if (service == null) {
+            boolean requested;
             try {
-                getLorieView().requestConnection();
+                requested = getLorieView().requestConnection();
             } catch (Throwable throwable) {
                 Log.e("MainActivity", "Could not request the X11 connection", throwable);
+                requested = false;
+            }
+            if (!requested) {
+                connectFailed();
+                return false;
             }
             scheduleConnect();
             return true;
@@ -753,25 +761,84 @@ public class MainActivity extends AppCompatActivity {
             if (fd != null) {
                 Log.v("MainActivity", "Extracting X connection socket.");
                 getLorieView().connect(fd.detachFd());
+                resetConnectRetry();
                 clientConnectedStateChanged();
                 getLorieView().sendSurface();
                 finishStartupDraw();
                 getLorieView().triggerCallback();
                 getLorieView().reloadPreferences(prefs);
-            } else
-                scheduleConnect();
+            } else {
+                connectFailed();
+            }
         } catch (Exception e) {
             Log.e("MainActivity", "Something went wrong while we were establishing connection", e);
             service = null;
-
-            scheduleConnect();
+            connectFailed();
         }
         return false;
     }
 
-    void scheduleConnect() {
+    private void connectFailed() {
+        connectFailures++;
+        if (connectFailures >= MAX_CONNECT_FAILURES) {
+            connectStopped = true;
+            handler.removeCallbacks(connectRetry);
+            runOnUiThread(this::showStartDesktop);
+            return;
+        }
+        scheduleConnect();
+    }
+
+    private void resetConnectRetry() {
+        connectFailures = 0;
+        connectStopped = false;
+        connectBackoffMs = 250L;
         handler.removeCallbacks(connectRetry);
-        handler.postDelayed(connectRetry, 250);
+        runOnUiThread(() -> {
+            View button = findViewById(R.id.start_desktop_button);
+            if (button != null) button.setVisibility(View.GONE);
+        });
+    }
+
+    private void showStartDesktop() {
+        View text = findViewById(R.id.textView);
+        if (text instanceof android.widget.TextView)
+            ((android.widget.TextView) text).setText(R.string.desktop_not_running);
+        View button = findViewById(R.id.start_desktop_button);
+        if (button != null) {
+            button.setVisibility(View.VISIBLE);
+            button.setOnClickListener(v -> requestDesktopStart());
+        }
+    }
+
+    /** Explicit user action: ask the service to start X and the session once. */
+    private void requestDesktopStart() {
+        connectFailures = 0;
+        connectStopped = false;
+        connectBackoffMs = 250L;
+        View button = findViewById(R.id.start_desktop_button);
+        if (button != null) button.setVisibility(View.GONE);
+        View text = findViewById(R.id.textView);
+        if (text instanceof android.widget.TextView)
+            ((android.widget.TextView) text).setText(R.string.not_connected);
+        try {
+            Intent intent = new Intent("com.termux.app.desktop.ENSURE")
+                .setComponent(new ComponentName(getPackageName(), "com.termux.app.DesktopSessionService"));
+            if (SDK_INT >= Build.VERSION_CODES.O)
+                startForegroundService(intent);
+            else
+                startService(intent);
+        } catch (Throwable throwable) {
+            Log.e("MainActivity", "Could not ask the desktop service to start", throwable);
+        }
+        scheduleConnect();
+    }
+
+    void scheduleConnect() {
+        if (connectStopped) return;
+        handler.removeCallbacks(connectRetry);
+        handler.postDelayed(connectRetry, connectBackoffMs);
+        connectBackoffMs = Math.min(connectBackoffMs * 2, 2_000L);
     }
 
     void onPreferencesChanged(String key) {
@@ -837,6 +904,7 @@ public class MainActivity extends AppCompatActivity {
 
         lastServerHeartbeat = lastServerWatchdogRun = SystemClock.uptimeMillis();
         handler.postDelayed(serverWatchdog, SERVER_WATCHDOG_INTERVAL_MS);
+        if (!getLorieView().connected()) tryConnect();
     }
 
     private boolean serverStalled() {
@@ -865,6 +933,7 @@ public class MainActivity extends AppCompatActivity {
     public void onPause() {
         getLorieView().setKeyboardVisible(false);
 
+        handler.removeCallbacks(connectRetry);
         handler.removeCallbacks(serverWatchdog);
         findViewById(R.id.no_server_signal).setVisibility(View.GONE);
         orientationListener.disable();

@@ -159,7 +159,10 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
 import androidx.compose.runtime.withFrameNanos
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 
 private val Poppins = FontFamily(
@@ -278,6 +281,7 @@ class NativeDeskSetupActivity : ComponentActivity() {
     private var screen by mutableStateOf("loading")
     private var resumeInstall = false
     private var desktopOpening = false
+    private var openDesktopJob: Job? = null
     private var homeMessage by mutableStateOf("Your desktop is ready. Open it to use Kitty and your apps inside the display.")
     private var storageMessage by mutableStateOf("")
     private var showStorageDialog by mutableStateOf(false)
@@ -366,6 +370,12 @@ class NativeDeskSetupActivity : ComponentActivity() {
         super.onPause()
     }
 
+    override fun onDestroy() {
+        openDesktopJob?.cancel()
+        openDesktopJob = null
+        super.onDestroy()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -394,34 +404,28 @@ class NativeDeskSetupActivity : ComponentActivity() {
         screen = "preparing"
         BatteryGuidance.requestOnce(applicationContext)
         NativeDeskDeviceBridge.start(applicationContext)
-        DesktopSessionService.ensureRunning(applicationContext, false)
-        Thread {
-            var state = DesktopRuntime.health.value
-            val deadline = System.currentTimeMillis() + 90_000L
-            while (System.currentTimeMillis() < deadline) {
-                state = DesktopRuntime.health.value
-                if (state.status == HealthStatus.HEALTHY ||
-                    state.status == HealthStatus.DEGRADED ||
-                    (state.status == HealthStatus.DOWN && state.report != null) ||
-                    state.status == HealthStatus.FAILED
-                ) break
-                try {
-                    Thread.sleep(200)
-                } catch (_: InterruptedException) {
-                    Thread.currentThread().interrupt()
-                    break
+        DesktopSessionService.ensureRunning(applicationContext, false, allowStart = true)
+        openDesktopJob = lifecycleScope.launch {
+            val state = withTimeoutOrNull(90_000L) {
+                var current = DesktopRuntime.health.value
+                while (current.status != HealthStatus.HEALTHY &&
+                    current.status != HealthStatus.DEGRADED &&
+                    !(current.status == HealthStatus.DOWN && current.report != null) &&
+                    current.status != HealthStatus.FAILED
+                ) {
+                    delay(200)
+                    current = DesktopRuntime.health.value
                 }
+                current
+            } ?: DesktopRuntime.health.value
+            desktopOpening = false
+            if ((state.status == HealthStatus.HEALTHY || state.status == HealthStatus.DEGRADED) && tryOpenDisplay()) {
+                finish()
+            } else {
+                homeMessage = state.message
+                screen = "home"
             }
-            runOnUiThread {
-                desktopOpening = false
-                if ((state.status == HealthStatus.HEALTHY || state.status == HealthStatus.DEGRADED) && tryOpenDisplay()) {
-                    finish()
-                } else {
-                    homeMessage = state.message
-                    screen = "home"
-                }
-            }
-        }.start()
+        }
     }
 
     /** Opens the single in-app X11 display activity in the launcher task. */

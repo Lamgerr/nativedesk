@@ -25,4 +25,26 @@ class Tx11StartScriptTest {
     fun sessionStartsTheFileManagerDaemonTheHealthCheckExpects() {
         assertTrue(script.contains("thunar --daemon"))
     }
+
+    @Test
+    fun xOnlyDoesNotHoldTheLauncherLockNeededByTheSession() {
+        val xOnly = script.substringAfter("if [ \"${'$'}{NATIVEDESK_X_ONLY:-0}\" = 1 ]")
+            .substringBefore("PIDFILE=")
+        assertTrue(xOnly.contains("LOCKDIR=\"\""))
+        assertTrue(xOnly.contains("else"))
+    }
+
+    @Test
+    fun sessionOnlyRefusesToCreateASecondXServer() {
+        assertTrue(script.contains("NATIVEDESK_SESSION_ONLY"))
+        assertTrue(script.contains("server_alive") || script.contains("X_PIDFILE"))
+    }
+
+    @Test
+    fun helperScriptsExistAndDelegateToTheOneLauncher() {
+        val root = listOf(File("src/main/assets/nativedesk"), File("app/src/main/assets/nativedesk"))
+            .first { it.isDirectory }
+        assertTrue(File(root, "nativedesk-x11").readText().contains("NATIVEDESK_X_ONLY=1"))
+        assertTrue(File(root, "nativedesk-session").readText().contains("NATIVEDESK_SESSION_ONLY=1"))
+    }
 }

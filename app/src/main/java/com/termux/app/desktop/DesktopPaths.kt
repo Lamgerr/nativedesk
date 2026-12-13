@@ -17,6 +17,7 @@ data class DesktopPaths(val home: File, val prefix: File) {
     }
 
     val stateDir: File get() = File(home, ".nativedesk")
+    val logsDir: File get() = File(stateDir, "logs")
     val stateFile: File get() = File(stateDir, "state.json")
     val healthFile: File get() = File(stateDir, "health.json")
     val surfaceFile: File get() = File(stateDir, "surface.json")
@@ -24,8 +25,13 @@ data class DesktopPaths(val home: File, val prefix: File) {
     val setupRequestFile: File get() = File(stateDir, "setup-request.json")
     val setupLog: File get() = File(stateDir, "setup.log")
     val desktopLog: File get() = File(stateDir, "desktop.log")
+    val x11Log: File get() = File(logsDir, "x11.log")
+    val sessionLog: File get() = File(logsDir, "session.log")
+    val anrLog: File get() = File(logsDir, "anr.txt")
     val healthLog: File get() = File(stateDir, "health.log")
     val autostartEnabled: File get() = File(stateDir, "autostart.enabled")
+    /** Set only after the user explicitly opens the desktop; used to restore it after a process kill. */
+    val desktopRequested: File get() = File(stateDir, "desktop.requested")
     val autostartDir: File get() = File(stateDir, "autostart.d")
     val renderingMode: File get() = File(stateDir, "rendering.mode")
     val safeModeFile: File get() = File(stateDir, "safe.mode")
@@ -40,6 +46,8 @@ data class DesktopPaths(val home: File, val prefix: File) {
     val dpkg: File get() = File(prefixBin, "dpkg")
     val xServer: File get() = File(prefixBin, "termux-x11")
     val tx11start: File get() = File(prefixBin, "tx11start")
+    val x11Launcher: File get() = File(prefixBin, "nativedesk-x11")
+    val sessionLauncher: File get() = File(prefixBin, "nativedesk-session")
     val healthScript: File get() = File(prefixBin, "nativedesk-health.sh")
 
     val tmpDir: File get() = File(prefix, "tmp")
@@ -55,6 +63,7 @@ data class DesktopPaths(val home: File, val prefix: File) {
     fun ensureDirectories() {
         home.mkdirs()
         stateDir.mkdirs()
+        logsDir.mkdirs()
         autostartDir.mkdirs()
         File(tmpDir, ".X11-unix").mkdirs()
         runtimeDir.mkdirs()
