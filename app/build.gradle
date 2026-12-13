@@ -14,12 +14,19 @@ ext {
     packageVariant = System.getenv("TERMUX_PACKAGE_VARIANT") ?: "apt-android-7" // Default: "apt-android-7"
 }
 
+def versionCodeFromName(String name) {
+    def match = name =~ /^(\d+)\.(\d+)\.(\d+)/
+    if (!match.find()) return 1
+    return match.group(1).toInteger() * 10_000 + match.group(2).toInteger() * 100 + match.group(3).toInteger()
+}
+
 android {
     namespace "com.termux"
 
     compileSdkVersion project.properties.compileSdkVersion.toInteger()
     ndkVersion = System.getenv("JITPACK_NDK_VERSION") ?: project.properties.ndkVersion
     def appVersionName = System.getenv("TERMUX_APP_VERSION_NAME") ?: ""
+    def appVersionCode = System.getenv("TERMUX_APP_VERSION_CODE") ?: ""
     def apkVersionTag = System.getenv("TERMUX_APK_VERSION_TAG") ?: ""
     def splitAPKsForDebugBuilds = System.getenv("TERMUX_SPLIT_APKS_FOR_DEBUG_BUILDS") ?: "1"
     def splitAPKsForReleaseBuilds = System.getenv("TERMUX_SPLIT_APKS_FOR_RELEASE_BUILDS") ?: "0" // F-Droid does not support split APKs #1904
@@ -65,6 +72,7 @@ android {
 
         if (appVersionName) versionName = appVersionName
         validateVersionName(versionName)
+        versionCode appVersionCode ? appVersionCode.toInteger() : versionCodeFromName(versionName)
 
         buildConfigField "String", "TERMUX_PACKAGE_VARIANT", "\"" + project.ext.packageVariant + "\"" // Used by TermuxApplication class
 
