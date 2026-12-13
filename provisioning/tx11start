@@ -95,13 +95,25 @@ server_alive() {
         return 1
     fi
     # Termux:X11 starts Xwayland with -displayfd, which implies -nolock, so
-    # an X0-lock file is normally absent. Trust the socket when no launcher
-    # PID was recorded rather than deleting a live server.
+    # an X0-lock file is normally absent. For an install upgraded from an
+    # older NativeDesk there is no PID file yet; probe the server instead of
+    # trusting a socket that a killed session may have left behind.
     if [ -f "$X_LOCK" ]; then
         lock_pid="$(head -n 1 "$X_LOCK" 2>/dev/null | tr -d ' ' || true)"
         if [ -n "$lock_pid" ] && kill -0 "$lock_pid" 2>/dev/null; then
             return 0
         fi
+        return 1
+    fi
+    if command -v xrdb >/dev/null 2>&1; then
+        i=0
+        while [ "$i" -lt 20 ]; do
+            if xrdb -display "$DISPLAY" -query >/dev/null 2>&1; then
+                return 0
+            fi
+            i=$((i + 1))
+            sleep 0.1
+        done
         return 1
     fi
     return 0
