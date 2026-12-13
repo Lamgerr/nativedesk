@@ -21,6 +21,10 @@ import com.termux.shared.interact.ShareUtils;
 import com.termux.shared.termux.shell.command.runner.terminal.TermuxSession;
 import com.termux.shared.termux.interact.TextInputDialogUtils;
 import com.termux.app.TermuxActivity;
+import com.termux.app.desktop.DesktopLog;
+import com.termux.app.desktop.DesktopPaths;
+import com.termux.app.desktop.SafeTerminal;
+import com.termux.shared.shell.command.ExecutionCommand;
 import com.termux.shared.termux.terminal.TermuxTerminalSessionClientBase;
 import com.termux.shared.termux.TermuxConstants;
 import com.termux.app.TermuxService;
@@ -116,6 +120,7 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
 
     @Override
     public void onTextChanged(@NonNull TerminalSession changedSession) {
+        mActivity.onTerminalOutput(changedSession);
         if (!mActivity.isVisible()) return;
 
         if (mActivity.getCurrentSession() == changedSession) mActivity.getTerminalView().onScreenUpdated();
@@ -137,6 +142,8 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
 
     @Override
     public void onSessionFinished(@NonNull TerminalSession finishedSession) {
+        mActivity.onTerminalExit(finishedSession);
+        logTerminal("exit handle=" + finishedSession.mHandle + " code=" + finishedSession.getExitStatus());
         TermuxService service = mActivity.getTermuxService();
 
         if (service == null || service.wantsToStop()) {
@@ -382,10 +389,51 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
             if (newTermuxSession == null) return;
 
             TerminalSession newTerminalSession = newTermuxSession.getTerminalSession();
+            logTerminalStart(newTermuxSession);
             setCurrentSession(newTerminalSession);
+            mActivity.watchShellStartup(newTerminalSession);
 
             mActivity.getDrawer().closeDrawers();
         }
+    }
+
+    /** Starts bash without the user's rc files, for a shell that will not prompt. */
+    public void addSafeSession() {
+        TermuxService service = mActivity.getTermuxService();
+        if (service == null) return;
+
+        TerminalSession currentSession = mActivity.getCurrentSession();
+        String workingDirectory = currentSession == null
+            ? mActivity.getProperties().getDefaultWorkingDirectory()
+            : currentSession.getCwd();
+        String bash = TermuxConstants.TERMUX_BIN_PREFIX_DIR_PATH + "/" + SafeTerminal.SHELL_NAME;
+        TermuxSession newTermuxSession = service.createTermuxSession(
+            bash, SafeTerminal.INSTANCE.getARGUMENTS(), null, workingDirectory, true, "safe");
+        if (newTermuxSession == null) return;
+
+        TerminalSession newTerminalSession = newTermuxSession.getTerminalSession();
+        logTerminalStart(newTermuxSession);
+        setCurrentSession(newTerminalSession);
+        mActivity.watchShellStartup(newTerminalSession);
+    }
+
+    private void logTerminalStart(TermuxSession termuxSession) {
+        ExecutionCommand command = termuxSession.getExecutionCommand();
+        TerminalSession terminalSession = termuxSession.getTerminalSession();
+        StringBuilder argv = new StringBuilder();
+        if (command.arguments != null) {
+            for (String argument : command.arguments) {
+                if (argv.length() > 0) argv.append(' ');
+                argv.append(argument);
+            }
+        }
+        logTerminal("start handle=" + terminalSession.mHandle + " pid=" + terminalSession.getPid()
+            + " executable=" + command.executable + " argv=" + argv);
+    }
+
+    private void logTerminal(String line) {
+        DesktopPaths paths = DesktopPaths.Companion.fromFilesDir(mActivity.getFilesDir());
+        DesktopLog.INSTANCE.append(paths.getTerminalLog(), line);
     }
 
     public void setCurrentStoredSession() {

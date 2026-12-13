@@ -14,7 +14,10 @@ class SetupEngineTest {
         val engine: SetupEngine,
     )
 
-    private fun fixture(free: Long = 10L * 1024 * 1024 * 1024): Fixture {
+    private fun fixture(
+        free: Long = 10L * 1024 * 1024 * 1024,
+        handler: ((List<String>, Map<String, String>) -> CommandResult)? = null,
+    ): Fixture {
         val root = Files.createTempDirectory("nativedesk-setup").toFile()
         val paths = DesktopPaths(root, root.resolve("usr"))
         paths.ensureDirectories()
@@ -24,7 +27,7 @@ class SetupEngineTest {
         val state = StateStore(paths.stateFile)
         val requests = SetupRequestStore(paths.setupRequestFile)
         requests.write(SetupRequest(script.absolutePath))
-        val runner = FakeCommandRunner()
+        val runner = if (handler == null) FakeCommandRunner() else FakeCommandRunner(handler)
         val engine = SetupEngine(
             paths = paths,
             runner = runner,
@@ -61,6 +64,33 @@ class SetupEngineTest {
         assertTrue(hook.contains("export PATH"))
         assertTrue(!hook.contains("tx11start"))
         assertEquals("n", f.runner.environments().first { it["NATIVEDESK_STAGE"] != null }["de_on_startup"])
+    }
+
+    @Test
+    fun failingZshStartupSwitchesTheLoginShellToBash() {
+        val f = fixture(handler = { command, _ ->
+            val script = command.lastOrNull().orEmpty()
+            if (script.contains("zsh -ic")) CommandResult(1, stderr = "zsh: bad rc") else CommandResult(0)
+        })
+        assertEquals(SetupResult.SUCCESS, f.engine.run(f.requests.read()!!))
+        assertTrue(f.runner.scripts().any { it.contains("ln -s") && it.contains("/bash") })
+        assertTrue(f.state.load().isComplete)
+    }
+
+    @Test
+    fun failingBashStartupFailsSetupInsteadOfCompleting() {
+        val f = fixture(handler = { command, _ ->
+            val script = command.lastOrNull().orEmpty()
+            when {
+                script.contains("zsh -ic") -> CommandResult(1)
+                script.contains("bash -ic") -> CommandResult(1, stderr = "bash: bad rc")
+                else -> CommandResult(0)
+            }
+        })
+        assertEquals(SetupResult.FAILED, f.engine.run(f.requests.read()!!))
+        assertEquals(SetupStep.VERIFY, f.state.load().step)
+        assertTrue(!f.state.load().isComplete)
+        assertTrue(!f.paths.autostartEnabled.exists())
     }
 
     @Test

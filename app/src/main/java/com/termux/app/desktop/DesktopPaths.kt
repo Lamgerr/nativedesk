@@ -27,6 +27,9 @@ data class DesktopPaths(val home: File, val prefix: File) {
     val desktopLog: File get() = File(stateDir, "desktop.log")
     val x11Log: File get() = File(logsDir, "x11.log")
     val sessionLog: File get() = File(logsDir, "session.log")
+    val terminalLog: File get() = File(logsDir, "terminal.log")
+    val x11Exit: File get() = File(stateDir, "x11.exit")
+    val sessionExit: File get() = File(stateDir, "session.exit")
     val anrLog: File get() = File(logsDir, "anr.txt")
     val healthLog: File get() = File(stateDir, "health.log")
     val autostartEnabled: File get() = File(stateDir, "autostart.enabled")
@@ -74,10 +77,10 @@ data class DesktopPaths(val home: File, val prefix: File) {
     }
 
     /** Home may not exist before bootstrap; its parent is the same filesystem. */
-    fun usableSpace(): Long = when {
-        home.exists() -> home.usableSpace
-        home.parentFile?.exists() == true -> home.parentFile.usableSpace
-        else -> 0L
+    fun usableSpace(): Long {
+        if (home.exists()) return home.usableSpace
+        val parent = home.parentFile
+        return if (parent != null && parent.exists()) parent.usableSpace else 0L
     }
 
     fun environment(extra: Map<String, String> = emptyMap()): Map<String, String> = buildMap {

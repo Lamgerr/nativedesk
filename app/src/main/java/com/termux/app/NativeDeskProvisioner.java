@@ -117,6 +117,9 @@ public final class NativeDeskProvisioner {
                 copyAssetAtomic(appContext, ASSET_DIRECTORY + "/" + name, new File(prefixBin, name));
                 copyAssetAtomic(appContext, ASSET_DIRECTORY + "/" + name, new File(nativeDeskDirectory, name));
             }
+            for (String name : new String[]{"startup-zshrc", "startup-bashrc"}) {
+                copyAssetAtomic(appContext, ASSET_DIRECTORY + "/" + name, new File(nativeDeskDirectory, name));
+            }
             // Existing installs must pick up setup fixes too. Without this a
             // stale script with a removed package name keeps failing forever.
             for (String name : new String[]{"setup-nativedesk.sh", "setup-termux-desktop-nativedesk"}) {

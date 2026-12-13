@@ -92,12 +92,14 @@ fi
 
 PIDFILE="$TMPDIR/nativedesk-desktop.pid"
 DESKTOP_PID=""
+# shellcheck disable=SC2329
 cleanup() {
     if [ -n "$LOCKDIR" ]; then rm -rf "$LOCKDIR" 2>/dev/null || true; fi
     if [ -n "$DESKTOP_PID" ] && [ -f "$PIDFILE" ] && [ "$(cat "$PIDFILE" 2>/dev/null || true)" = "$DESKTOP_PID" ]; then
         rm -f "$PIDFILE" 2>/dev/null || true
     fi
 }
+# shellcheck disable=SC2329
 on_signal() {
     if [ -n "$DESKTOP_PID" ]; then
         kill "$DESKTOP_PID" 2>/dev/null || true
@@ -130,8 +132,9 @@ server_alive() {
     [ -S "$X_SOCKET" ] || return 1
     if [ -f "$X_PIDFILE" ]; then
         x_pid="$(cat "$X_PIDFILE" 2>/dev/null | tr -d ' ' || true)"
-        process_is_x_server "$x_pid"
-        return $?
+        if process_is_x_server "$x_pid"; then
+            return 0
+        fi
     fi
     # Termux:X11 starts Xwayland with -displayfd, which implies -nolock, so
     # an X0-lock file is normally absent. For an install upgraded from an
@@ -139,8 +142,10 @@ server_alive() {
     # trusting a socket that a killed session may have left behind.
     if [ -f "$X_LOCK" ]; then
         lock_pid="$(head -n 1 "$X_LOCK" 2>/dev/null | tr -d ' ' || true)"
-        process_is_x_server "$lock_pid"
-        return $?
+        if process_is_x_server "$lock_pid"; then
+            printf '%s\n' "$lock_pid" >"$X_PIDFILE"
+            return 0
+        fi
     fi
     legacy_pid="$(ps -A -o PID,ARGS 2>/dev/null | awk '/com\.termux\.x11\.Loader|termux-x11|Xwayland/ && !/awk/ {print $1; exit}')"
     if [ -n "$legacy_pid" ] && kill -0 "$legacy_pid" 2>/dev/null; then
@@ -230,12 +235,6 @@ if [ "${NATIVEDESK_X_ONLY:-0}" = 1 ]; then
         sleep 5
     done
     exit 0
-fi
-
-if [ "${NATIVEDESK_NO_ACTIVITY:-1}" != 1 ]; then
-    # Only the in-app display activity; a standalone Termux:X11 package would
-    # create a second display/task.
-    am start --user 0 -n com.termux/com.termux.x11.MainActivity >/dev/null 2>&1 || true
 fi
 
 if [ -f "$PIDFILE" ]; then

@@ -77,7 +77,8 @@ class SetupEngine(
         log("setup start: steps=${steps.map { it.key }}")
         val total = steps.size.coerceAtLeast(1)
 
-        var scriptRan = false
+        var scriptRan = state.completedSteps.contains(SetupStep.CHECK) &&
+            (state.step?.let { it >= SetupStep.VERIFY } ?: false)
         for ((index, step) in steps.withIndex()) {
             if (step in state.completedSteps) {
                 onProgress(step, (index + 1f) / total, "${step.title} (already done)")
@@ -98,6 +99,7 @@ class SetupEngine(
             val result = when (step) {
                 SetupStep.VALIDATE -> validate()
                 SetupStep.STORAGE -> checkStorageStep()
+                SetupStep.VERIFY -> verifyInteractiveShells()
                 else -> {
                     // The provisioning script is one idempotent, resumable unit.
                     // Run it once and record the remaining milestones as done.
@@ -175,6 +177,57 @@ class SetupEngine(
             CommandResult(1, stderr = storage.message)
         }
     }
+
+    /**
+     * A broken rc file must be caught before setup is complete. zsh is checked
+     * first; if it cannot start, the login shell is switched to bash and bash
+     * is checked before setup may finish.
+     */
+    private fun verifyInteractiveShells(): CommandResult {
+        val zsh = verifyInteractiveShell("zsh")
+        if (!zsh.succeeded || zsh.timedOut) {
+            log("zsh interactive startup failed; switching the login shell to bash")
+            log(zsh.stderr.ifBlank { zsh.stdout }.trim().takeLast(2_000))
+            switchDefaultShellToBash()
+        }
+        val bash = verifyInteractiveShell("bash")
+        if (!bash.succeeded || bash.timedOut) {
+            log("bash interactive startup failed")
+            log(bash.stderr.ifBlank { bash.stdout }.trim().takeLast(2_000))
+            return bash
+        }
+        return if (zsh.succeeded && !zsh.timedOut) {
+            CommandResult(0, stdout = "Interactive shells start")
+        } else {
+            CommandResult(0, stdout = "zsh failed; bash is now the login shell")
+        }
+    }
+
+    private fun verifyInteractiveShell(shell: String): CommandResult {
+        val script = "if command -v $shell >/dev/null 2>&1; then " +
+            "timeout 10 $shell -ic exit </dev/null; else exit 0; fi"
+        return runner.run(
+            listOf(paths.bash.absolutePath, "-lc", script),
+            paths.environment(),
+            paths.home,
+            15_000,
+        )
+    }
+
+    private fun switchDefaultShellToBash() {
+        val script = "mkdir -p \"\$HOME/.termux\"; " +
+            "rm -f \"\$HOME/.termux/shell\"; " +
+            "ln -s ${quote(paths.bash.absolutePath)} \"\$HOME/.termux/shell\" 2>/dev/null || true; " +
+            "chsh -s bash >/dev/null 2>&1 || true"
+        runner.run(
+            listOf(paths.bash.absolutePath, "-lc", script),
+            paths.environment(),
+            paths.home,
+            10_000,
+        )
+    }
+
+    private fun quote(value: String): String = "'" + value.replace("'", "'\\''") + "'"
 
     /** Removes desktop launch hooks so only the app's state machine can start X. */
     private fun removeDesktopHooks() {

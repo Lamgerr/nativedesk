@@ -11,8 +11,14 @@ import java.io.File
  * It is deliberately synchronous: the Android service calls it from a
  * background thread, and unit tests can drive it with a fake CommandRunner.
  */
-private const val SESSION_READY_TIMEOUT_MS = 10_000L
-private const val SESSION_READY_POLL_MS = 250L
+private const val START_TIMEOUT_MS = 30_000L
+private const val START_POLL_MS = 250L
+private const val SOCKET_CONNECT_TIMEOUT_MS = 1_000L
+private const val LOG_TAIL_LINES = 5
+private val XKB_NOISE = Regex(
+    "xkbcomp|could not resolve keysym|errors from xkbcomp",
+    RegexOption.IGNORE_CASE,
+)
 
 class DesktopSupervisor(
     private val paths: DesktopPaths,
@@ -23,8 +29,10 @@ class DesktopSupervisor(
     private val installLock: InstallLock,
     private val runner: CommandRunner = ProcessCommandRunner(),
     private val starter: DesktopStarter = NoopDesktopStarter,
+    private val displayProbe: DisplayProbe = UnixDisplayProbe(paths.xSocket.absolutePath),
     private val softwareRendering: SoftwareRenderingStore? = null,
     private val clock: () -> Long = System::currentTimeMillis,
+    private val sleep: (Long) -> Unit = { Thread.sleep(it) },
     private val breaker: CrashLoopBreaker = CrashLoopBreaker(clock = clock),
     private val gate: RepairGate = RepairGate(),
     private val log: (String) -> Unit = {},
@@ -101,6 +109,11 @@ class DesktopSupervisor(
                 breaker.recordSuccess()
                 paths.safeModeFile.delete()
                 publish(after, HealthStatus.HEALTHY)
+            } else if (after.status == HealthStatus.DEGRADED && after.failingCheck == CheckId.RENDERING) {
+                // A renderer that started but cannot draw is repaired now, not
+                // on the next user tap. This is what makes software fallback
+                // deterministic after a GPU driver update.
+                return repair(after)
             } else {
                 publish(after, after.status)
             }
@@ -175,31 +188,31 @@ class DesktopSupervisor(
         }
     }
 
-    private fun startDesktopComponents(): Boolean {
+    internal fun startDesktopComponents(): Boolean {
         cleanupStaleDisplay()
-        if (!socketAnswers()) {
+        if (!displayProbe.canConnect(SOCKET_CONNECT_TIMEOUT_MS)) {
+            paths.x11Exit.delete()
+            publish(lastReport, HealthStatus.REPAIRING, "Starting display…")
             if (!starter.startXServer()) {
-                return failStart("The X server could not be started. Open the log for details.")
+                return failStart("The display could not be started. Open the log for details.")
             }
-            if (!waitForXSocket()) {
-                return failStart("The display did not start within 10 seconds. " + tail(paths.x11Log))
-            }
+            if (!waitForDisplay()) return false
         }
         if (!sessionReady()) {
+            paths.sessionExit.delete()
+            publish(lastReport, HealthStatus.REPAIRING, "Starting desktop…")
             if (!starter.startDesktopSession()) {
                 return failStart("The desktop session could not be started. Open the log for details.")
             }
-            if (!waitForSession()) {
-                return failStart("The desktop session did not start within 10 seconds. " + tail(paths.sessionLog))
-            }
+            if (!waitForSession()) return false
             // The session writes its pid before the window manager and panel
             // finish starting. Give the checker a bounded window so the
             // display does not attach to a half-started desktop.
-            val deadline = System.currentTimeMillis() + SESSION_READY_TIMEOUT_MS
-            while (System.currentTimeMillis() < deadline) {
+            val deadline = clock() + START_TIMEOUT_MS
+            while (clock() < deadline) {
                 val report = checker.check(false)
                 if (report.status == HealthStatus.HEALTHY || report.status == HealthStatus.DEGRADED) break
-                Thread.sleep(SESSION_READY_POLL_MS)
+                sleep(START_POLL_MS)
             }
         }
         return true
@@ -225,24 +238,17 @@ class DesktopSupervisor(
         runShell(script, 5_000)
     }
 
-    private fun socketAnswers(): Boolean {
-        if (!paths.xSocket.exists()) return false
-        return runShell(
-            "xdpyinfo -display ${quote(paths.display)} >/dev/null 2>&1 || " +
-                "xset -display ${quote(paths.display)} q >/dev/null 2>&1",
-            4_000,
-        ).succeeded
-    }
-
-    private fun waitForXSocket(): Boolean {
-        val script = "i=0; while [ \"${'$'}i\" -lt 100 ]; do " +
-            "if [ -S ${quote(paths.xSocket.absolutePath)} ]; then " +
-            "if command -v xdpyinfo >/dev/null 2>&1; then " +
-            "xdpyinfo -display ${quote(paths.display)} >/dev/null 2>&1 && exit 0; " +
-            "elif command -v xset >/dev/null 2>&1; then " +
-            "xset -display ${quote(paths.display)} q >/dev/null 2>&1 && exit 0; " +
-            "else exit 0; fi; fi; i=${'$'}((i + 1)); sleep 0.1; done; exit 1"
-        return runShell(script, 10_500).succeeded
+    private fun waitForDisplay(): Boolean {
+        val deadline = clock() + START_TIMEOUT_MS
+        while (clock() < deadline) {
+            if (displayProbe.canConnect(SOCKET_CONNECT_TIMEOUT_MS)) return true
+            val exitCode = readExitCode(paths.x11Exit)
+            if (exitCode != null) {
+                return failStart(stoppedMessage("Display", exitCode, paths.x11Log))
+            }
+            sleep(START_POLL_MS)
+        }
+        return failStart("The display did not start within 30 seconds." + tailSuffix(paths.x11Log))
     }
 
     private fun sessionReady(): Boolean {
@@ -251,11 +257,16 @@ class DesktopSupervisor(
     }
 
     private fun waitForSession(): Boolean {
-        val script = "i=0; while [ \"${'$'}i\" -lt 100 ]; do " +
-            "if [ -f ${quote(paths.desktopPidFile.absolutePath)} ] && " +
-            "kill -0 \"${'$'}(cat ${quote(paths.desktopPidFile.absolutePath)} 2>/dev/null)\" 2>/dev/null; " +
-            "then exit 0; fi; i=${'$'}((i + 1)); sleep 0.1; done; exit 1"
-        return runShell(script, 10_500).succeeded
+        val deadline = clock() + START_TIMEOUT_MS
+        while (clock() < deadline) {
+            if (sessionReady()) return true
+            val exitCode = readExitCode(paths.sessionExit)
+            if (exitCode != null) {
+                return failStart(stoppedMessage("Desktop", exitCode, paths.sessionLog))
+            }
+            sleep(START_POLL_MS)
+        }
+        return failStart("The desktop session did not start within 30 seconds." + tailSuffix(paths.sessionLog))
     }
 
     private fun failStart(message: String): Boolean {
@@ -276,11 +287,32 @@ class DesktopSupervisor(
         return runCatching { file.readText().trim().toInt() }.getOrNull()
     }
 
-    private fun tail(file: File, lines: Int = 8): String {
-        if (!file.isFile) return "No log was written."
-        return runCatching { file.readLines().takeLast(lines).joinToString("\n") }
-            .getOrDefault("The log could not be read.")
-            .take(1_500)
+    private fun readExitCode(file: File): Int? {
+        if (!file.isFile) return null
+        return runCatching { file.readText().trim().toInt() }.getOrNull()
+    }
+
+    private fun stoppedMessage(label: String, exitCode: Int, logFile: File): String =
+        "$label stopped (code $exitCode)." + tailSuffix(logFile)
+
+    /** Last few useful lines, with harmless xkbcomp noise removed. */
+    internal fun filteredLogTail(file: File, lines: Int = LOG_TAIL_LINES): String {
+        if (!file.isFile) return ""
+        return runCatching {
+            file.readLines()
+                .asReversed()
+                .filterNot { XKB_NOISE.containsMatchIn(it) }
+                .take(lines)
+                .asReversed()
+                .joinToString("\n")
+                .trim()
+                .take(1_200)
+        }.getOrDefault("")
+    }
+
+    private fun tailSuffix(file: File): String {
+        val tail = filteredLogTail(file)
+        return if (tail.isBlank()) "" else "\n$tail"
     }
 
     private fun quote(value: String): String = "'" + value.replace("'", "'\\''") + "'"

@@ -477,23 +477,64 @@ fi
 
 # --------------------------------------------------------------------------
 progress "Configuring shell + theme + ${de_name} + rendering + session"
-if [ "$chosen_shell_name" = zsh ]; then
-    if [ ! -d "$HOME/.local/share/zinit/zinit.git" ]; then
-        run_quiet "clone zinit" git clone --depth 1 https://github.com/zdharma-continuum/zinit "$HOME/.local/share/zinit/zinit.git"
-    fi
-    [ -f "$HOME/.zshrc" ] && cp "$HOME/.zshrc" "$HOME/.zshrc.nativedesk.bak" 2>/dev/null || true
-    if ! grep -q 'zinit.zsh' "$HOME/.zshrc" 2>/dev/null; then
-        {
-            printf '\n# NativeDesk zinit\n'
-            printf 'source "$HOME/.local/share/zinit/zinit.git/zinit.zsh"\n'
-        } >>"$HOME/.zshrc"
-    fi
-    if [ "$selected_zsh_theme_name" = p10k_zsh ]; then
-        grep -q 'romkatv/powerlevel10k' "$HOME/.zshrc" 2>/dev/null || printf 'zinit ice depth=1; zinit light romkatv/powerlevel10k\n' >>"$HOME/.zshrc"
-    elif [ "$selected_zsh_theme_name" = td_zsh ]; then
-        mkdir -p "$HOME/.zsh-themes"
-        if [ ! -s "$HOME/.zsh-themes/td.zsh-theme" ]; then
-            cat >"$HOME/.zsh-themes/td.zsh-theme" <<'EOF'
+# Startup files must never download, install or block. Plugin clones happen
+# here, during setup, and the rc files only source files that already exist.
+remove_nativedesk_shell_block() {
+    local file="$1"
+    [ -f "$file" ] || return 0
+    local tmp="$file.nativedesk.tmp"
+    grep -v -F \
+        -e '# NativeDesk zinit' \
+        -e 'source "$HOME/.local/share/zinit/zinit.git/zinit.zsh"' \
+        -e 'zinit ice depth=1; zinit light romkatv/powerlevel10k' \
+        -e 'zinit ice pick"async.zsh" src"pure.zsh"' \
+        -e 'zinit light sindresorhus/pure' \
+        -e 'source "$HOME/.zsh-themes/td.zsh-theme"' \
+        -e '# NativeDesk ble.sh' \
+        -e 'source "$HOME/.local/share/blesh/ble.sh" 2>/dev/null || true' \
+        "$file" >"$tmp" 2>/dev/null || true
+    awk '
+        /^# >>> NativeDesk shell startup >>>$/ { skip=1; next }
+        /^# <<< NativeDesk shell startup <<<$/ { skip=0; next }
+        skip { next }
+        { print }
+    ' "$tmp" >"$tmp.clean" 2>/dev/null || true
+    mv "$tmp.clean" "$file"
+    rm -f "$tmp"
+}
+
+append_nativedesk_startup() {
+    local file="$1"
+    local asset="$2"
+    [ -r "$asset" ] || fail "startup template $asset is missing"
+    remove_nativedesk_shell_block "$file"
+    {
+        printf '\n# >>> NativeDesk shell startup >>>\n'
+        cat "$asset"
+        printf '# <<< NativeDesk shell startup <<<\n'
+    } >>"$file"
+}
+
+install_zsh_theme() {
+    local plugin_dir="$HOME/.local/share/nativedesk/plugins"
+    mkdir -p "$plugin_dir"
+    case "$selected_zsh_theme_name" in
+        p10k_zsh)
+            if [ ! -s "$plugin_dir/powerlevel10k/powerlevel10k.zsh-theme" ]; then
+                run_optional "clone powerlevel10k" git clone --depth 1 \
+                    https://github.com/romkatv/powerlevel10k "$plugin_dir/powerlevel10k" || true
+            fi
+            ;;
+        pure_zsh)
+            if [ ! -s "$plugin_dir/pure/pure.zsh" ]; then
+                run_optional "clone pure" git clone --depth 1 \
+                    https://github.com/sindresorhus/pure "$plugin_dir/pure" || true
+            fi
+            ;;
+        td_zsh)
+            mkdir -p "$plugin_dir/td"
+            if [ ! -s "$plugin_dir/td/td.zsh-theme" ]; then
+                cat >"$plugin_dir/td/td.zsh-theme" <<'EOF'
 autoload -Uz colors && colors
 autoload -Uz vcs_info
 zstyle ':vcs_info:git:*' formats ' %%F{magenta} %b%f'
@@ -502,24 +543,26 @@ setopt PROMPT_SUBST
 PROMPT='%B%F{green}╭─ %F{blue}%~%f${vcs_info_msg_0_}
 %B%F{green}╰─❯ %F{reset}'
 EOF
-        fi
-        grep -q 'td.zsh-theme' "$HOME/.zshrc" 2>/dev/null || printf 'source "$HOME/.zsh-themes/td.zsh-theme"\n' >>"$HOME/.zshrc"
-    else
-        if ! grep -q 'sindresorhus/pure' "$HOME/.zshrc" 2>/dev/null; then
-            printf 'zinit ice pick"async.zsh" src"pure.zsh"\nzinit light sindresorhus/pure\n' >>"$HOME/.zshrc"
-        fi
-    fi
+            fi
+            ;;
+    esac
+}
+
+if [ "$chosen_shell_name" = zsh ]; then
+    install_zsh_theme
+    [ -f "$HOME/.zshrc" ] && cp "$HOME/.zshrc" "$HOME/.zshrc.nativedesk.bak" 2>/dev/null || true
+    append_nativedesk_startup "$HOME/.zshrc" "$NATIVEDESK_ASSET_DIR/startup-zshrc"
     set_login_shell zsh
 elif [ "$chosen_shell_name" = bash_with_ble ]; then
     if [ ! -d "$HOME/.local/share/blesh" ]; then
         run_quiet "clone ble.sh" git clone --depth 1 https://github.com/akinomyoga/ble.sh.git "$HOME/.local/share/blesh"
         run_quiet "make ble.sh" make -C "$HOME/.local/share/blesh" install PREFIX="$HOME/.local" >>"$NATIVEDESK_LOG" 2>&1 || true
     fi
-    if ! grep -q 'ble.sh' "$HOME/.bashrc" 2>/dev/null; then
-        printf '\n# NativeDesk ble.sh\nsource "$HOME/.local/share/blesh/ble.sh" 2>/dev/null || true\n' >>"$HOME/.bashrc"
-    fi
+    [ -f "$HOME/.bashrc" ] && cp "$HOME/.bashrc" "$HOME/.bashrc.nativedesk.bak" 2>/dev/null || true
+    append_nativedesk_startup "$HOME/.bashrc" "$NATIVEDESK_ASSET_DIR/startup-bashrc"
     set_login_shell bash
 elif [ "$chosen_shell_name" = bash ]; then
+    append_nativedesk_startup "$HOME/.bashrc" "$NATIVEDESK_ASSET_DIR/startup-bashrc"
     set_login_shell bash
 fi
 
