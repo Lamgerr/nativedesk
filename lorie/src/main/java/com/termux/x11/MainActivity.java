@@ -92,6 +92,19 @@ public class MainActivity extends AppCompatActivity {
     public static final String ACTION_STOP = "com.termux.x11.ACTION_STOP";
     public static final String ACTION_CUSTOM = "com.termux.x11.ACTION_CUSTOM";
 
+    /** Lets the host app observe the single display surface without a module cycle. */
+    public interface SurfaceLifecycleListener {
+        void onSurfaceAttached();
+        void onSurfaceDetached();
+        void onFrame();
+    }
+
+    private static volatile SurfaceLifecycleListener surfaceLifecycleListener;
+
+    public static void setSurfaceLifecycleListener(SurfaceLifecycleListener listener) {
+        surfaceLifecycleListener = listener;
+    }
+
     public static Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable connectRetry = this::tryConnect;
     FrameLayout frm;
@@ -365,6 +378,15 @@ public class MainActivity extends AppCompatActivity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
+        // The service may have restarted X while this activity stayed alive.
+        if (!getLorieView().connected()) {
+            try {
+                tryConnect();
+            } catch (Throwable throwable) {
+                Log.e("MainActivity", "Could not reconnect the display", throwable);
+                scheduleConnect();
+            }
+        }
     }
 
     @Override
@@ -373,6 +395,9 @@ public class MainActivity extends AppCompatActivity {
         handler.removeCallbacks(serverWatchdog);
         if (mInputHandler != null)
             mInputHandler.onDestroy();
+        SurfaceLifecycleListener listener = surfaceLifecycleListener;
+        if (listener != null)
+            listener.onSurfaceDetached();
         instances.values().removeIf(ref -> ref.get() == this);
         super.onDestroy();
     }
@@ -677,6 +702,13 @@ public class MainActivity extends AppCompatActivity {
 
     /** The X server draws into the surface itself. */
     void windowChanged(Surface surface) {
+        SurfaceLifecycleListener listener = surfaceLifecycleListener;
+        if (listener != null) {
+            if (surface != null)
+                listener.onSurfaceAttached();
+            else
+                listener.onSurfaceDetached();
+        }
         // The call waits for the server to take the surface, which a stalled one never does.
         surfacePending = serverStalled();
         if (service == null || surfacePending)
@@ -819,6 +851,9 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void checkServerHeartbeat() {
+        SurfaceLifecycleListener listener = surfaceLifecycleListener;
+        if (listener != null && getLorieView().connected())
+            listener.onFrame();
         long now = SystemClock.uptimeMillis();
         // A late run means this thread was stalled, so queued heartbeats have not been read yet.
         if (now - lastServerWatchdogRun > SERVER_HEARTBEAT_TIMEOUT_MS / 2)

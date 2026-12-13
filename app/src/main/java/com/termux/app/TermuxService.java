@@ -826,7 +826,7 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
         // (Kitty). setupNotification() below replaces this with the
         // configured X11 tap action while a display is present.
         Intent notificationIntent = new Intent(this, NativeDeskSetupActivity.class);
-        notificationIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        notificationIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         PendingIntent contentIntent = PendingIntent.getActivity(this, 0, notificationIntent, pendingIntentFlags);
 
         // Set notification text

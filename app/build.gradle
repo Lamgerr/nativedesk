@@ -179,6 +179,76 @@ task versionName {
     }
 }
 
+// NativeDesk must have exactly one launcher task. Fail the build instead of
+// shipping a second document task or a non-singleTask launcher.
+tasks.register("checkSingleTaskLaunch") {
+    group = "verification"
+    description = "Rejects document/multiple-task launches and non-singleTask activities."
+    doLast {
+        def problems = []
+        def launcherCount = 0
+        rootProject.fileTree(rootDir) {
+            include "**/src/main/AndroidManifest.xml"
+            exclude "**/build/**"
+        }.each { manifest ->
+            def text = manifest.getText("UTF-8")
+            def matcher = (text =~ /(?s)<activity\b[^>]*?\/>|<activity\b.*?<\/activity>/)
+            matcher.each { match ->
+                def block = match
+                def name = (block =~ /android:name="([^"]+)"/)
+                def activityName = name.find() ? name.group(1) : "unknown"
+                def launch = (block =~ /android:launchMode="([^"]+)"/)
+                def launchMode = launch.find() ? launch.group(1) : null
+                if (launchMode != null && launchMode != "singleTask") {
+                    problems << "${manifest}: ${activityName} has launchMode=${launchMode}"
+                }
+                if (block =~ /android:documentLaunchMode=/) {
+                    problems << "${manifest}: ${activityName} uses documentLaunchMode"
+                }
+                if (block =~ /android:process=/) {
+                    problems << "${manifest}: ${activityName} runs in a separate process"
+                }
+                if (block =~ /android\.intent\.category\.LAUNCHER/) {
+                    launcherCount++
+                    if (launchMode != "singleTask") {
+                        problems << "${manifest}: launcher ${activityName} must be singleTask"
+                    }
+                    def affinity = (block =~ /android:taskAffinity="([^"]+)"/)
+                    def affinityValue = affinity.find() ? affinity.group(1) : null
+                    if (affinityValue != '${TERMUX_PACKAGE_NAME}') {
+                        problems << "${manifest}: launcher ${activityName} taskAffinity must equal the package"
+                    }
+                }
+            }
+            if (text =~ /android:documentLaunchMode=/) {
+                problems << "${manifest}: contains documentLaunchMode"
+            }
+        }
+        if (launcherCount != 1) {
+            problems << "Expected exactly one LAUNCHER activity, found ${launcherCount}"
+        }
+        rootProject.fileTree(rootDir) {
+            include "**/src/**/*.java", "**/src/**/*.kt"
+            exclude "**/build/**"
+        }.each { source ->
+            def text = source.getText("UTF-8")
+            if (text.contains("Intent.FLAG_ACTIVITY_NEW_DOCUMENT")) {
+                problems << "${source}: uses FLAG_ACTIVITY_NEW_DOCUMENT"
+            }
+            if (text.contains("Intent.FLAG_ACTIVITY_MULTIPLE_TASK")) {
+                problems << "${source}: uses FLAG_ACTIVITY_MULTIPLE_TASK"
+            }
+        }
+        if (!problems.isEmpty()) {
+            throw new GradleException("NativeDesk single-task check failed:\n" + problems.join("\n"))
+        }
+    }
+}
+
+tasks.matching { it.name == "preBuild" }.configureEach {
+    dependsOn tasks.named("checkSingleTaskLaunch")
+}
+
 def validateVersionName(String versionName) {
     // https://semver.org/spec/v2.0.0.html#is-there-a-suggested-regular-expression-regex-to-check-a-semver-string
     // ^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\+([0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?$

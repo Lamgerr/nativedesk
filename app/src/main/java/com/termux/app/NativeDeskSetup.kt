@@ -2,6 +2,8 @@ package com.termux.app
 
 import android.Manifest
 import android.app.ActivityManager
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -9,6 +11,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -76,6 +79,7 @@ import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Power
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Terminal
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -86,12 +90,14 @@ import androidx.compose.material3.Typography
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -136,7 +142,20 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.termux.R
+import com.termux.app.desktop.DesktopHealthState
+import com.termux.app.desktop.DesktopLog
+import com.termux.app.desktop.DesktopPaths
+import com.termux.app.desktop.DesktopRuntime
+import com.termux.app.desktop.HealthStatus
+import com.termux.app.desktop.InstallStatus
+import com.termux.app.desktop.SetupRequest
+import com.termux.app.desktop.SetupRequestStore
+import com.termux.app.desktop.StateStore
+import com.termux.app.desktop.StorageRequirements
+import com.termux.app.desktop.checkStorage
+import com.termux.app.desktop.formatBytes
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
 import androidx.compose.runtime.withFrameNanos
@@ -250,148 +269,209 @@ private fun preflightQuestions(answers: Map<String, List<String>>, rec: Recommen
 // Device recommendations are computed once before the preflight flow begins.
 
 /**
- * Launcher entry point. Routing on every launch:
- *  - bootstrap missing -> extract it first (this used to happen only inside
- *    TermuxActivity, which the user must no longer land in by default);
- *  - not provisioned -> first-run setup;
- *  - provisioned -> boot animation, then the X11 display. The Android Termux
- *    terminal (TermuxActivity) is never opened by default; the terminal is
- *    Kitty inside the desktop. TermuxActivity stays reachable only as an
- *    explicit recovery action from the home screen and the "new session"
- *    launcher shortcuts;
- *  - provisioned but the user chose "Do not start display", or the display
- *    activity could not be opened -> home screen with explicit actions.
+ * The one launcher activity. Setup runs in NativeDeskSetupService; this
+ * activity only observes it. After setup it shows a home screen with a health
+ * dot. Opening the display is an explicit action (or a setting) and always
+ * happens in this same task.
  */
 class NativeDeskSetupActivity : ComponentActivity() {
     private var screen by mutableStateOf("loading")
+    private var resumeInstall = false
     private var desktopOpening = false
     private var homeMessage by mutableStateOf("Your desktop is ready. Open it to use Kitty and your apps inside the display.")
+    private var storageMessage by mutableStateOf("")
+    private var showStorageDialog by mutableStateOf(false)
+    private var showPhantomDialog by mutableStateOf(false)
+
+    private val paths by lazy { DesktopPaths.fromFilesDir(filesDir) }
+    private val stateStore by lazy { StateStore(paths.stateFile) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState); enableEdgeToEdge()
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        val storage = checkStorage(paths.usableSpace())
+        storageMessage = storage.message
+        showStorageDialog = !storage.ok
+
         setContent {
             NativeDeskSetupTheme {
+                val health by DesktopRuntime.health.collectAsState()
                 when (screen) {
-                    "setup" -> NativeDeskSetupScreen(onOpenDesktop = ::openDesktop)
-                    "boot" -> NativeDeskBootScreen(onFinished = ::openDesktop)
-                    "home" -> NativeDeskHomeScreen(homeMessage, onOpenDesktop = ::openDesktop, onOpenTerminal = ::openTerminalRecovery, onOpenSettings = ::openSettings)
+                    "setup" -> NativeDeskSetupScreen(resumeInstall = resumeInstall, onSetupComplete = {
+                        homeMessage = "Your desktop is ready. Open it to use Kitty and your apps inside the display."
+                        screen = "home"
+                    })
+                    "preparing" -> NativeDeskPreparingScreen(health.message)
+                    "home" -> NativeDeskHomeScreen(
+                        message = homeMessage,
+                        health = health,
+                        storageMessage = storageMessage,
+                        onOpenDesktop = ::openDesktop,
+                        onOpenTerminal = ::openTerminalRecovery,
+                        onOpenSettings = ::openSettings,
+                        onFixDesktop = { DesktopSessionService.repair(applicationContext); openDesktop() },
+                        onCopyLog = ::copyLog,
+                    )
                     else -> NativeDeskLoadingScreen()
+                }
+                if (showStorageDialog) {
+                    AlertDialog(
+                        onDismissRequest = { showStorageDialog = false },
+                        title = { Text("More storage needed") },
+                        text = { Text(storageMessage) },
+                        confirmButton = { TextButton(onClick = { showStorageDialog = false }) { Text("OK") } },
+                    )
+                }
+                if (showPhantomDialog) {
+                    AlertDialog(
+                        onDismissRequest = { showPhantomDialog = false },
+                        title = { Text("Keep the desktop alive") },
+                        text = {
+                            Text(
+                                "Android 12 and newer may stop background processes when memory is low. " +
+                                    "Allow NativeDesk to run without battery optimization, and check the " +
+                                    "Android developer options for phantom process limits if the desktop closes.",
+                            )
+                        },
+                        confirmButton = { TextButton(onClick = { showPhantomDialog = false }) { Text("Got it") } },
+                    )
                 }
             }
         }
-        if (File(File(filesDir, "usr"), "bin/bash").isFile) routeInitial() else TermuxInstaller.setupBootstrapIfNeeded(this) { routeInitial() }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && BatteryGuidance.shouldShowPhantomGuide(this)) {
+            showPhantomDialog = true
+            BatteryGuidance.markPhantomGuideShown(this)
+        }
+
+        if (File(File(filesDir, "usr"), "bin/bash").isFile) {
+            routeInitial()
+        } else {
+            TermuxInstaller.setupBootstrapIfNeeded(this) { routeInitial() }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        val storage = checkStorage(paths.usableSpace())
+        storageMessage = storage.message
+        if (!storage.ok && !showStorageDialog) showStorageDialog = true
+        DesktopSessionService.setVisible(applicationContext, true)
+    }
+
+    override fun onPause() {
+        DesktopSessionService.setVisible(applicationContext, false)
+        super.onPause()
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        routeInitial()
+        if (intent.action == ACTION_OPEN_DESKTOP) openDesktop() else routeInitial()
     }
 
     private fun routeInitial() {
-        val provisioned = File(File(filesDir, "home"), ".nativedesk-provisioned").isFile
-        val startOnApp = getSharedPreferences("nativedesk-preflight", Context.MODE_PRIVATE).getBoolean("startOnApp", true)
-        screen = when {
-            !provisioned -> "setup"
-            !startOnApp -> "home"
-            else -> {
-                // Start the X server and desktop while the boot animation runs,
-                // so the display usually has something to show when it opens.
-                try {
-                    startDesktop(applicationContext)
-                } catch (throwable: Throwable) {
-                    android.util.Log.e("NativeDesk", "Could not start the desktop", throwable)
-                }
-                "boot"
+        val state = stateStore.load()
+        val provisioned = state.isComplete && paths.provisionedMarker.isFile
+        val startOnApp = getSharedPreferences("nativedesk-preflight", Context.MODE_PRIVATE)
+            .getBoolean("startOnApp", false)
+        when {
+            !provisioned -> {
+                resumeInstall = state.status == InstallStatus.RUNNING
+                screen = "setup"
+                if (resumeInstall) NativeDeskSetupService.start(applicationContext)
             }
+            startOnApp -> openDesktop()
+            else -> screen = "home"
         }
     }
 
     fun openDesktop() {
         if (desktopOpening) return
         desktopOpening = true
+        screen = "preparing"
+        BatteryGuidance.requestOnce(applicationContext)
         NativeDeskDeviceBridge.start(applicationContext)
+        DesktopSessionService.ensureRunning(applicationContext, false)
         Thread {
-            val started = try {
-                startDesktop(applicationContext)
-            } catch (throwable: Throwable) {
-                android.util.Log.e("NativeDesk", "Could not start the desktop", throwable)
-                false
-            }
-            // The X server is ready only when its socket exists. Waiting here
-            // avoids opening a black display when the launcher is still starting
-            // or has failed.
-            val socket = File(File(File(filesDir, "usr"), "tmp/.X11-unix"), "X0")
-            val statusFile = File(File(filesDir, "home"), ".nativedesk/display-status")
-            var ready = false
-            var failure = ""
-            for (attempt in 0 until 150) {
-                val status = try { statusFile.readText().trim() } catch (ignored: Exception) { "" }
-                if (status.startsWith("failed")) { failure = status; break }
-                if (socket.exists()) {
-                    ready = true
-                    if (status.startsWith("running") || status.startsWith("desktop-starting")) break
+            var state = DesktopRuntime.health.value
+            val deadline = System.currentTimeMillis() + 90_000L
+            while (System.currentTimeMillis() < deadline) {
+                state = DesktopRuntime.health.value
+                if (state.status == HealthStatus.HEALTHY ||
+                    state.status == HealthStatus.DEGRADED ||
+                    (state.status == HealthStatus.DOWN && state.report != null) ||
+                    state.status == HealthStatus.FAILED
+                ) break
+                try {
+                    Thread.sleep(200)
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    break
                 }
-                try { Thread.sleep(100) } catch (ignored: InterruptedException) { Thread.currentThread().interrupt(); break }
             }
             runOnUiThread {
                 desktopOpening = false
-                if (started && ready && failure.isEmpty() && tryOpenDisplay()) {
+                if ((state.status == HealthStatus.HEALTHY || state.status == HealthStatus.DEGRADED) && tryOpenDisplay()) {
                     finish()
                 } else {
-                    homeMessage = when {
-                        failure.isNotEmpty() -> "The desktop failed to start ($failure). Open a terminal and run tx11start for details, then retry."
-                        started -> "The X server did not start. Open a terminal and run tx11start to see the error, then retry."
-                        else -> "The desktop launcher couldn't be started. You can retry, or open a terminal for recovery."
-                    }
+                    homeMessage = state.message
                     screen = "home"
                 }
             }
         }.start()
     }
 
-    /** Opens the single in-app X11 display activity. */
+    /** Opens the single in-app X11 display activity in the launcher task. */
     private fun tryOpenDisplay(): Boolean {
-        // Only the display activity inside this package. Opening a separate
-        // Termux:X11 app would create a second display/task.
-        val candidates = listOf(packageName to "com.termux.x11.MainActivity")
-        for ((pkg, cls) in candidates.distinct()) {
-            try {
-                packageManager.getActivityInfo(ComponentName(pkg, cls), 0)
-            } catch (e: PackageManager.NameNotFoundException) {
-                continue
-            }
-            try {
-                startActivity(Intent().setComponent(ComponentName(pkg, cls)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                return true
-            } catch (e: Exception) {
-                continue
-            }
+        val component = ComponentName(packageName, "com.termux.x11.MainActivity")
+        return try {
+            packageManager.getActivityInfo(component, 0)
+            startActivity(
+                Intent().setComponent(component).addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP,
+                ),
+            )
+            true
+        } catch (throwable: Throwable) {
+            android.util.Log.e("NativeDesk", "Could not open the display", throwable)
+            false
         }
-        return false
     }
 
     /** Explicit recovery action only — never used on the default launch path. */
     private fun openTerminalRecovery() {
-        startActivity(Intent(this, TermuxActivity::class.java))
+        startActivity(
+            Intent(this, TermuxActivity::class.java).addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP,
+            ),
+        )
         finish()
     }
 
     private fun openSettings() {
-        startActivity(Intent().setComponent(ComponentName(this, "com.termux.app.activities.SettingsActivity")))
+        startActivity(
+            Intent().setComponent(ComponentName(this, "com.termux.app.activities.SettingsActivity")).addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP,
+            ),
+        )
     }
-}
 
-fun startDesktop(context: Context): Boolean {
-    // Background (APP_SHELL) runner: starts the X server and desktop without
-    // creating a terminal session or opening TermuxActivity. The launcher is
-    // refreshed here so an existing install picks up startup fixes.
-    if (!NativeDeskProvisioner.ensureSupportScripts(context)) return false
-    return try {
-        NativeDeskProvisioner.runTermuxCommand(context, "DISPLAY=:0; export DISPLAY; NATIVEDESK_NO_ACTIVITY=1; export NATIVEDESK_NO_ACTIVITY; if command -v tx11start >/dev/null 2>&1; then tx11start; else echo 'tx11start missing' >&2; exit 1; fi", File(context.filesDir, "home").absolutePath, "NativeDesk desktop", true)
-    } catch (throwable: Throwable) {
-        android.util.Log.e("NativeDesk", "Desktop start failed", throwable)
-        false
+    private fun copyLog() {
+        val text = DesktopLog.read(paths).ifBlank { "No log has been written yet." }
+        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText("NativeDesk log", text))
+        Toast.makeText(this, "Log copied", Toast.LENGTH_SHORT).show()
+    }
+
+    companion object {
+        const val ACTION_OPEN_DESKTOP = "com.termux.app.OPEN_DESKTOP"
     }
 }
 
@@ -406,10 +486,13 @@ fun startDesktop(context: Context): Boolean {
     )
 }
 
-@Composable fun NativeDeskSetupScreen(onOpenDesktop: () -> Unit) {
+@Composable fun NativeDeskSetupScreen(resumeInstall: Boolean = false, onSetupComplete: () -> Unit) {
     val context = LocalContext.current; val scope = rememberCoroutineScope(); val haptic = LocalHapticFeedback.current; val tokens = if (isSystemInDarkTheme()) DarkTokens else LightTokens
     val prefs = remember { context.getSharedPreferences("nativedesk-preflight", Context.MODE_PRIVATE) }; val rec = remember { recommendations(context) }
-    var answers by rememberSaveable { mutableStateOf(initialAnswers(rec)) }; var step by rememberSaveable { mutableStateOf(-1) }; var editingFromReview by rememberSaveable { mutableStateOf(false) }; var mode by rememberSaveable { mutableStateOf("quiz") }
+    val freeBytes = remember { DesktopPaths.fromFilesDir(context.filesDir).usableSpace() }
+    val storage = remember(freeBytes) { checkStorage(freeBytes) }
+    var answers by rememberSaveable { mutableStateOf(initialAnswers(rec)) }; var step by rememberSaveable { mutableStateOf(-1) }; var editingFromReview by rememberSaveable { mutableStateOf(false) }; var mode by rememberSaveable { mutableStateOf(if (resumeInstall) "run" else "quiz") }
+    var storageError by remember { mutableStateOf("") }
     var progress by remember { mutableStateOf(0f) }; var timeLeft by remember { mutableStateOf(360) }; var consoleLines by remember { mutableStateOf(listOf<ConsoleLine>()) }; val scrollState = rememberScrollState()
     var styles by remember { mutableStateOf(listOf(DesktopStyle(0, "Stock", emptyList()))) }
     var stylesLoading by remember { mutableStateOf(true) }
@@ -444,6 +527,10 @@ fun startDesktop(context: Context): Boolean {
     }
 
     fun startInstallation() {
+        if (!storage.ok) {
+            storageError = storage.message
+            return
+        }
         haptic.performHapticFeedback(HapticFeedbackType.LongPress); val snapshot = answers; val chosenPermissions = buildSet { if (one(snapshot, "storage") == "yes") add("Storage"); if (one(snapshot, "notifications") == "yes") add("Notifications"); if (one(snapshot, "mic") == "yes") add("Microphone"); if (one(snapshot, "camera") == "yes") add("Camera") }
         val permissions = mutableListOf<String>(); if ("Notifications" in chosenPermissions && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) permissions += Manifest.permission.POST_NOTIFICATIONS; if ("Microphone" in chosenPermissions) permissions += Manifest.permission.RECORD_AUDIO; if ("Camera" in chosenPermissions) permissions += Manifest.permission.CAMERA
         if ("Storage" in chosenPermissions) { if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) { permissions += listOf(Manifest.permission.READ_MEDIA_AUDIO, Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO) } else { permissions += Manifest.permission.READ_EXTERNAL_STORAGE; if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.P) permissions += Manifest.permission.WRITE_EXTERNAL_STORAGE } }
@@ -460,25 +547,50 @@ fun startDesktop(context: Context): Boolean {
         scope.launch {
             withFrameNanos { }
             try {
-                val success = withContext(Dispatchers.IO) {
-                    val home = File(context.filesDir, "home")
+                withContext(Dispatchers.IO) {
                     val script = NativeDeskProvisioner.prepareProvisioning(context, generated, extraPackages)
-                    NativeDeskProvisioning.run(context.applicationContext, script, env, home,
-                        { line -> consoleLines = (consoleLines + line).takeLast(500) },
-                        { fraction, _, remaining -> progress = fraction; timeLeft = remaining })
+                    val paths = DesktopPaths.fromFilesDir(context.filesDir)
+                    SetupRequestStore(paths.setupRequestFile).write(SetupRequest(script.absolutePath, env))
+                    NativeDeskSetupService.start(context.applicationContext)
                 }
-                if (success) { mode = "boot" } else { mode = "failed" }; progress = if (success) 1f else progress; timeLeft = 0
-            } catch (e: Exception) { mode = "failed"; consoleLines = consoleLines + ConsoleLine(e.message ?: e.toString(), ConsoleStyle.Error) }
+            } catch (e: Exception) {
+                mode = "failed"
+                consoleLines = consoleLines + ConsoleLine(e.message ?: e.toString(), ConsoleStyle.Error)
+            }
         }
     }
 
-    fun back() { if (mode == "run") return; if (mode == "boot" || mode == "failed") { mode = "quiz"; step = -1; return }; if (editingFromReview) { step = total; editingFromReview = false } else if (step >= 0) step-- }
+    // The foreground service owns setup. Reattach to its snapshot after a
+    // rotation, a return from background or a process restart.
+    LaunchedEffect(mode) {
+        if (mode != "run") return@LaunchedEffect
+        SetupRuntime.snapshot.collect { snapshot ->
+            consoleLines = snapshot.lines
+            progress = snapshot.fraction
+            if (snapshot.message.isNotBlank()) timeLeft = 0
+            when (snapshot.status) {
+                InstallStatus.COMPLETE -> onSetupComplete()
+                InstallStatus.FAILED -> mode = "failed"
+                else -> Unit
+            }
+        }
+    }
+
+    fun back() { if (mode == "run") return; if (mode == "failed") { mode = "quiz"; step = -1; return }; if (editingFromReview) { step = total; editingFromReview = false } else if (step >= 0) step-- }
     fun next() { if (step < total) { step = if (editingFromReview) total else step + 1; editingFromReview = false } else startInstallation() }
     BackHandler(enabled = step >= 0 || editingFromReview) { back() }; LaunchedEffect(step, mode) { scrollState.scrollTo(0) }
 
+    if (storageError.isNotBlank()) {
+        AlertDialog(
+            onDismissRequest = { storageError = "" },
+            title = { Text("More storage needed") },
+            text = { Text(storageError) },
+            confirmButton = { TextButton(onClick = { storageError = "" }) { Text("OK") } },
+        )
+    }
+
     if (mode == "run") { FullScreenInstallation("Installing", consoleLines, progress, tokens, timeLeft, isRunning = true); return }
     if (mode == "failed") { FullScreenInstallation("Installation failed", consoleLines, progress, tokens, 0, timeLeftLabel = "Stopped"); return }
-    if (mode == "boot") { NativeDeskBootScreen(onFinished = onOpenDesktop); return }
 
     val navInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     Box(Modifier.fillMaxSize().background(tokens.bg).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))) {
@@ -488,6 +600,17 @@ fun startDesktop(context: Context): Boolean {
                 .padding(bottom = 88.dp + navInset + 24.dp)
                 .verticalScroll(scrollState),
         ) {
+            Text(
+                if (storage.ok) {
+                    "Storage check: ${formatBytes(storage.freeBytes)} free (${formatBytes(StorageRequirements.SETUP_REQUIRED_BYTES)} required)."
+                } else {
+                    "Storage check failed: ${formatBytes(storage.freeBytes)} free. " +
+                        "At least ${formatBytes(StorageRequirements.SETUP_REQUIRED_BYTES)} is required."
+                },
+                Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 12.dp),
+                style = TextStyle(fontFamily = Poppins, fontSize = 14.sp, lineHeight = 20.sp),
+                color = if (storage.ok) tokens.t2 else Color(0xFFB3261E),
+            )
             AnimatedContent(step, transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(150)) }, label = "setup-step") { current ->
                 Column(Modifier.fillMaxWidth()) {
                     when {
@@ -520,7 +643,7 @@ private fun renderProfile(a: Map<String, List<String>>, styles: List<DesktopStyl
     return buildString {
         val styleNumber = one(a, "style").ifEmpty { "0" }
         val styleName = styles.firstOrNull { it.number.toString() == styleNumber }?.name ?: "Stock"
-        appendLine("PACKAGE_MANAGER=apt"); appendLine("display_number=0"); appendLine("gui_mode=$gui"); appendLine("de_name=$deName"); appendLine("de_startup=${desktopStartup(deName)}"); appendLine("themes_folder=${themeFolder(deName)}"); appendLine("icons_folder=${iconFolder(deName)}"); appendLine("style_answer=$styleNumber"); appendLine("style_name=$styleName"); appendLine("de_on_startup=${if (one(a, "startup") == "never") "n" else "y"}"); appendLine("default_gui_mode=${if (gui == "vnc") "vnc" else "termux_x11"}"); appendLine("enable_hw_acc=$hw"); appendLine("GPU_NAME=${one(a, "gpu").ifEmpty { recommendationsGpu() }}"); appendLine("exp_termux_vulkan_hw_answer=${if (rendering == "manual") one(a, "vulkanDriver").ifEmpty { "skip" } else if (renderer == "zink") "mesa_freedreno" else "skip"}"); appendLine("termux_hw_answer=$renderer"); appendLine("enable_mic=${yn(one(a, "mic"))}"); appendLine("enable_vsouchi=${yn(one(a, "camera"))}"); appendLine("installed_browser=skip"); appendLine("installed_ide=skip"); appendLine("installed_media_player=skip"); appendLine("installed_photo_editor=skip"); appendLine("installed_wine=skip"); appendLine("chosen_shell_name=$shellName"); appendLine("selected_zsh_theme_name=$zshTheme"); appendLine("sel_base_name=${one(a, "font").ifEmpty { "0xProto" }}"); appendLine("terminal_utility_setup_answer=${yn(one(a, "terminalUtils"))}"); appendLine("fm_tools=${yn(one(a, "fmTools"))}"); appendLine("ext_wall_answer=${yn(one(a, "extWall"))}"); appendLine("distro_add_answer=${yn(one(a, "distro"))}")
+        appendLine("PACKAGE_MANAGER=apt"); appendLine("display_number=0"); appendLine("gui_mode=$gui"); appendLine("de_name=$deName"); appendLine("de_startup=${desktopStartup(deName)}"); appendLine("themes_folder=${themeFolder(deName)}"); appendLine("icons_folder=${iconFolder(deName)}"); appendLine("style_answer=$styleNumber"); appendLine("style_name=$styleName"); appendLine("de_on_startup=n"); appendLine("default_gui_mode=${if (gui == "vnc") "vnc" else "termux_x11"}"); appendLine("enable_hw_acc=$hw"); appendLine("GPU_NAME=${one(a, "gpu").ifEmpty { recommendationsGpu() }}"); appendLine("exp_termux_vulkan_hw_answer=${if (rendering == "manual") one(a, "vulkanDriver").ifEmpty { "skip" } else if (renderer == "zink") "mesa_freedreno" else "skip"}"); appendLine("termux_hw_answer=$renderer"); appendLine("enable_mic=${yn(one(a, "mic"))}"); appendLine("enable_vsouchi=${yn(one(a, "camera"))}"); appendLine("installed_browser=skip"); appendLine("installed_ide=skip"); appendLine("installed_media_player=skip"); appendLine("installed_photo_editor=skip"); appendLine("installed_wine=skip"); appendLine("chosen_shell_name=$shellName"); appendLine("selected_zsh_theme_name=$zshTheme"); appendLine("sel_base_name=${one(a, "font").ifEmpty { "0xProto" }}"); appendLine("terminal_utility_setup_answer=${yn(one(a, "terminalUtils"))}"); appendLine("fm_tools=${yn(one(a, "fmTools"))}"); appendLine("ext_wall_answer=${yn(one(a, "extWall"))}"); appendLine("distro_add_answer=${yn(one(a, "distro"))}")
         if (one(a, "distro") == "yes") { appendLine("selected_distro_type=${one(a, "distroType").ifEmpty { "proot" }}"); appendLine("selected_distro=${one(a, "distroName").ifEmpty { "debian" }}"); appendLine("pd_audio_config_answer=${yn(one(a, "pdAudio"))}"); appendLine("pd_useradd_answer=${if (one(a, "accountType") == "root") "n" else "y"}"); appendLine("pd_hw_answer=${one(a, "pdHw").ifEmpty { "virgl" }}"); if (one(a, "accountType") != "root") appendLine("user_name=${safeName(one(a, "userName").ifEmpty { "nativedesk" })}"); if (one(a, "accountType") == "user") appendLine("pass=${one(a, "userPass")}") }
     }
 }
@@ -747,112 +870,64 @@ private fun themeFolder(de: String): String = if (de == "xfce" || de == "mate") 
     }
 }
 
-@Composable private fun NativeDeskHomeScreen(message: String, onOpenDesktop: () -> Unit, onOpenTerminal: () -> Unit, onOpenSettings: () -> Unit) {
+@Composable private fun NativeDeskHomeScreen(
+    message: String,
+    health: DesktopHealthState,
+    storageMessage: String,
+    onOpenDesktop: () -> Unit,
+    onOpenTerminal: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onFixDesktop: () -> Unit,
+    onCopyLog: () -> Unit,
+) {
     val tokens = if (isSystemInDarkTheme()) DarkTokens else LightTokens
+    val dot = when (health.status) {
+        HealthStatus.HEALTHY -> Color(0xFF2E7D32)
+        HealthStatus.DEGRADED, HealthStatus.REPAIRING -> Color(0xFFF9A825)
+        HealthStatus.DOWN, HealthStatus.FAILED -> Color(0xFFC62828)
+    }
     Column(Modifier.fillMaxSize().background(tokens.bg).padding(horizontal = 16.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
         NativeDeskLogo(104.dp)
         Spacer(Modifier.height(28.dp))
         Text("NativeDesk", style = TextStyle(fontFamily = Poppins, fontSize = 34.sp, fontWeight = FontWeight.Medium), color = tokens.text)
         Spacer(Modifier.height(12.dp))
-        Text(message, Modifier.widthIn(max = 416.dp), style = TextStyle(fontFamily = Poppins, fontSize = 15.sp, lineHeight = 22.sp), color = tokens.t2, textAlign = TextAlign.Center)
-        Spacer(Modifier.height(32.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(12.dp).clip(CircleShape).background(dot))
+            Spacer(Modifier.width(8.dp))
+            Text(health.message, Modifier.widthIn(max = 380.dp), style = TextStyle(fontFamily = Poppins, fontSize = 15.sp, lineHeight = 22.sp), color = tokens.t2, textAlign = TextAlign.Center)
+        }
+        Spacer(Modifier.height(8.dp))
+        Text(message, Modifier.widthIn(max = 416.dp), style = TextStyle(fontFamily = Poppins, fontSize = 14.sp, lineHeight = 20.sp), color = tokens.t2, textAlign = TextAlign.Center)
+        if (health.status == HealthStatus.FAILED || health.status == HealthStatus.DEGRADED) {
+            Spacer(Modifier.height(8.dp))
+            Text(health.failingCheckTitle ?: "Desktop needs attention", style = TextStyle(fontFamily = Poppins, fontSize = 14.sp, fontWeight = FontWeight.Medium), color = tokens.text, textAlign = TextAlign.Center)
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Button(onFixDesktop, Modifier.height(48.dp), shape = RoundedCornerShape(24.dp), colors = ButtonDefaults.buttonColors(tokens.card, tokens.text)) { Text("Fix desktop") }
+                Button(onCopyLog, Modifier.height(48.dp), shape = RoundedCornerShape(24.dp), colors = ButtonDefaults.buttonColors(tokens.card, tokens.text)) { Text("Copy log") }
+            }
+        }
+        Spacer(Modifier.height(24.dp))
         Column(Modifier.widthIn(max = 416.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Button(onOpenDesktop, Modifier.fillMaxWidth().height(64.dp), shape = RoundedCornerShape(32.dp), colors = ButtonDefaults.buttonColors(tokens.pri, tokens.onPri)) { Text("Open desktop", style = TextStyle(fontFamily = Poppins, fontSize = 17.sp, fontWeight = FontWeight.Medium)) }
             Button(onOpenTerminal, Modifier.fillMaxWidth().height(64.dp), shape = RoundedCornerShape(32.dp), colors = ButtonDefaults.buttonColors(tokens.card, tokens.text)) { Text("Open terminal", style = TextStyle(fontFamily = Poppins, fontSize = 17.sp, fontWeight = FontWeight.Medium)) }
             Button(onOpenSettings, Modifier.fillMaxWidth().height(64.dp), shape = RoundedCornerShape(32.dp), colors = ButtonDefaults.buttonColors(tokens.card, tokens.text)) { Text("Settings", style = TextStyle(fontFamily = Poppins, fontSize = 17.sp, fontWeight = FontWeight.Medium)) }
         }
-        Spacer(Modifier.height(20.dp))
+        Spacer(Modifier.height(16.dp))
+        Text(storageMessage, style = TextStyle(fontFamily = Poppins, fontSize = 13.sp), color = tokens.t2, textAlign = TextAlign.Center)
+        Spacer(Modifier.height(8.dp))
         Text("Tip: inside the desktop, open Kitty for a terminal.", style = TextStyle(fontFamily = Poppins, fontSize = 14.sp), color = tokens.t2, textAlign = TextAlign.Center)
     }
 }
 
-@Composable fun NativeDeskBootScreen(onFinished: () -> Unit) {
-    val context = LocalContext.current
-    var phase by rememberSaveable { mutableStateOf(0) }
-    val infinite = rememberInfiniteTransition(label = "boot")
-    val pulse by infinite.animateFloat(
-        0.92f,
-        1.08f,
-        infiniteRepeatable(tween(1200, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "pulse",
-    )
-    val rotation by infinite.animateFloat(
-        0f,
-        360f,
-        infiniteRepeatable(tween(1800, easing = LinearEasing)),
-        label = "rotation",
-    )
-    val reduced = remember {
-        Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
-    }
-    LaunchedEffect(Unit) {
-        phase = 0
-        if (reduced) {
-            phase = 3
-            onFinished()
-            return@LaunchedEffect
-        }
-        delay(900)
-        phase = 1
-        delay(1200)
-        phase = 2
-        delay(1200)
-        phase = 3
-        onFinished()
-    }
-    Box(
-        Modifier.fillMaxSize().background(Color.Black),
-        contentAlignment = Alignment.Center,
-    ) {
+@Composable private fun NativeDeskPreparingScreen(message: String) {
+    Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Box(contentAlignment = Alignment.Center) {
-                if (phase in 1..2) {
-                    Box(
-                        Modifier.size(150.dp).rotate(if (phase == 2) rotation else 0f),
-                    ) {
-                        Surface(
-                            Modifier.fillMaxSize().padding(20.dp).scale(pulse),
-                            CircleShape,
-                            Color.Transparent,
-                            border = BorderStroke(
-                                3.dp,
-                                Brush.linearGradient(listOf(Color(0xFF4F93EC), Color(0xFFB8D9FF))),
-                            ),
-                        ) {}
-                    }
-                }
-                NativeDeskLogo(if (phase == 0) 68.dp else 88.dp)
-            }
-            if (phase >= 1) {
-                Spacer(Modifier.height(24.dp))
-                Text(
-                    if (phase >= 2) "Booting NativeDesk…" else "Welcome",
-                    style = TextStyle(
-                        fontFamily = Poppins,
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.Medium,
-                    ),
-                    color = Color.White,
-                )
-                Spacer(Modifier.height(8.dp))
-                if (phase >= 2) {
-                    Box(
-                        Modifier
-                            .width(140.dp)
-                            .height(4.dp)
-                            .clip(RoundedCornerShape(2.dp))
-                            .background(Color(0xFF1A2433)),
-                    ) {
-                        Box(
-                            Modifier
-                                .fillMaxWidth(0.65f)
-                                .height(4.dp)
-                                .clip(RoundedCornerShape(2.dp))
-                                .background(Color(0xFF9ECAFF)),
-                        )
-                    }
-                }
-            }
+            NativeDeskLogo(88.dp)
+            Spacer(Modifier.height(24.dp))
+            Text("Getting your desktop ready…", style = TextStyle(fontFamily = Poppins, fontSize = 17.sp, fontWeight = FontWeight.Medium), color = Color.White)
+            Spacer(Modifier.height(8.dp))
+            Text(message, Modifier.widthIn(max = 360.dp), style = TextStyle(fontFamily = Poppins, fontSize = 14.sp, lineHeight = 20.sp), color = Color(0xFFB8C4D6), textAlign = TextAlign.Center)
         }
     }
 }

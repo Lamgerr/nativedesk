@@ -1,0 +1,77 @@
+package com.termux.app.desktop
+
+import java.io.File
+
+/** NativeDesk uses exactly one X display. */
+const val NATIVEDESK_DISPLAY_NUMBER = 0
+
+/**
+ * All files owned by NativeDesk, rooted at the Termux home and prefix.
+ * Keeping this in one place prevents the app and the shell scripts from
+ * disagreeing about socket, lock or state paths.
+ */
+data class DesktopPaths(val home: File, val prefix: File) {
+    companion object {
+        fun fromFilesDir(filesDir: File): DesktopPaths =
+            DesktopPaths(File(filesDir, "home"), File(filesDir, "usr"))
+    }
+
+    val stateDir: File get() = File(home, ".nativedesk")
+    val stateFile: File get() = File(stateDir, "state.json")
+    val healthFile: File get() = File(stateDir, "health.json")
+    val surfaceFile: File get() = File(stateDir, "surface.json")
+    val installLockFile: File get() = File(stateDir, "install.lock")
+    val setupRequestFile: File get() = File(stateDir, "setup-request.json")
+    val setupLog: File get() = File(stateDir, "setup.log")
+    val desktopLog: File get() = File(stateDir, "desktop.log")
+    val healthLog: File get() = File(stateDir, "health.log")
+    val autostartEnabled: File get() = File(stateDir, "autostart.enabled")
+    val autostartDir: File get() = File(stateDir, "autostart.d")
+    val renderingMode: File get() = File(stateDir, "rendering.mode")
+    val safeModeFile: File get() = File(stateDir, "safe.mode")
+    val setupScript: File get() = File(stateDir, "setup-nativedesk.sh")
+    val profile: File get() = File(stateDir, "nativedesk-minimal.conf")
+    val packages: File get() = File(stateDir, "packages.list")
+    val provisionedMarker: File get() = File(home, ".nativedesk-provisioned")
+
+    val prefixBin: File get() = File(prefix, "bin")
+    val bash: File get() = File(prefixBin, "bash")
+    val apt: File get() = File(prefixBin, "apt")
+    val dpkg: File get() = File(prefixBin, "dpkg")
+    val xServer: File get() = File(prefixBin, "termux-x11")
+    val tx11start: File get() = File(prefixBin, "tx11start")
+    val healthScript: File get() = File(prefixBin, "nativedesk-health.sh")
+
+    val tmpDir: File get() = File(prefix, "tmp")
+    val xSocket: File get() = File(tmpDir, ".X11-unix/X$NATIVEDESK_DISPLAY_NUMBER")
+    val xLock: File get() = File(tmpDir, ".X$NATIVEDESK_DISPLAY_NUMBER-lock")
+    val xPidFile: File get() = File(tmpDir, "nativedesk-x11.pid")
+    val desktopPidFile: File get() = File(tmpDir, "nativedesk-desktop.pid")
+
+    val display: String get() = ":$NATIVEDESK_DISPLAY_NUMBER"
+
+    fun ensureDirectories() {
+        home.mkdirs()
+        stateDir.mkdirs()
+        autostartDir.mkdirs()
+        File(tmpDir, ".X11-unix").mkdirs()
+        prefixBin.mkdirs()
+    }
+
+    /** Home may not exist before bootstrap; its parent is the same filesystem. */
+    fun usableSpace(): Long = when {
+        home.exists() -> home.usableSpace
+        home.parentFile?.exists() == true -> home.parentFile.usableSpace
+        else -> 0L
+    }
+
+    fun environment(extra: Map<String, String> = emptyMap()): Map<String, String> = buildMap {
+        put("HOME", home.absolutePath)
+        put("PREFIX", prefix.absolutePath)
+        put("TMPDIR", tmpDir.absolutePath)
+        put("PATH", "${prefixBin.absolutePath}:/system/bin:/system/xbin")
+        put("DISPLAY", display)
+        put("XDG_RUNTIME_DIR", tmpDir.absolutePath)
+        putAll(extra)
+    }
+}
