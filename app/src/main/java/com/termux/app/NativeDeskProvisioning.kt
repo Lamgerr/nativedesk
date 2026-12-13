@@ -58,65 +58,93 @@ object NativeDeskProvisioning {
         }
 
         fun readerThread(stream: java.io.InputStream, error: Boolean) = Thread {
-            InputStreamReader(stream, Charsets.UTF_8).use { reader ->
-                val rawLine = StringBuilder()
-                fun handleLine(raw: String) {
-                    val line = ansi.replace(raw, "").trim()
-                    if (line.isEmpty()) return
-                    val match = progressMarker.find(line)
-                    if (match != null) {
-                        val current = match.groupValues[1].toIntOrNull() ?: 0
-                        val total = match.groupValues[2].toIntOrNull()?.coerceAtLeast(1) ?: 1
-                        val message = match.groupValues[3]
-                        currentStage.set(current.coerceIn(1, total))
-                        stageCount.set(total)
-                        val fraction = ((current - 1).toFloat() / total).coerceIn(0f, 1f)
-                        emitProgress(fraction, message)
-                        emit(ConsoleLine(message, ConsoleStyle.Primary))
-                    } else {
-                        val percent = packageProgress.find(line)?.groupValues?.get(1)?.toIntOrNull()
-                        val stage = currentStage.get()
-                        val total = stageCount.get().coerceAtLeast(1)
-                        if (percent != null && stage > 0) {
-                            val fraction = ((stage - 1) + percent.coerceIn(0, 100) / 100f) / total
-                            emitProgress(fraction, line.take(500))
-                        }
-                        val style = when {
-                            error -> ConsoleStyle.Error
-                            line.startsWith("[NativeDesk::ERROR]") -> ConsoleStyle.Error
-                            line.startsWith("[NativeDesk]") -> ConsoleStyle.Ok
-                            line.startsWith("$") || line.startsWith("[ND_PROGRESS]") -> ConsoleStyle.Primary
-                            else -> ConsoleStyle.Dim
-                        }
-                        emit(ConsoleLine(line.take(500), style))
-                    }
-                }
+            try {
+                InputStreamReader(stream, Charsets.UTF_8).use { reader ->
+                    val rawLine = StringBuilder()
 
-                val buffer = CharArray(4096)
-                while (true) {
-                    val count = reader.read(buffer)
-                    if (count < 0) break
-                    for (index in 0 until count) {
-                        when (val character = buffer[index]) {
-                            '\n', '\r' -> {
-                                handleLine(rawLine.toString())
-                                rawLine.setLength(0)
+                    fun handleLine(raw: String) {
+                        val line = ansi.replace(raw, "").trim()
+                        if (line.isEmpty()) return
+                        val match = progressMarker.find(line)
+                        if (match != null) {
+                            val current = match.groupValues[1].toIntOrNull() ?: 0
+                            val total = match.groupValues[2].toIntOrNull()?.coerceAtLeast(1) ?: 1
+                            val message = match.groupValues[3]
+                            currentStage.set(current.coerceIn(1, total))
+                            stageCount.set(total)
+                            val fraction = (current.toFloat() / total).coerceIn(0f, 1f)
+                            emitProgress(fraction, message)
+                            emit(ConsoleLine(message, ConsoleStyle.Primary))
+                        } else {
+                            val percent = packageProgress.find(line)?.groupValues?.get(1)?.toIntOrNull()
+                            val stage = currentStage.get()
+                            val total = stageCount.get().coerceAtLeast(1)
+                            if (percent != null && stage > 0) {
+                                val fraction = ((stage - 1) + percent.coerceIn(0, 100) / 100f) / total
+                                emitProgress(fraction, line.take(500))
                             }
-                            else -> if (character != '\u0000' && rawLine.length < 4096) rawLine.append(character)
+                            val style = when {
+                                error -> ConsoleStyle.Error
+                                line.startsWith("[NativeDesk::ERROR]") -> ConsoleStyle.Error
+                                line.startsWith("[NativeDesk]") -> ConsoleStyle.Ok
+                                line.startsWith("$") || line.startsWith("[ND_PROGRESS]") -> ConsoleStyle.Primary
+                                else -> ConsoleStyle.Dim
+                            }
+                            emit(ConsoleLine(line.take(500), style))
                         }
                     }
+
+                    val buffer = CharArray(4096)
+                    while (true) {
+                        val count = reader.read(buffer)
+                        if (count < 0) break
+                        for (index in 0 until count) {
+                            when (val character = buffer[index]) {
+                                '\n', '\r' -> {
+                                    handleLine(rawLine.toString())
+                                    rawLine.setLength(0)
+                                }
+                                else -> if (character != '\u0000' && rawLine.length < 4096) rawLine.append(character)
+                            }
+                        }
+                    }
+                    if (rawLine.isNotEmpty()) handleLine(rawLine.toString())
                 }
-                if (rawLine.isNotEmpty()) handleLine(rawLine.toString())
+            } catch (throwable: Throwable) {
+                // A broken console pipe must never take down the app process.
+                android.util.Log.w("NativeDeskProvisioning", "Console reader stopped", throwable)
             }
         }
 
         val stdout = readerThread(process.inputStream, false).apply { start() }
         val stderr = readerThread(process.errorStream, true).apply { start() }
-        val exitCode = process.waitFor()
-        stdout.join(); stderr.join()
+        val exitCode = try {
+            process.waitFor()
+        } catch (interrupted: InterruptedException) {
+            Thread.currentThread().interrupt()
+            process.destroy()
+            -1
+        }
+
+        // A detached child (for example a package post-install daemon) can keep
+        // the pipe open after the setup shell exits. Closing our read end and
+        // bounding the joins prevents the UI from sitting at the last stage
+        // forever while still letting the desktop process continue.
+        try { process.inputStream.close() } catch (ignored: Throwable) {}
+        try { process.errorStream.close() } catch (ignored: Throwable) {}
+        try { process.outputStream.close() } catch (ignored: Throwable) {}
+        stdout.join(2000)
+        stderr.join(2000)
+        if (stdout.isAlive) stdout.interrupt()
+        if (stderr.isAlive) stderr.interrupt()
+
         val success = exitCode == 0 && File(home, ".nativedesk-provisioned").isFile
-        if (success) emit(ConsoleLine("✓ Desktop ready", ConsoleStyle.Ok))
-        else emit(ConsoleLine("✗ Installation failed with exit code $exitCode", ConsoleStyle.Error))
+        if (success) {
+            emitProgress(1f, "Complete")
+            emit(ConsoleLine("✓ Desktop ready", ConsoleStyle.Ok))
+        } else {
+            emit(ConsoleLine("✗ Installation failed with exit code $exitCode", ConsoleStyle.Error))
+        }
         return success
     }
 }

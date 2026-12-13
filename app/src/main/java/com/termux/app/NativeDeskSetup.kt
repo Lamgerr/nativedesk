@@ -264,6 +264,7 @@ private fun preflightQuestions(answers: Map<String, List<String>>, rec: Recommen
  */
 class NativeDeskSetupActivity : ComponentActivity() {
     private var screen by mutableStateOf("loading")
+    private var desktopOpening = false
     private var homeMessage by mutableStateOf("Your desktop is ready. Open it to use Kitty and your apps inside the display.")
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -290,25 +291,57 @@ class NativeDeskSetupActivity : ComponentActivity() {
             else -> {
                 // Start the X server and desktop while the boot animation runs,
                 // so the display usually has something to show when it opens.
-                startDesktop(applicationContext)
+                try {
+                    startDesktop(applicationContext)
+                } catch (throwable: Throwable) {
+                    android.util.Log.e("NativeDesk", "Could not start the desktop", throwable)
+                }
                 "boot"
             }
         }
     }
 
     fun openDesktop() {
+        if (desktopOpening) return
+        desktopOpening = true
         NativeDeskDeviceBridge.start(applicationContext)
-        if (!startDesktop(applicationContext)) {
-            homeMessage = "The desktop launcher couldn't be started. You can retry, or open a terminal for recovery."
-            screen = "home"
-            return
-        }
-        if (tryOpenDisplay()) {
-            finish()
-        } else {
-            homeMessage = "The desktop display couldn't be opened yet. You can retry, or open a terminal for recovery. Normally you will use the terminal inside the desktop (Kitty)."
-            screen = "home"
-        }
+        Thread {
+            val started = try {
+                startDesktop(applicationContext)
+            } catch (throwable: Throwable) {
+                android.util.Log.e("NativeDesk", "Could not start the desktop", throwable)
+                false
+            }
+            // The X server is ready only when its socket exists. Waiting here
+            // avoids opening a black display when the launcher is still starting
+            // or has failed.
+            val socket = File(File(File(filesDir, "usr"), "tmp/.X11-unix"), "X0")
+            val statusFile = File(File(filesDir, "home"), ".nativedesk/display-status")
+            var ready = false
+            var failure = ""
+            for (attempt in 0 until 150) {
+                val status = try { statusFile.readText().trim() } catch (ignored: Exception) { "" }
+                if (status.startsWith("failed")) { failure = status; break }
+                if (socket.exists()) {
+                    ready = true
+                    if (status.startsWith("running") || status.startsWith("desktop-starting")) break
+                }
+                try { Thread.sleep(100) } catch (ignored: InterruptedException) { Thread.currentThread().interrupt(); break }
+            }
+            runOnUiThread {
+                desktopOpening = false
+                if (started && ready && failure.isEmpty() && tryOpenDisplay()) {
+                    finish()
+                } else {
+                    homeMessage = when {
+                        failure.isNotEmpty() -> "The desktop failed to start ($failure). Open a terminal and run tx11start for details, then retry."
+                        started -> "The X server did not start. Open a terminal and run tx11start to see the error, then retry."
+                        else -> "The desktop launcher couldn't be started. You can retry, or open a terminal for recovery."
+                    }
+                    screen = "home"
+                }
+            }
+        }.start()
     }
 
     /** Opens the single in-app X11 display activity. */
@@ -348,7 +381,12 @@ fun startDesktop(context: Context): Boolean {
     // creating a terminal session or opening TermuxActivity. The launcher is
     // refreshed here so an existing install picks up startup fixes.
     if (!NativeDeskProvisioner.ensureSupportScripts(context)) return false
-    return NativeDeskProvisioner.runTermuxCommand(context, "DISPLAY=:0; export DISPLAY; NATIVEDESK_NO_ACTIVITY=1; export NATIVEDESK_NO_ACTIVITY; if command -v tx11start >/dev/null 2>&1; then tx11start; else echo 'tx11start missing' >&2; exit 1; fi", File(context.filesDir, "home").absolutePath, "NativeDesk desktop", true)
+    return try {
+        NativeDeskProvisioner.runTermuxCommand(context, "DISPLAY=:0; export DISPLAY; NATIVEDESK_NO_ACTIVITY=1; export NATIVEDESK_NO_ACTIVITY; if command -v tx11start >/dev/null 2>&1; then tx11start; else echo 'tx11start missing' >&2; exit 1; fi", File(context.filesDir, "home").absolutePath, "NativeDesk desktop", true)
+    } catch (throwable: Throwable) {
+        android.util.Log.e("NativeDesk", "Desktop start failed", throwable)
+        false
+    }
 }
 
 @Composable fun NativeDeskSetupTheme(content: @Composable () -> Unit) {

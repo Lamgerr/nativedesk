@@ -219,7 +219,7 @@ public final class NativeDeskProvisioner {
                 copyAssetAtomic(appContext, ASSET_DIRECTORY + "/" + name, new File(nativeDeskDirectory, name));
             }
             return true;
-        } catch (IOException exception) {
+        } catch (Exception exception) {
             android.util.Log.e("NativeDesk", "Failed to install support scripts", exception);
             return false;
         }

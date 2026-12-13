@@ -285,7 +285,7 @@ base_packages=(
     zed
     termux-x11
     proot-distro
-    pulseaudio gnome-keyring
+    pulseaudio dbus gnome-keyring
     python pygobject gtk3 libsecret
     fontconfig freetype
     otf-noto-sans-cjk
@@ -539,6 +539,17 @@ chmod +x "$WELCOME_SCRIPT"
 progress "Starting embedded/display X11 + selected desktop"
 if command -v tx11start >/dev/null 2>&1; then
     NATIVEDESK_NO_ACTIVITY=1 nohup tx11start >/dev/null 2>&1 &
+    x11_wait=0
+    while [ "$x11_wait" -lt 150 ]; do
+        [ -S "$TMPDIR/.X11-unix/X0" ] && break
+        x11_wait=$((x11_wait + 1))
+        sleep 0.1
+    done
+    if [ -S "$TMPDIR/.X11-unix/X0" ]; then
+        log "X server is ready on :0."
+    else
+        log "WARNING: the X server did not create its socket; see $HOME/.nativedesk/desktop.log and display-status."
+    fi
 else
     fail "tx11start was not installed."
 fi
