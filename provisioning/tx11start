@@ -82,9 +82,9 @@ on_signal() {
 trap cleanup EXIT
 trap on_signal INT TERM
 
-# Trust a live socket. The old xrdb probe could fail for an unauthenticated
-# server, delete its socket, and then fail to start a replacement while the
-# original server still held the display lock.
+# Trust a live socket. A process probe avoids the old xrdb failure on an
+# unauthenticated server and still detects a stale socket after an upgrade.
+#
 server_alive() {
     [ -S "$X_SOCKET" ] || return 1
     if [ -f "$X_PIDFILE" ]; then
@@ -105,15 +105,13 @@ server_alive() {
         fi
         return 1
     fi
-    if command -v xrdb >/dev/null 2>&1; then
-        i=0
-        while [ "$i" -lt 20 ]; do
-            if xrdb -display "$DISPLAY" -query >/dev/null 2>&1; then
-                return 0
-            fi
-            i=$((i + 1))
-            sleep 0.1
-        done
+    legacy_pid="$(ps -A -o PID,ARGS 2>/dev/null | awk '/com\.termux\.x11\.Loader|termux-x11|Xwayland/ && !/awk/ {print $1; exit}')"
+    if [ -n "$legacy_pid" ] && kill -0 "$legacy_pid" 2>/dev/null; then
+        printf '%s\n' "$legacy_pid" >"$X_PIDFILE"
+        return 0
+    fi
+    # If ps is available and found no server process, the socket is stale.
+    if ps -A -o PID,ARGS >/dev/null 2>&1; then
         return 1
     fi
     return 0
