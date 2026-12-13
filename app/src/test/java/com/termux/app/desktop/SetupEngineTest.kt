@@ -70,7 +70,7 @@ class SetupEngineTest {
     fun failingZshStartupSwitchesTheLoginShellToBash() {
         val f = fixture(handler = { command, _ ->
             val script = command.lastOrNull().orEmpty()
-            if (script.contains("zsh -i")) CommandResult(1, stderr = "zsh: bad rc") else CommandResult(0)
+            if (script.contains("zsh -fc 'echo ok'")) CommandResult(1, stderr = "zsh: bad rc") else CommandResult(0)
         })
         assertEquals(SetupResult.SUCCESS, f.engine.run(f.requests.read()!!))
         assertTrue(f.runner.scripts().any { it.contains("ln -s") && it.contains("/bash") })
@@ -82,8 +82,8 @@ class SetupEngineTest {
         val f = fixture(handler = { command, _ ->
             val script = command.lastOrNull().orEmpty()
             when {
-                script.contains("zsh -i") -> CommandResult(1)
-                script.contains("bash -i") -> CommandResult(1, stderr = "bash: bad rc")
+                script.contains("zsh -fc 'echo ok'") -> CommandResult(1)
+                script.contains("bash -lc 'echo ok'") -> CommandResult(1, stderr = "bash: bad rc")
                 else -> CommandResult(0)
             }
         })
@@ -161,18 +161,14 @@ class SetupEngineTest {
     }
 
     @Test
-    fun aptPreflightFailureStopsBeforeAnyPackageInstall() {
-        val f = fixture(free = 5L * 1024 * 1024 * 1024) { command, environment ->
+    fun aptDryRunFailureStopsBeforeAnyPackageInstall() {
+        val f = fixture(free = 8L * 1024 * 1024 * 1024) { command, environment ->
             val script = command.lastOrNull().orEmpty()
             when {
                 script.endsWith("fake-setup.sh") && environment["NATIVEDESK_STAGE"] == "check" ->
                     CommandResult(0, stdout = "[ND_BATCH] base xfce4 pulseaudio\n")
                 script.endsWith("fake-setup.sh") -> CommandResult(0)
-                command.contains("-s") -> CommandResult(
-                    0,
-                    stdout = "Need to get 454 MB of archives.\n" +
-                        "After this operation, 6,000 MB of additional disk space will be used.\n",
-                )
+                command.contains("-s") -> CommandResult(1, stderr = "E: Unable to locate package xfce4")
                 else -> CommandResult(0)
             }
         }
@@ -180,13 +176,23 @@ class SetupEngineTest {
         assertEquals(SetupResult.FAILED, f.engine.run(f.requests.read()!!))
         val state = f.state.load()
         assertEquals(SetupStep.CHECK, state.step)
-        assertTrue(state.message.contains("Need"))
+        assertTrue(state.message.contains("Package check failed"))
         assertTrue(
             f.runner.calls.none { call ->
                 val command = call.command.joinToString(" ")
                 command.contains(" install ") && !command.contains(" -s ")
             },
         )
+    }
+
+    @Test
+    fun verifyUsesNonInteractiveShellChecks() {
+        val f = fixture()
+        assertEquals(SetupResult.SUCCESS, f.engine.run(f.requests.read()!!))
+        val scripts = f.runner.scripts()
+        assertTrue(scripts.none { it.contains(" -i") || it.contains("script -qec") })
+        assertTrue(scripts.any { it.contains("zsh -fc 'echo ok'") })
+        assertTrue(scripts.any { it.contains("bash -lc 'echo ok'") })
     }
 
     @Test

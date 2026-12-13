@@ -25,10 +25,23 @@ fun sessionCommand(paths: DesktopPaths): String =
 
 /** User-visible log files. */
 object DesktopLog {
+    private val lastLines = mutableMapOf<String, String>()
+
+    @Synchronized
     fun append(file: File, line: String) {
         try {
             file.parentFile?.mkdirs()
-            file.appendText(line + "\n")
+            val key = file.absolutePath
+            var previous = lastLines[key]
+            val kept = mutableListOf<String>()
+            for (part in line.lineSequence()) {
+                if (part == previous) continue
+                kept += part
+                previous = part
+            }
+            if (kept.isEmpty()) return
+            file.appendText(kept.joinToString("\n") + "\n")
+            lastLines[key] = kept.last()
         } catch (_: Throwable) {
         }
     }

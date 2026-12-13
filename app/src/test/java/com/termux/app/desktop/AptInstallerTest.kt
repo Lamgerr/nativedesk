@@ -30,35 +30,33 @@ class AptInstallerTest {
         return Fixture(paths, runner, installer)
     }
 
-    private fun simulationOutput(): CommandResult = CommandResult(
+    private fun dryRunWithoutSizes(): CommandResult = CommandResult(
         0,
-        stdout = "Need to get 454 MB of archives.\n" +
-            "After this operation, 2,244 MB of additional disk space will be used.\n",
+        stdout = "Inst xfce4 (4.20.0)\nConf xfce4 (4.20.0)\n",
     )
 
     @Test
-    fun preflightStopsBeforeDownloadWhenSpaceIsTooLow() {
-        val f = fixture(free = 2L * 1024 * 1024 * 1024) { command ->
-            if (command.contains("-s")) simulationOutput() else CommandResult(0)
-        }
+    fun preflightStopsWithClearMessageWhenFreeSpaceIsBelowFiveGb() {
+        val f = fixture(free = 2L * 1024 * 1024 * 1024) { CommandResult(0) }
 
         val result = f.installer.preflight(listOf(AptBatch("base", listOf("xfce4", "pulseaudio"))))
 
         assertFalse(result.ok)
-        assertTrue(result.message.contains("Need"))
-        assertTrue(result.message.contains("have"))
-        assertTrue(result.diskBytes > 2_000_000_000L)
-        assertTrue(result.downloadBytes > 400_000_000L)
-        assertTrue(f.runner.calls.none { call -> call.command.contains("install") && !call.command.contains("-s") })
+        assertTrue(result.message.contains("Need 5 GB free"))
+        assertTrue(result.message.contains("have 2.0 GB"))
+        assertTrue(f.runner.calls.isEmpty())
     }
 
     @Test
-    fun preflightPassesWithEnoughSpace() {
+    fun preflightContinuesWhenDryRunHasNoSizeLines() {
         val f = fixture(free = 8L * 1024 * 1024 * 1024) { command ->
-            if (command.contains("-s")) simulationOutput() else CommandResult(0)
+            if (command.contains(" -s ")) dryRunWithoutSizes() else CommandResult(0)
         }
 
-        assertTrue(f.installer.preflight(listOf(AptBatch("base", listOf("xfce4")))).ok)
+        val result = f.installer.preflight(listOf(AptBatch("base", listOf("xfce4"))))
+
+        assertTrue(result.ok)
+        assertTrue(result.message.contains("Need 5 GB free"))
     }
 
     @Test
@@ -132,7 +130,8 @@ class AptInstallerTest {
         val result = f.installer.install(listOf(AptBatch("base", listOf("xfce4"))))
 
         assertFalse(result.ok)
-        assertTrue(result.message.contains("E: Sub-process dpkg returned an error code"))
+        assertTrue(result.message.contains("Failing command:"))
+        assertTrue(result.message.contains("exit 100"))
         assertTrue(result.message.contains("term.log"))
         assertTrue(result.message.contains("term-line-40"))
         assertTrue(result.message.contains("term-line-11"))
@@ -142,9 +141,7 @@ class AptInstallerTest {
 
     @Test
     fun cleanRunsAfterEachSuccessfulBatch() {
-        val f = fixture { command ->
-            if (command.contains("-s")) simulationOutput() else CommandResult(0)
-        }
+        val f = fixture { CommandResult(0) }
 
         assertTrue(f.installer.install(listOf(AptBatch("base", listOf("bash")), AptBatch("desktop", listOf("xfce4")))).ok)
         assertEquals(2, f.runner.calls.count { it.command.joinToString(" ").contains("clean") })

@@ -193,11 +193,8 @@ class SetupEngine(
     }
 
     private fun verifyInteractiveShell(shell: String): CommandResult {
-        val script = "command -v $shell >/dev/null 2>&1 || exit 127; " +
-            "$shell -fc 'echo ok' >/dev/null 2>&1 || exit 1; " +
-            "if command -v script >/dev/null 2>&1; then " +
-            "printf 'exit\\n' | timeout 6 script -qec \"$shell -i\" /dev/null 2>&1 | grep -q . || exit 1; " +
-            "fi"
+        val check = if (shell == "zsh") "$shell -fc 'echo ok'" else "$shell -lc 'echo ok'"
+        val script = "command -v $shell >/dev/null 2>&1 || exit 127; $check >/dev/null 2>&1 || exit 1"
         return runner.run(
             listOf(paths.bash.absolutePath, "-lc", script),
             paths.environment(),

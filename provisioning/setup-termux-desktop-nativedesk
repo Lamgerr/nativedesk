@@ -3,7 +3,8 @@
 # Derived from sabamdarif/termux-desktop (GPL-3.0-or-later); see LICENSE.sabamdarif.
 # NativeDesk retains com.termux packaging and $PREFIX. No prompts, extra desktops,
 # optional apps, distro containers, or mid-install questions are used.
-set -euo pipefail
+set -Eeuo pipefail
+trap 'echo "[NativeDesk::ERROR] line $LINENO: $BASH_COMMAND exited $?" >&2' ERR
 
 export HOME="${HOME:-/data/data/com.termux/files/home}"
 export PREFIX="${PREFIX:-/data/data/com.termux/files/usr}"
@@ -120,7 +121,7 @@ pkg_install() {
     [ "$#" -gt 0 ] || return 0
     local status
     if run_quiet "Install packages: $*" \
-        apt-get -y --no-install-recommends -o Dpkg::Options::=--force-confold install "$@"; then
+        apt-get install -y --no-install-recommends "$@"; then
         return 0
     else
         status=$?
@@ -275,17 +276,17 @@ emit_batch() {
 
 if [ "${NATIVEDESK_PLAN_ONLY:-0}" = 1 ]; then
     emit_batch base "${base_packages[@]}"
-    emit_batch desktop "${desktop_packages[@]}"
-    emit_batch extras "${rendering_packages[@]}" "${extras_packages[@]}"
+    emit_batch desktop "${desktop_packages[@]}" "${rendering_packages[@]}"
+    emit_batch extras "${extras_packages[@]}"
     exit 0
 fi
 
 if [ "${NATIVEDESK_SKIP_PACKAGES:-0}" != 1 ]; then
     pkg_install "${base_packages[@]}"
     clean_apt_cache
-    pkg_install "${desktop_packages[@]}"
+    pkg_install "${desktop_packages[@]}" "${rendering_packages[@]}"
     clean_apt_cache
-    pkg_install "${rendering_packages[@]}" "${extras_packages[@]}"
+    pkg_install "${extras_packages[@]}"
     clean_apt_cache
 fi
 
@@ -295,7 +296,11 @@ FONT_DIR="$HOME/.local/share/fonts"
 mkdir -p "$FONT_DIR"
 
 # Small, pinned-style fallbacks for Nerd Font, emoji, symbols, CJK. Failures are non-fatal only if equivalent system fonts exist.
-command -v fc-cache >/dev/null 2>&1 && fc-cache -f "$FONT_DIR" >>"$NATIVEDESK_LOG" 2>&1 || true
+if command -v fc-cache >/dev/null 2>&1; then
+    fc-cache -f "$FONT_DIR" >>"$NATIVEDESK_LOG" 2>&1 || true
+else
+    log "fc-cache is unavailable; skipping font cache refresh."
+fi
 # Kitty and the native terminal share the app-generated theme.
 # NativeDesk Settings desktop app (GTK control panel inside the desktop:
 # Termux settings, audio incl. Bluetooth routing via the Android bridge,
