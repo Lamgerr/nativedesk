@@ -1,6 +1,7 @@
 package com.termux.app;
 
 import android.content.Context;
+import android.content.pm.ApplicationInfo;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -109,6 +110,7 @@ public final class NativeDeskProvisioner {
                 throw new IOException("Cannot create " + prefixBin);
             if (!nativeDeskDirectory.isDirectory() && !nativeDeskDirectory.mkdirs())
                 throw new IOException("Cannot create " + nativeDeskDirectory);
+            writeAppEnv(appContext, nativeDeskDirectory);
 
             for (String name : new String[]{
                 "tx11start", "nativedesk-x11", "nativedesk-session",
@@ -130,6 +132,32 @@ public final class NativeDeskProvisioner {
             android.util.Log.e("NativeDesk", "Failed to install support scripts", exception);
             return false;
         }
+    }
+
+    /**
+     * The native loader is shared by the app and the Termux command. This file
+     * tells it which APK and native library directory belong to this build, so
+     * it never falls back to a stale com.termux.x11 install.
+     */
+    private static void writeAppEnv(Context context, File nativeDeskDirectory) throws IOException {
+        ApplicationInfo info = context.getApplicationInfo();
+        String nativeLibraryDir = info.nativeLibraryDir == null ? "" : info.nativeLibraryDir;
+        String env = "NATIVEDESK_APP_ID='" + shellQuote(com.termux.BuildConfig.APPLICATION_ID) + "'\n"
+            + "NATIVEDESK_APK_PATH='" + shellQuote(info.sourceDir) + "'\n"
+            + "NATIVEDESK_NATIVE_LIB_DIR='" + shellQuote(nativeLibraryDir) + "'\n"
+            + "NATIVEDESK_CLIENT_COMMIT='" + shellQuote(com.termux.x11.BuildConfig.COMMIT) + "'\n";
+        File destination = new File(nativeDeskDirectory, "app.env");
+        File temporary = new File(nativeDeskDirectory, "app.env.tmp");
+        writeFile(temporary, env);
+        if (!temporary.renameTo(destination)) {
+            writeFile(destination, env);
+            //noinspection ResultOfMethodCallIgnored
+            temporary.delete();
+        }
+    }
+
+    private static String shellQuote(String value) {
+        return value == null ? "" : value.replace("'", "'\\''");
     }
 
     /**

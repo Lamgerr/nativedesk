@@ -67,6 +67,7 @@ class DesktopSessionService : Service() {
     @Volatile private var visible = false
     @Volatile private var lastStatus: HealthStatus? = null
     @Volatile private var lowStorageWarned = false
+    @Volatile private var supportReady = false
 
     private val periodicCheck = object : Runnable {
         override fun run() {
@@ -82,8 +83,11 @@ class DesktopSessionService : Service() {
     override fun onCreate() {
         super.onCreate()
         paths = DesktopPaths.fromFilesDir(filesDir)
-        paths.ensureDirectories()
-        NativeDeskProvisioner.ensureSupportScripts(this)
+        worker.execute {
+            paths.ensureDirectories()
+            NativeDeskProvisioner.ensureSupportScripts(this)
+            supportReady = true
+        }
         stateStore = StateStore(paths.stateFile)
         val runner = ProcessCommandRunner()
         val software = SoftwareRenderingStore(paths.renderingMode)
@@ -140,8 +144,9 @@ class DesktopSessionService : Service() {
         if (intent == null) {
             // START_STICKY after a process kill: restore only a desktop the
             // user explicitly opened before. Boot uses ACTION_FULL_CHECK.
-            if (paths.desktopRequested.isFile) {
-                requestEnsure(DesktopRuntime.surfaceMonitor.isAttached(), allowStart = true)
+            worker.execute {
+                if (paths.desktopRequested.isFile)
+                    requestEnsure(DesktopRuntime.surfaceMonitor.isAttached(), allowStart = true)
             }
             return START_STICKY
         }
@@ -173,9 +178,13 @@ class DesktopSessionService : Service() {
             ACTION_FIX -> worker.execute { supervisor.repair(userInitiated = true) }
             ACTION_STOP -> {
                 handler.removeCallbacks(periodicCheck)
-                paths.desktopRequested.delete()
-                stopForeground(true)
-                stopSelf()
+                worker.execute {
+                    paths.desktopRequested.delete()
+                    handler.post {
+                        stopForeground(true)
+                        stopSelf()
+                    }
+                }
             }
         }
         return START_STICKY
@@ -206,6 +215,10 @@ class DesktopSessionService : Service() {
         }
         worker.execute {
             try {
+                if (!supportReady) {
+                    NativeDeskProvisioner.ensureSupportScripts(this)
+                    supportReady = true
+                }
                 if (allowStart) paths.desktopRequested.writeText("1\n")
                 var request = EnsureRequest(requireSurface, allowStart)
                 while (true) {

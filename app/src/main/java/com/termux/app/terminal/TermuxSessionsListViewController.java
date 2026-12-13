@@ -35,7 +35,7 @@ public class TermuxSessionsListViewController extends ArrayAdapter<TermuxSession
     final StyleSpan italicSpan = new StyleSpan(Typeface.ITALIC);
 
     public TermuxSessionsListViewController(TermuxActivity activity, List<TermuxSession> sessionList) {
-        super(activity.getApplicationContext(), R.layout.item_terminal_sessions_list, sessionList);
+        super(activity, R.layout.item_terminal_sessions_list, sessionList);
         this.mActivity = activity;
     }
 

@@ -6,6 +6,7 @@ export HOME="${HOME:-/data/data/com.termux/files/home}"
 export PREFIX="${PREFIX:-/data/data/com.termux/files/usr}"
 export TMPDIR="${TMPDIR:-$PREFIX/tmp}"
 export PATH="$PREFIX/bin:$HOME/.local/bin:$PATH"
+[ -f "$HOME/.nativedesk/app.env" ] && . "$HOME/.nativedesk/app.env"
 export NATIVEDESK_SESSION_ONLY=1
 export NATIVEDESK_NO_ACTIVITY=1
 export NATIVEDESK_LOG="$HOME/.nativedesk/logs/session.log"

@@ -70,6 +70,8 @@ import androidx.drawerlayout.widget.DrawerLayout;
 import androidx.viewpager.widget.ViewPager;
 
 import java.util.Arrays;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * A terminal emulator activity.
@@ -111,6 +113,9 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
      * Termux app shared preferences manager.
      */
     private TermuxAppSharedPreferences mPreferences;
+
+    /** Property and preference reads are disk work; keep them off the UI thread. */
+    private final ExecutorService mIoExecutor = Executors.newSingleThreadExecutor();
 
     /**
      * Termux app SharedProperties loaded from termux.properties
@@ -225,7 +230,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
 
         // Load termux shared preferences
         // This will also fail if TermuxConstants.TERMUX_PACKAGE_NAME does not equal applicationId
-        mPreferences = TermuxAppSharedPreferences.build(this, true);
+        mPreferences = TermuxApplication.getSharedPreferences();
         if (mPreferences == null) {
             // An AlertDialog should have shown to kill the app, so we don't continue running activity code
             mIsInvalidState = true;
@@ -354,6 +359,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
 
     @Override
     public void onDestroy() {
+        mIoExecutor.shutdownNow();
         super.onDestroy();
 
         Logger.logDebug(LOG_TAG, "onDestroy");
@@ -490,10 +496,13 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
 
 
     private void reloadProperties() {
-        mProperties.loadTermuxPropertiesFromDisk();
-
-        if (mTermuxTerminalViewClient != null)
-            mTermuxTerminalViewClient.onReloadProperties();
+        mIoExecutor.execute(() -> {
+            mProperties.loadTermuxPropertiesFromDisk();
+            runOnUiThread(() -> {
+                if (!isFinishing() && !isDestroyed() && mTermuxTerminalViewClient != null)
+                    mTermuxTerminalViewClient.onReloadProperties();
+            });
+        });
     }
 
 

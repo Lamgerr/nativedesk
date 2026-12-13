@@ -174,31 +174,17 @@ static char *queryPackagePath(bool preload, bool *denied) {
 }
 
 /*
- * Path of the installed APK from `pm path`; where it cannot be executed, as under proot on devices that deny reading /system/bin/sh,
- * from PackageManager in app_process with the loader preloaded. app_process is executed directly: termux-exec drops LD_PRELOAD for system executables.
- * The answer is kept as the ~/.cache/termux-x11.apk symlink and asked again once it no longer leads to an APK under /data/app or /mnt/expand.
+ * Path of this application's APK from `pm path`; where it cannot be executed,
+ * as under proot on devices that deny reading /system/bin/sh, from
+ * PackageManager in app_process with the loader preloaded. The answer is not
+ * cached: a cache written before an upgrade can point at the old
+ * com.termux.x11 package and load a different X server.
  */
 static char *packagePath(void) {
-    static const char name[] = "termux-x11.apk";
-    static char cached[PATH_MAX];
-    const char *home = getenv("HOME");
-    char cache[PATH_MAX];
-    snprintf(cache, sizeof(cache), "%s/.cache", home ? home : "");
-    int directory = home && (!mkdir(cache, 0700) || errno == EEXIST) ? open(cache, O_RDONLY | O_DIRECTORY | O_CLOEXEC) : -1;
-    snprintf(cache + strlen(cache), sizeof(cache) - strlen(cache), "/%s", name);
-    if (directory != -1)
-        flock(directory, LOCK_EX);
-
-    char *path = NULL;
     bool denied = false;
-    if (directory != -1 && realpath(cache, cached) && (!strncmp(cached, "/data/app/", 10) || !strncmp(cached, "/mnt/expand/", 12)))
-        path = cached;
-    else if ((path = queryPackagePath(false, &denied)) || (denied && (path = queryPackagePath(true, &denied)))) {
-        unlinkat(directory, name, 0);
-        symlinkat(path, directory, name);
-    }
-    if (directory != -1)
-        close(directory);
+    char *path = queryPackagePath(false, &denied);
+    if (!path && denied)
+        path = queryPackagePath(true, &denied);
     return path;
 }
 
@@ -333,11 +319,59 @@ static bool verify(int fd) {
     return found;
 }
 
-/* Finds and verifies the installed APK, then opens its libXlorie; false if the APK is missing or signed by another key */
+static bool samePath(const char *a, const char *b) {
+    char realA[PATH_MAX], realB[PATH_MAX];
+    if (realpath(a, realA) && realpath(b, realB))
+        return !strcmp(realA, realB);
+    return !strcmp(a, b);
+}
+
+/* Leaves a machine-readable note for the UI; the display must not say "Not connected" for this. */
+static void writeMismatch(const char *reason, const char *clientCommit, const char *serverCommit,
+                          const char *clientApk, const char *serverApk) {
+    const char *home = getenv("HOME");
+    if (!home || !*home)
+        return;
+    char directory[PATH_MAX], path[PATH_MAX];
+    snprintf(directory, sizeof(directory), "%s/.nativedesk", home);
+    mkdir(directory, 0700);
+    snprintf(path, sizeof(path), "%s/display-mismatch", directory);
+    FILE *file = fopen(path, "w");
+    if (!file)
+        return;
+    fprintf(file, "reason=%s\nclient_commit=%s\nserver_commit=%s\nclient_apk=%s\nserver_apk=%s\n",
+            reason, clientCommit ? clientCommit : "", serverCommit ? serverCommit : "",
+            clientApk ? clientApk : "", serverApk ? serverApk : "");
+    fclose(file);
+}
+
+static bool commitMismatch(const char *clientCommit, const char *serverCommit) {
+    return clientCommit && *clientCommit && serverCommit && *serverCommit
+            && strcmp(clientCommit, "NO_COMMIT") && strcmp(serverCommit, "NO_COMMIT")
+            && strcmp(clientCommit, serverCommit);
+}
+
+/* Finds and verifies this application's APK, then opens its libXlorie. */
 static bool openLibrary(char **apk, void **library) {
     *library = NULL;
-    if (!(*apk = packagePath())) {
+    const char *clientCommit = getenv("NATIVEDESK_CLIENT_COMMIT");
+    const char *clientApk = getenv("NATIVEDESK_APK_PATH");
+    if (commitMismatch(clientCommit, COMMIT)) {
+        writeMismatch("commit", clientCommit, COMMIT, clientApk, NULL);
+        fputs("Display component mismatch: the X server comes from another build.\n", stderr);
+        return false;
+    }
+
+    if (clientApk && *clientApk && access(clientApk, R_OK) == 0)
+        *apk = strdup(clientApk);
+    else if (!(*apk = packagePath())) {
         fputs(timedOut ? lookupTimedOut : packageNotInstalled, stderr);
+        return false;
+    }
+
+    if (clientApk && *clientApk && !samePath(*apk, clientApk)) {
+        writeMismatch("apk", clientCommit, COMMIT, clientApk, *apk);
+        fputs("Display component mismatch: the X server APK is not this app's APK.\n", stderr);
         return false;
     }
 
@@ -351,7 +385,10 @@ static bool openLibrary(char **apk, void **library) {
     }
 
     char path[PATH_MAX];
-    snprintf(path, sizeof(path), "%s!/" LIBRARY, *apk);
+    const char *nativeDir = getenv("NATIVEDESK_NATIVE_LIB_DIR");
+    snprintf(path, sizeof(path), "%s/libXlorie.so", nativeDir ? nativeDir : "");
+    if (!nativeDir || !*nativeDir || access(path, R_OK) != 0)
+        snprintf(path, sizeof(path), "%s!/" LIBRARY, *apk);
     *library = dlopen(path, RTLD_NOW | RTLD_LOCAL);
     __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "%s %s of " APPLICATION_ID " application (loader commit " COMMIT ")%s%s",
             *library ? "loaded" : "cannot load", path, *library ? "" : ": ", *library ? "" : dlerror());
@@ -532,7 +569,7 @@ static int startAppProcess(int argc, char **argv, const char *apk) {
     const char *entryPoint = getenv("TERMUX_X11_LOADER_OVERRIDE_CMDENTRYPOINT_CLASS");
     if (entryPoint && !strcmp(entryPoint, PREFERENCE_RECEIVER) && android_get_device_api_level() < 34)
         return amPreferences(argc, argv);
-    char niceName[4096] = "--nice-name=termux-x11 com.termux.x11 ";
+    char niceName[4096] = "--nice-name=termux-x11 " APPLICATION_ID " ";
     for (int i = 1; i < argc; i++) {
         if (i > 1)
             strlcat(niceName, " ", sizeof(niceName));

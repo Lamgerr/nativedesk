@@ -33,6 +33,7 @@ import java.net.URL;
 public class CmdEntryPoint extends ICmdEntryInterface.Stub {
     public static final String ACTION_START = "com.termux.x11.CmdEntryPoint.ACTION_START";
     public static final String EXTRA_DOCUMENT_TAG = "document_tag";
+    public static final String EXTRA_SERVER_COMMIT = "server_commit";
     static final Handler handler;
     public static Context ctx;
     private final Intent intent = createIntent(this);
@@ -81,6 +82,7 @@ public class CmdEntryPoint extends ICmdEntryInterface.Stub {
 
         Intent intent = new Intent(ACTION_START);
         intent.putExtra(null, bundle);
+        intent.putExtra(EXTRA_SERVER_COMMIT, BuildConfig.COMMIT);
         intent.setPackage(BuildConfig.APPLICATION_ID);
 
         if (getuid() == 0 || getuid() == 2000)

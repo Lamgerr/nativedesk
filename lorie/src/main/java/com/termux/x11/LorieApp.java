@@ -137,6 +137,12 @@ public class LorieApp extends Application {
 
         switch (action == null ? "" : action) {
             case ACTION_START: {
+                String serverCommit = intent.getStringExtra(CmdEntryPoint.EXTRA_SERVER_COMMIT);
+                if (serverCommit != null && !BuildConfig.COMMIT.equals(serverCommit)) {
+                    if (activity != null)
+                        activity.showDisplayComponentMismatch(BuildConfig.COMMIT, serverCommit);
+                    break;
+                }
                 Bundle bundle = intent.getBundleExtra(null);
                 IBinder binder = bundle == null ? null : bundle.getBinder(null);
                 if (binder == null || answerProbe(ICmdEntryInterface.Stub.asInterface(binder)))

@@ -801,13 +801,51 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void showStartDesktop() {
-        View text = findViewById(R.id.textView);
-        if (text instanceof android.widget.TextView)
-            ((android.widget.TextView) text).setText(R.string.desktop_not_running);
-        View button = findViewById(R.id.start_desktop_button);
-        if (button != null) {
-            button.setVisibility(View.VISIBLE);
-            button.setOnClickListener(v -> requestDesktopStart());
+        new Thread(() -> {
+            String mismatch = readDisplayMismatch();
+            runOnUiThread(() -> {
+                View text = findViewById(R.id.textView);
+                if (text instanceof android.widget.TextView) {
+                    if (mismatch != null)
+                        ((android.widget.TextView) text).setText(mismatch);
+                    else
+                        ((android.widget.TextView) text).setText(R.string.desktop_not_running);
+                }
+                View button = findViewById(R.id.start_desktop_button);
+                if (button != null) {
+                    button.setVisibility(mismatch == null ? View.VISIBLE : View.GONE);
+                    if (mismatch == null)
+                        button.setOnClickListener(v -> requestDesktopStart());
+                }
+            });
+        }, "display-mismatch").start();
+    }
+
+    void showDisplayComponentMismatch(String clientCommit, String serverCommit) {
+        runOnUiThread(() -> {
+            View text = findViewById(R.id.textView);
+            if (text instanceof android.widget.TextView)
+                ((android.widget.TextView) text).setText(
+                    getString(R.string.display_component_mismatch, clientCommit, serverCommit));
+            View button = findViewById(R.id.start_desktop_button);
+            if (button != null) button.setVisibility(View.GONE);
+        });
+    }
+
+    private String readDisplayMismatch() {
+        java.io.File file = new java.io.File(getFilesDir(), "home/.nativedesk/display-mismatch");
+        if (!file.isFile()) return null;
+        try {
+            String body = new String(java.nio.file.Files.readAllBytes(file.toPath()), java.nio.charset.StandardCharsets.UTF_8);
+            String client = "", server = "";
+            for (String line : body.split("\n")) {
+                if (line.startsWith("client_commit=")) client = line.substring("client_commit=".length());
+                else if (line.startsWith("server_commit=")) server = line.substring("server_commit=".length());
+            }
+            if (client.isEmpty() && server.isEmpty()) return null;
+            return getString(R.string.display_component_mismatch, client, server);
+        } catch (java.io.IOException ignored) {
+            return null;
         }
     }
 
