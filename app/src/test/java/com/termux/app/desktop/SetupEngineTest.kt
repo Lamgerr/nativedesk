@@ -49,8 +49,8 @@ class SetupEngineTest {
         assertTrue(f.paths.provisionedMarker.isFile)
         assertTrue(f.paths.autostartEnabled.isFile)
         assertEquals(SetupStep.FINALIZE, f.state.load().step)
-        val stageCalls = f.runner.environments().count { it["NATIVEDESK_STAGE"] != null }
-        assertEquals("the provisioning script must run once, not once per milestone", 1, stageCalls)
+        val stages = f.runner.environments().mapNotNull { it["NATIVEDESK_STAGE"] }
+        assertEquals("the script runs once to plan packages and once to configure", listOf("check", "configure"), stages)
     }
 
     @Test
@@ -158,6 +158,35 @@ class SetupEngineTest {
         } finally {
             handle.close()
         }
+    }
+
+    @Test
+    fun aptPreflightFailureStopsBeforeAnyPackageInstall() {
+        val f = fixture(free = 5L * 1024 * 1024 * 1024) { command, environment ->
+            val script = command.lastOrNull().orEmpty()
+            when {
+                script.endsWith("fake-setup.sh") && environment["NATIVEDESK_STAGE"] == "check" ->
+                    CommandResult(0, stdout = "[ND_BATCH] base xfce4 pulseaudio\n")
+                script.endsWith("fake-setup.sh") -> CommandResult(0)
+                command.contains("-s") -> CommandResult(
+                    0,
+                    stdout = "Need to get 454 MB of archives.\n" +
+                        "After this operation, 6,000 MB of additional disk space will be used.\n",
+                )
+                else -> CommandResult(0)
+            }
+        }
+
+        assertEquals(SetupResult.FAILED, f.engine.run(f.requests.read()!!))
+        val state = f.state.load()
+        assertEquals(SetupStep.CHECK, state.step)
+        assertTrue(state.message.contains("Need"))
+        assertTrue(
+            f.runner.calls.none { call ->
+                val command = call.command.joinToString(" ")
+                command.contains(" install ") && !command.contains(" -s ")
+            },
+        )
     }
 
     @Test

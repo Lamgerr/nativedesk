@@ -109,9 +109,28 @@ run_optional() {
     fi
 }
 
+apt_term_tail() {
+    local apt_log="$PREFIX/var/log/apt/term.log"
+    [ -f "$apt_log" ] || return 0
+    printf '[NativeDesk] Last 30 lines of %s:\n' "$apt_log" >&2
+    tail -n 30 "$apt_log" >&2 || true
+}
+
 pkg_install() {
-    run_quiet "Install packages: $*" \
-        apt-get -y -o Dpkg::Options::=--force-confold install "$@"
+    [ "$#" -gt 0 ] || return 0
+    local status
+    if run_quiet "Install packages: $*" \
+        apt-get -y --no-install-recommends -o Dpkg::Options::=--force-confold install "$@"; then
+        return 0
+    else
+        status=$?
+        apt_term_tail
+        return "$status"
+    fi
+}
+
+clean_apt_cache() {
+    run_optional "Clean package cache" apt-get clean || true
 }
 
 check_termux() {
@@ -153,8 +172,10 @@ use_grimler_mirror
 run_quiet "Update package indexes" apt-get update
 
 progress "Enabling X11 and TUR package repositories"
-repository_packages=(x11-repo tur-repo)
-pkg_install "${repository_packages[@]}"
+if [ "${NATIVEDESK_SKIP_PACKAGES:-0}" != 1 ]; then
+    repository_packages=(x11-repo tur-repo)
+    pkg_install "${repository_packages[@]}"
+fi
 use_grimler_mirror
 run_quiet "Update package indexes after repositories" apt-get update
 
@@ -169,7 +190,7 @@ base_packages=(
     otf-noto-sans-cjk
     unzip
     util-linux
-    zenity xdg-utils wmctrl
+    xdg-utils wmctrl
     xorg-xrdb xorg-xdpyinfo
 )
 case "$chosen_shell_name" in
@@ -177,55 +198,57 @@ zsh) base_packages+=(zsh) ;;
 bash|bash_with_ble) base_packages+=(bash ble.sh) ;;
 termux_bash) ;;
 esac
-all_packages=("${base_packages[@]}")
+desktop_packages=()
+rendering_packages=()
+extras_packages=()
 
 # --------------------------------------------------------------------------
 progress "Installing selected ${de_name} desktop and rendering backend"
 install_rendering_packages() {
     if [ "$enable_hw_acc" != y ]; then
-        all_packages+=(mesa vulkan-loader-generic)
+        rendering_packages+=(mesa vulkan-loader-generic)
         return
     fi
     case "$exp_termux_vulkan_hw_answer" in
     mesa_freedreno)
         case "$termux_hw_answer" in
-        zink|zink_virgl|zink_with_mesa_zink) all_packages+=(mesa-vulkan-icd-freedreno) ;;
-        *) all_packages+=(mesa-vulkan-icd-freedreno) ;;
+        zink|zink_virgl|zink_with_mesa_zink) rendering_packages+=(mesa-vulkan-icd-freedreno) ;;
+        *) rendering_packages+=(mesa-vulkan-icd-freedreno) ;;
         esac
         ;;
-    freedreno_kgsl) all_packages+=(tur-repo mfac-mesa) ;;
+    freedreno_kgsl) rendering_packages+=(tur-repo mfac-mesa) ;;
     vulkan_wrapper_android|vulkan_wrapper_android_pipetto_crypto) : ;; # Packages are added by sabamdarif release files when selected.
     *) : ;;
     esac
     case "$termux_hw_answer" in
-    zink|zink_virgl|zink_with_mesa_zink) all_packages+=(mesa-zink virglrenderer-mesa-zink vulkan-loader-generic angle-android virglrenderer-android) ;;
-    zink_with_mesa) all_packages+=(mesa virglrenderer vulkan-loader-generic angle-android virglrenderer-android) ;;
-    virgl|virgl_angle|virgl_vulkan) all_packages+=(mesa virglrenderer angle-android virglrenderer-android clvk) ;;
+    zink|zink_virgl|zink_with_mesa_zink) rendering_packages+=(mesa-zink virglrenderer-mesa-zink vulkan-loader-generic angle-android virglrenderer-android) ;;
+    zink_with_mesa) rendering_packages+=(mesa virglrenderer vulkan-loader-generic angle-android virglrenderer-android) ;;
+    virgl|virgl_angle|virgl_vulkan) rendering_packages+=(mesa virglrenderer angle-android virglrenderer-android clvk) ;;
     freedreno_kgsl) : ;;
-    *) all_packages+=(mesa vulkan-loader-generic) ;;
+    *) rendering_packages+=(mesa vulkan-loader-generic) ;;
     esac
 }
 
 install_desktop_packages() {
-    local desktop_packages=()
+    local selected_packages=()
     case "$de_name" in
-    xfce) desktop_packages=(xfce4 xfce4-pulseaudio-plugin xfce4-notifyd-static kvantum) ;;
-    lxqt) desktop_packages=(lxqt openbox gtk3 papirus-icon-theme xorg-xsetroot kvantum gvfs) ;;
-    openbox) desktop_packages=(openbox polybar xorg-xsetroot xorg-xprop lxappearance wmctrl feh rofi bmon xcompmgr gtk3 gedit libxml2-utils kvantum) ;;
-    mate) desktop_packages=(mate mate-calc mate-netbook mate-terminal mate-tweak mate-utils mate-system-monitor mate-applet-brisk-menu mate-media engrampa eom mozo pluma caja-actions caja-extensions kvantum) ;;
-    i3wm) desktop_packages=(i3 rofi mpv polybar xcompmgr feh) ;;
-    dwm) desktop_packages=(dwm) ;;
-    bspwm) desktop_packages=(bspwm lxappearance xorg-xsetroot rofi feh st nemo) ;;
-    wmaker) desktop_packages=(wmaker lxappearance xterm nemo) ;;
-    awesome) desktop_packages=(awesome) ;;
-    fluxbox) desktop_packages=(fluxbox xorg-xsetroot xorg-xprop lxappearance wmctrl feh firefox rofi bmon xcompmgr gtk3 gedit libxml2-utils) ;;
-    icewm) desktop_packages=(icewm xdg-menu) ;;
-    gnome) desktop_packages=(gnome-terminal eog libgtop) ;;
-    cinnamon) desktop_packages=(cinnamon nemo gnome-terminal gnome-screenshot eog) ;;
-    plasma) desktop_packages=(plasma) ;;
+    xfce) selected_packages=(xfce4 xfce4-pulseaudio-plugin xfce4-notifyd-static) ;;
+    lxqt) selected_packages=(lxqt openbox gtk3 papirus-icon-theme xorg-xsetroot gvfs) ;;
+    openbox) selected_packages=(openbox polybar xorg-xsetroot xorg-xprop lxappearance wmctrl feh rofi bmon xcompmgr gtk3 gedit libxml2-utils) ;;
+    mate) selected_packages=(mate mate-calc mate-netbook mate-terminal mate-tweak mate-utils mate-system-monitor mate-applet-brisk-menu mate-media engrampa eom mozo pluma caja-actions caja-extensions) ;;
+    i3wm) selected_packages=(i3 rofi mpv polybar xcompmgr feh) ;;
+    dwm) selected_packages=(dwm) ;;
+    bspwm) selected_packages=(bspwm lxappearance xorg-xsetroot rofi feh st nemo) ;;
+    wmaker) selected_packages=(wmaker lxappearance xterm nemo) ;;
+    awesome) selected_packages=(awesome) ;;
+    fluxbox) selected_packages=(fluxbox xorg-xsetroot xorg-xprop lxappearance wmctrl feh firefox rofi bmon xcompmgr gtk3 gedit libxml2-utils) ;;
+    icewm) selected_packages=(icewm xdg-menu) ;;
+    gnome) selected_packages=(gnome-terminal eog libgtop) ;;
+    cinnamon) selected_packages=(cinnamon nemo gnome-terminal gnome-screenshot eog) ;;
+    plasma) selected_packages=(plasma) ;;
     *) fail "Unsupported desktop environment: $de_name" ;;
     esac
-    all_packages+=("${desktop_packages[@]}")
+    desktop_packages+=("${selected_packages[@]}")
 }
 
 install_desktop_packages
@@ -241,8 +264,30 @@ if [ -s "$NATIVEDESK_PACKAGES_FILE" ]; then
         extra_packages+=("$package")
     done <"$NATIVEDESK_PACKAGES_FILE"
 fi
-all_packages+=("${extra_packages[@]}")
-pkg_install "${all_packages[@]}"
+extras_packages+=("${extra_packages[@]}")
+
+emit_batch() {
+    local name="$1"
+    shift
+    [ "$#" -gt 0 ] || return 0
+    printf '[ND_BATCH] %s %s\n' "$name" "$*"
+}
+
+if [ "${NATIVEDESK_PLAN_ONLY:-0}" = 1 ]; then
+    emit_batch base "${base_packages[@]}"
+    emit_batch desktop "${desktop_packages[@]}"
+    emit_batch extras "${rendering_packages[@]}" "${extras_packages[@]}"
+    exit 0
+fi
+
+if [ "${NATIVEDESK_SKIP_PACKAGES:-0}" != 1 ]; then
+    pkg_install "${base_packages[@]}"
+    clean_apt_cache
+    pkg_install "${desktop_packages[@]}"
+    clean_apt_cache
+    pkg_install "${rendering_packages[@]}" "${extras_packages[@]}"
+    clean_apt_cache
+fi
 
 # --------------------------------------------------------------------------
 progress "Configuring Kitty translucent primary terminal + fonts"
@@ -369,7 +414,11 @@ MARKER="$HOME/.nativedesk-welcome-shown"
 [ -f "$MARKER" ] && exit 0
 export DISPLAY="${DISPLAY:-:0}"
 export PATH="$PREFIX/bin:$HOME/.local/bin:$PATH"
-choice=$(zenity --list --title="Welcome to NativeDesk" --width=520 --height=430 --text="Thank you for trying NativeDesk.\n\nA reproducible native Termux + XFCE desktop is ready.\n\nWhat would you like to do next?" --column="Choose your next step" "Install apps" "Report a bug" "Open documentation" "Open files" "Open terminal" 2>/dev/null || true)
+if command -v zenity >/dev/null 2>&1; then
+    choice=$(zenity --list --title="Welcome to NativeDesk" --width=520 --height=430 --text="Thank you for trying NativeDesk.\n\nA reproducible native Termux + XFCE desktop is ready.\n\nWhat would you like to do next?" --column="Choose your next step" "Install apps" "Report a bug" "Open documentation" "Open files" "Open terminal" 2>/dev/null || true)
+else
+    choice=""
+fi
 touch "$MARKER"
 case "$choice" in
     *"Install apps"*) xfce4-appfinder 2>/dev/null || xdg-open "$HOME" ;;
