@@ -1,6 +1,7 @@
 package com.termux.app.desktop
 
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 
 enum class SetupResult {
     SUCCESS,
@@ -203,14 +204,25 @@ class SetupEngine(
                 "de_on_startup" to "n",
             ),
         )
-        val result = runner.run(
-            listOf(paths.bash.absolutePath, script.absolutePath),
-            environment,
-            paths.home,
+        val command = listOf(paths.bash.absolutePath, script.absolutePath)
+        log("$ ${command.joinToString(" ")}")
+        val streamed = AtomicBoolean(false)
+        val result = runner.runStreaming(
+            command = command,
+            environment = environment,
+            workingDirectory = paths.home,
             timeoutMs = 0L,
+            onLine = { line ->
+                streamed.set(true)
+                log(line)
+            },
         )
-        if (result.stdout.isNotEmpty()) log(result.stdout.trimEnd())
-        if (result.stderr.isNotEmpty()) log(result.stderr.trimEnd())
+        // Fake runners and any runner without streaming support still need
+        // their captured output in the console.
+        if (!streamed.get()) {
+            if (result.stdout.isNotEmpty()) log(result.stdout.trimEnd())
+            if (result.stderr.isNotEmpty()) log(result.stderr.trimEnd())
+        }
         return result
     }
 

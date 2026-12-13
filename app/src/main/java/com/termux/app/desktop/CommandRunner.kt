@@ -24,6 +24,18 @@ interface CommandRunner {
         workingDirectory: File? = null,
         timeoutMs: Long = 5_000L,
     ): CommandResult
+
+    /**
+     * Same as [run], but also reports every output line as it arrives. The
+     * default implementation keeps simple fake runners working in tests.
+     */
+    fun runStreaming(
+        command: List<String>,
+        environment: Map<String, String> = emptyMap(),
+        workingDirectory: File? = null,
+        timeoutMs: Long = 5_000L,
+        onLine: (String) -> Unit,
+    ): CommandResult = run(command, environment, workingDirectory, timeoutMs)
 }
 
 /**
@@ -36,6 +48,22 @@ class ProcessCommandRunner : CommandRunner {
         environment: Map<String, String>,
         workingDirectory: File?,
         timeoutMs: Long,
+    ): CommandResult = execute(command, environment, workingDirectory, timeoutMs, null)
+
+    override fun runStreaming(
+        command: List<String>,
+        environment: Map<String, String>,
+        workingDirectory: File?,
+        timeoutMs: Long,
+        onLine: (String) -> Unit,
+    ): CommandResult = execute(command, environment, workingDirectory, timeoutMs, onLine)
+
+    private fun execute(
+        command: List<String>,
+        environment: Map<String, String>,
+        workingDirectory: File?,
+        timeoutMs: Long,
+        onLine: ((String) -> Unit)?,
     ): CommandResult {
         if (command.isEmpty()) return CommandResult(-1, stderr = "Empty command")
         val builder = ProcessBuilder(command)
@@ -51,10 +79,10 @@ class ProcessCommandRunner : CommandRunner {
         val stdout = StringBuilder()
         val stderr = StringBuilder()
         val outThread = thread(name = "nativedesk-stdout", isDaemon = true) {
-            drain(process.inputStream, stdout)
+            drain(process.inputStream, stdout, onLine)
         }
         val errThread = thread(name = "nativedesk-stderr", isDaemon = true) {
-            drain(process.errorStream, stderr)
+            drain(process.errorStream, stderr, onLine)
         }
 
         val finished = if (timeoutMs <= 0) {
@@ -90,19 +118,37 @@ class ProcessCommandRunner : CommandRunner {
         )
     }
 
-    private fun drain(stream: InputStream, target: StringBuilder) {
+    private fun drain(stream: InputStream, target: StringBuilder, onLine: ((String) -> Unit)?) {
+        val line = StringBuilder()
+        fun flushLine() {
+            if (line.isEmpty()) return
+            val text = line.toString()
+            line.setLength(0)
+            if (onLine != null) {
+                try {
+                    onLine(text)
+                } catch (_: Throwable) {
+                }
+            }
+        }
         try {
             stream.bufferedReader(Charsets.UTF_8).use { reader ->
                 val buffer = CharArray(4096)
                 while (true) {
                     val count = reader.read(buffer)
                     if (count < 0) break
-                    synchronized(target) {
-                        if (target.length < MAX_CAPTURE) target.append(buffer, 0, count)
+                    for (index in 0 until count) {
+                        val character = buffer[index]
+                        synchronized(target) {
+                            if (target.length < MAX_CAPTURE) target.append(character)
+                        }
+                        if (character == '\n' || character == '\r') flushLine() else line.append(character)
                     }
                 }
             }
         } catch (_: Throwable) {
+        } finally {
+            flushLine()
         }
     }
 

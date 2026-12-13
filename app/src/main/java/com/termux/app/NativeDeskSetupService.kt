@@ -76,7 +76,9 @@ class NativeDeskSetupService : Service() {
             freeBytes = { paths.usableSpace() },
             log = { line ->
                 SetupRuntime.line(line, styleFor(line))
-                updateNotification(line)
+                if (line.startsWith("[ND_PROGRESS]") || line.startsWith("setup step")) {
+                    updateNotification(line.take(160))
+                }
             },
             onProgress = { step, fraction, message ->
                 SetupRuntime.progress(step, fraction, message)
