@@ -93,6 +93,17 @@ jobs:
           find app/build/outputs/apk/debug -maxdepth 1 -name '*.apk' -type f -print0 | xargs -0 sha256sum
           test -n "$(find app/build/outputs/apk/debug -maxdepth 1 -name '*.apk' -type f -print -quit)"
 
+      - name: Test release version guard
+        run: python3 -m unittest discover -s tools -p 'test_*.py'
+
+      - name: Verify release APK version matches the tag
+        if: env.RELEASE_TAG != ''
+        run: |
+          apk="$(find app/build/outputs/apk/debug -maxdepth 1 -name '*.apk' -type f -print -quit)"
+          python3 tools/verify_apk_version.py "$apk" \
+            --version-name "$TERMUX_APP_VERSION_NAME" \
+            --aapt2 "$ANDROID_SDK_ROOT/build-tools/36.0.0/aapt2"
+
       - name: Verify JNI registrations match compiled Java
         run: python3 tools/verify-jni-registration.py app/build/outputs/apk/debug/*.apk
 
