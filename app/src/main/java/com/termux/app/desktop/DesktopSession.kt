@@ -57,7 +57,7 @@ class DesktopSession(
 
     fun check(): String? {
         if (!paths.xSocket.exists()) return "The X server is not running."
-        if (!socketCheck(paths.xSocket, 800)) return "The X server does not answer."
+        if (!xAnswers(800)) return "The X server does not answer."
         var pid = readPid(paths.sessionPidFile)
         if (pid == null || !processAlive(pid)) {
             // A dead setsid wrapper can leave the real desktop session running.
@@ -84,6 +84,23 @@ class DesktopSession(
         return result.stdout.trim().toIntOrNull()?.takeIf(processAlive)
     }
 
+    /**
+     * LocalSocket can be blocked by SELinux or namespace rules even when the
+     * X server is healthy. Fall back to the same X protocol probe the health
+     * check uses, otherwise every ensureRunning() would stop a working server.
+     */
+    private fun xAnswers(timeoutMs: Long): Boolean {
+        if (socketCheck(paths.xSocket, timeoutMs)) return true
+        if (!paths.bash.isFile) return false
+        val result = runner.run(
+            listOf(paths.bash.absolutePath, "-lc", "timeout 3 xdpyinfo >/dev/null 2>&1 || timeout 3 xset q >/dev/null 2>&1"),
+            paths.environment(),
+            paths.home,
+            timeoutMs + 1_000,
+        )
+        return result.succeeded
+    }
+
     private suspend fun startLocked(reason: String): DesktopState {
         machine.transition(DesktopPhase.STARTING, "Starting desktop…", software = isSoftware())
         val started = clock()
@@ -91,10 +108,10 @@ class DesktopSession(
         if (!result.succeeded) {
             return machine.transition(DesktopPhase.FAILED, cleanError(result), "session", mapOf("start" to clock() - started), isSoftware(), thermal)
         }
-        if (!socketCheck(paths.xSocket, 8_000)) {
+        if (!xAnswers(8_000)) {
             run("stop", 8_000, "start retry")
             val retry = run("start", 20_000, "start retry")
-            if (!retry.succeeded || !socketCheck(paths.xSocket, 8_000)) {
+            if (!retry.succeeded || !xAnswers(8_000)) {
                 return machine.transition(DesktopPhase.FAILED, "The desktop could not start. Open diagnostics for details.", "display", mapOf("start" to clock() - started), isSoftware(), thermal)
             }
         }
