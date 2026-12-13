@@ -25,6 +25,7 @@ enum class SetupStep(val key: String, val title: String) {
     VALIDATE("validate", "Checking Termux"),
     STORAGE("storage", "Checking storage"),
     CHECK("check", "Refreshing packages"),
+    UPGRADE("upgrade", "Upgrading packages"),
     BASE("base", "Installing base system"),
     DESKTOP("desktop", "Installing desktop"),
     EXTRAS("extras", "Installing apps"),

@@ -60,17 +60,22 @@ class AptInstallerTest {
     }
 
     @Test
-    fun failedBatchRepairsThenRetries() {
+    fun cannotLocateSymbolUpgradesThenRetriesOnce() {
         var installAttempts = 0
         val f = fixture { command ->
             when {
+                command.contains("full-upgrade") -> CommandResult(0)
                 command.contains(" --configure ") -> CommandResult(0)
                 command.contains(" -f install ") -> CommandResult(0)
                 command.contains(" clean") -> CommandResult(0)
                 command.contains(" install ") -> {
                     installAttempts++
                     if (installAttempts == 1) {
-                        CommandResult(100, stderr = "E: Sub-process dpkg returned an error code (1)")
+                        CommandResult(
+                            1,
+                            stderr = "CANNOT LINK EXECUTABLE ffmpeg: cannot locate symbol " +
+                                "_ZNSt6__ndk113__hash_memoryEPKvm referenced by libglslang.so",
+                        )
                     } else {
                         CommandResult(0)
                     }
@@ -79,25 +84,24 @@ class AptInstallerTest {
             }
         }
 
-        val result = f.installer.install(listOf(AptBatch("base", listOf("xfce4"))))
+        val result = f.installer.install(listOf(AptBatch("extras", listOf("ffmpeg", "zen-browser"))))
 
         assertTrue(result.ok)
         assertEquals(2, installAttempts)
         val commands = f.runner.calls.map { it.command.joinToString(" ") }
+        val upgrade = commands.indexOfFirst { it.contains("full-upgrade") }
         val repair = commands.indexOfFirst { it.contains("dpkg") }
-        val fix = commands.indexOfFirst { it.contains("-f install") }
-        val retry = commands.indexOfLast { it.contains("install") }
-        assertTrue(repair >= 0)
-        assertTrue(fix > repair)
-        assertTrue(retry > fix)
+        val retry = commands.indexOfLast { it.contains(" install ") }
+        assertTrue(upgrade >= 0)
+        assertTrue(repair > upgrade)
+        assertTrue(retry > repair)
     }
 
     @Test
-    fun failedRepairPreventsRetry() {
+    fun ordinaryFailureShowsTheRealErrorWithoutUpgradeOrRetry() {
         var installAttempts = 0
         val f = fixture { command ->
             when {
-                command.contains(" --configure ") -> CommandResult(1, stderr = "dpkg: unrecoverable error")
                 command.contains(" install ") -> {
                     installAttempts++
                     CommandResult(100, stderr = "E: Sub-process dpkg returned an error code (1)")
@@ -110,6 +114,30 @@ class AptInstallerTest {
 
         assertFalse(result.ok)
         assertEquals(1, installAttempts)
+        assertTrue(f.runner.calls.none { it.command.joinToString(" ").contains("full-upgrade") })
+        assertTrue("message=${result.message}", result.message.contains("exit 100"))
+    }
+
+    @Test
+    fun failedRepairPreventsRetryAfterLinkerError() {
+        var installAttempts = 0
+        val f = fixture { command ->
+            when {
+                command.contains("full-upgrade") -> CommandResult(0)
+                command.contains(" --configure ") -> CommandResult(1, stderr = "dpkg: unrecoverable error")
+                command.contains(" install ") -> {
+                    installAttempts++
+                    CommandResult(1, stderr = "CANNOT LINK EXECUTABLE ffmpeg: cannot locate symbol _ZNSt6")
+                }
+                else -> CommandResult(0)
+            }
+        }
+
+        val result = f.installer.install(listOf(AptBatch("extras", listOf("ffmpeg"))))
+
+        assertFalse(result.ok)
+        assertEquals(1, installAttempts)
+        assertTrue(f.runner.calls.any { it.command.joinToString(" ").contains("full-upgrade") })
         assertTrue(f.runner.calls.none { it.command.joinToString(" ").contains(" -f install ") })
     }
 
@@ -137,6 +165,23 @@ class AptInstallerTest {
         assertTrue(result.message.contains("term-line-11"))
         assertFalse(result.message.contains("term-line-10"))
         assertFalse(result.message.trim() == "exit 100")
+    }
+
+    @Test
+    fun fullUpgradeFailureIncludesTheCommandAndTermLogTail() {
+        val f = fixture { command ->
+            if (command.contains("full-upgrade")) CommandResult(100, stderr = "E: full upgrade failed") else CommandResult(0)
+        }
+        f.paths.aptTermLog.writeText((1..40).joinToString("\n") { "upgrade-line-$it" } + "\n")
+
+        val result = f.installer.fullUpgrade()
+
+        assertFalse(result.succeeded)
+        assertTrue(result.stderr.contains("Failing command:"))
+        assertTrue(result.stderr.contains("full-upgrade"))
+        assertTrue(result.stderr.contains("upgrade-line-40"))
+        assertTrue(result.stderr.contains("upgrade-line-11"))
+        assertFalse(result.stderr.contains("upgrade-line-10"))
     }
 
     @Test
