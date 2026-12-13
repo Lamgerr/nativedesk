@@ -152,7 +152,12 @@ class DesktopSessionService : Service() {
             var state = session.ensureRunning(allowStart)
             if (allowStart && state.status == DesktopPhase.RUNNING) {
                 var report = supervisor.check(requireSurface = false)
-                if (report.status == HealthStatus.DOWN || report.status == HealthStatus.FAILED) {
+                // Only a real hard failure may trigger an automatic repair.
+                // DEGRADED means optional components (panel, file manager,
+                // audio, keyring, packages) are still coming up; restarting X
+                // for that killed a working desktop a few seconds after it
+                // appeared. FAILED means safe mode: wait for the user.
+                if (DesktopSupervisor.shouldAutoRepair(report.status)) {
                     report = supervisor.repair(report)
                     if (report.status == HealthStatus.HEALTHY || report.status == HealthStatus.DEGRADED)
                         state = session.ensureRunning(allowStart = true)

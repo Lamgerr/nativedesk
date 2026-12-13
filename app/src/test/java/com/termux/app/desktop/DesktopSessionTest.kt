@@ -15,7 +15,10 @@ class DesktopSessionTest {
         val session: DesktopSession,
     )
 
-    private fun fixture(handler: (List<String>, Map<String, String>) -> CommandResult = { _, _ -> CommandResult(0) }): Fixture {
+    private fun fixture(
+        processAlive: (Int) -> Boolean = { true },
+        handler: (List<String>, Map<String, String>) -> CommandResult = { _, _ -> CommandResult(0) },
+    ): Fixture {
         val root = Files.createTempDirectory("nativedesk-session").toFile()
         val paths = DesktopPaths(root, root.resolve("usr"))
         paths.ensureDirectories()
@@ -27,7 +30,7 @@ class DesktopSessionTest {
             runner = runner,
             machine = machine,
             socketCheck = { _, _ -> true },
-            processAlive = { true },
+            processAlive = processAlive,
             clock = { 1_000L },
         )
         return Fixture(paths, runner, machine, session)
@@ -94,6 +97,23 @@ class DesktopSessionTest {
         assertEquals("The desktop session pid is missing.", f.session.check())
         f.paths.sessionPidFile.writeText("not-a-pid")
         assertEquals("The desktop session pid is missing.", f.session.check())
+    }
+
+    @Test
+    fun staleSessionPidIsRecoveredFromTheProcessList() {
+        val f = fixture(
+            handler = { command, _ ->
+                if (command.lastOrNull()?.contains("pgrep -f '[x]fce4-session") == true)
+                    CommandResult(0, stdout = "456\n")
+                else CommandResult(0)
+            },
+            processAlive = { it == 456 },
+        )
+        f.paths.bash.writeText("")
+        f.paths.xSocket.writeText("")
+        f.paths.sessionPidFile.writeText("999\n")
+        assertNull(f.session.check())
+        assertEquals("456", f.paths.sessionPidFile.readText().trim())
     }
 
     @Test

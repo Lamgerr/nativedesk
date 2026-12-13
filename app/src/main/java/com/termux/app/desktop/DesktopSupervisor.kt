@@ -113,20 +113,37 @@ class DesktopSupervisor(
             return@withContext publish(checks, "setup", "Finish setup first.", degraded)
         }
 
+        // dpkg --audit reports packages that need attention but does not mean a
+        // running desktop is unusable. Treating it as a hard failure made the
+        // startup health check restart a perfectly good session.
         val audit = run("dpkg --audit", 5_000)
-        if (!add("packages", audit.succeeded, audit.combined().ifBlank { "dpkg --audit is clean." })) {
-            return@withContext publish(checks, "packages", "Packages need repair.", degraded)
-        }
+        add("packages", audit.succeeded, audit.combined().ifBlank { "dpkg --audit is clean." }, hard = false)
 
         val display = checkDisplay()
         if (!add("display", display.first, display.second)) {
             return@withContext publish(checks, "display", "The display server is not answering.", degraded)
         }
 
-        val sessionCheck = checkSession()
-        if (!add("session", sessionCheck.first, sessionCheck.second)) {
+        // D-Bus and the window manager are required for an interactive desktop.
+        // The panel and file manager are useful but may start after the first
+        // frame, so their absence is degraded, not a reason to restart X.
+        val sessionPid = runCatching { paths.sessionPidFile.readText().trim().toInt() }.getOrNull()
+        if (!add("session", sessionPid != null && processName(sessionPid) != null,
+                if (sessionPid == null) "The session pid is missing." else "The session process is not alive.")) {
             return@withContext publish(checks, "session", "The desktop session is not running.", degraded)
         }
+        val dbus = run("pgrep -f '[d]bus-daemon'", 3_000)
+        if (!add("dbus", dbus.succeeded, if (dbus.succeeded) "D-Bus is running." else "D-Bus is not running.")) {
+            return@withContext publish(checks, "dbus", "The desktop session is not running.", degraded)
+        }
+        val wm = run("pgrep -f '[x]fwm4|[o]penbox'", 3_000)
+        if (!add("window-manager", wm.succeeded, if (wm.succeeded) "Window manager is running." else "Window manager is not running.")) {
+            return@withContext publish(checks, "window-manager", "The desktop session is not running.", degraded)
+        }
+        val panel = run("pgrep -f '[x]fce4-panel|[p]olybar'", 3_000)
+        add("panel", panel.succeeded, if (panel.succeeded) "Panel is running." else "Panel is not running yet.", hard = false)
+        val fileManager = run("pgrep -f '[t]hunar|[n]emo|[c]aja'", 3_000)
+        add("file-manager", fileManager.succeeded, if (fileManager.succeeded) "File manager is running." else "File manager is not running yet.", hard = false)
 
         val audio = run("pactl info", 4_000)
         if (!add("audio", audio.succeeded, audio.combined().ifBlank { "Audio is not answering." }, hard = false)) {
@@ -135,10 +152,14 @@ class DesktopSupervisor(
         val keyring = run("pgrep -f '[g]nome-keyring-daemon'", 3_000)
         add("keyring", keyring.succeeded, if (keyring.succeeded) "Keyring is running." else "Keyring is not running.", hard = false)
 
-        val render = run("timeout 5 glxinfo -B", 6_000)
+        // Do not run glxinfo here. On some drivers it can crash the X server,
+        // which looked like the desktop dying a few seconds after it started.
+        // Surface frames are the real rendering signal; this is only a cheap
+        // protocol liveness probe.
+        val render = run("timeout 5 xset q", 6_000)
         if (!render.succeeded) {
             degraded = true
-            checks += HealthCheck("rendering", false, "Hardware rendering failed; software fallback is available.", hard = false)
+            checks += HealthCheck("rendering", false, "Rendering did not answer; software fallback is available.", hard = false)
         } else {
             checks += HealthCheck("rendering", true, "Rendering responds.", hard = false)
         }
@@ -238,28 +259,28 @@ class DesktopSupervisor(
         if (!paths.xSocket.exists()) return false to "The X socket is missing."
         val probe = run("xdpyinfo >/dev/null 2>&1 || xset q >/dev/null 2>&1", 4_000)
         if (!probe.succeeded) return false to "The X server does not answer."
-        val pid = runCatching { paths.xPidFile.readText().trim().toInt() }.getOrNull()
-            ?: return false to "The X pid file is missing."
-        val name = processName(pid) ?: return false to "The X process is not alive."
+        var pid = runCatching { paths.xPidFile.readText().trim().toInt() }.getOrNull()
+        var name = pid?.let(processName)
+        if (name == null) {
+            // setsid can leave a dead wrapper pid in the file while the real
+            // app_process child owns the socket. Recover the real pid instead
+            // of reporting a healthy display as down.
+            val discovered = discoverXpid()
+            if (discovered != null) {
+                pid = discovered
+                name = processName(discovered)
+                runCatching { paths.xPidFile.writeText("$discovered\n") }
+            }
+        }
+        if (pid == null || name == null) return false to "The X pid file is missing."
         if (!name.contains("app_process") && !name.contains("Xwayland") && !name.contains("nd-x11"))
             return false to "The X pid belongs to another process."
         return true to "The X server answers on :0."
     }
 
-    private fun checkSession(): Pair<Boolean, String> {
-        val pid = runCatching { paths.sessionPidFile.readText().trim().toInt() }.getOrNull()
-            ?: return false to "The session pid is missing."
-        if (processName(pid) == null) return false to "The session process is not alive."
-        val processes = listOf(
-            "dbus" to "pgrep -f '[d]bus-daemon'",
-            "window manager" to "pgrep -f '[x]fwm4|[o]penbox'",
-            "panel" to "pgrep -f '[x]fce4-panel|[p]olybar'",
-            "file manager" to "pgrep -f '[t]hunar|[n]emo|[c]aja'",
-        )
-        for ((label, command) in processes) {
-            if (!run(command, 3_000).succeeded) return false to "$label is not running."
-        }
-        return true to "Session, window manager, panel and file manager are running."
+    private fun discoverXpid(): Int? {
+        val result = run("pgrep -f '[c]om.termux.x11.CmdEntryPoint :0' | head -n 1", 3_000)
+        return result.stdout.trim().toIntOrNull()
     }
 
     private suspend fun restartComponent(failing: String) {
@@ -267,7 +288,8 @@ class DesktopSupervisor(
             "audio" -> run("pulseaudio --start --exit-idle-time=-1", 5_000)
             "keyring" -> run("gnome-keyring-daemon --start --components=secrets", 5_000)
             "rendering" -> useSoftwareRendering()
-            "display", "session", "surface" -> session.restartOnce()
+            "packages" -> repairPackages()
+            "display", "session", "dbus", "window-manager", "surface" -> session.restartOnce()
             else -> Unit
         }
     }
@@ -310,5 +332,10 @@ class DesktopSupervisor(
     private fun run(command: String, timeoutMs: Long): CommandResult {
         val shell = if (paths.bash.isFile) paths.bash.absolutePath else "/system/bin/sh"
         return runner.run(listOf(shell, "-lc", command), paths.environment(), paths.home, timeoutMs)
+    }
+
+    companion object {
+        /** DEGRADED is still usable; only DOWN may trigger an automatic repair. */
+        fun shouldAutoRepair(status: HealthStatus): Boolean = status == HealthStatus.DOWN
     }
 }
