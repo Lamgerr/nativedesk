@@ -104,7 +104,8 @@ class DesktopHealthChecker(
         if (!alive.succeeded) return fail(CheckId.DISPLAY, "The X server pid $pid is not alive", alive)
         val name = shell("ps -p $pid -o comm= 2>/dev/null", 3_000)
         val processName = name.stdout.trim()
-        if (!processName.contains("termux-x11") && !processName.contains("Xwayland") && !processName.contains("Xlorie")) {
+        if (!processName.contains("termux-x11") && !processName.contains("Xwayland") &&
+            !processName.contains("Xlorie") && !processName.contains("Loader")) {
             return fail(CheckId.DISPLAY, "pid $pid is not the X server (${processName.ifEmpty { "unknown" }})", name)
         }
         return CheckResult(CheckId.DISPLAY, CheckStatus.PASS, "X server answers on ${paths.display}")
@@ -148,7 +149,10 @@ class DesktopHealthChecker(
     private fun checkRendering(): CheckResult {
         val glx = shell("command -v glxinfo >/dev/null 2>&1", 3_000)
         if (!glx.succeeded) {
-            return CheckResult(CheckId.RENDERING, CheckStatus.WARN, "glxinfo is unavailable; software rendering will be used")
+            // A missing test tool is not a broken desktop. Treating it as a
+            // warning made the supervisor repair forever on installs without
+            // mesa-utils.
+            return CheckResult(CheckId.RENDERING, CheckStatus.SKIP, "glxinfo is unavailable; render test skipped")
         }
         val render = shell("glxinfo -B 2>&1", 5_000)
         if (!render.succeeded || render.timedOut) {
@@ -156,13 +160,15 @@ class DesktopHealthChecker(
         }
         val text = render.stdout.lowercase()
         val software = text.contains("llvmpipe") || text.contains("softpipe") || text.contains("software")
-        if (softwareRendering() && !software) {
-            return CheckResult(CheckId.RENDERING, CheckStatus.WARN, "Software rendering was requested but the GPU path is active")
+        if (softwareRendering()) {
+            // The user (or the repair ladder) asked for the safe path. A GPU
+            // driver that still works is not a failure.
+            return CheckResult(CheckId.RENDERING, CheckStatus.PASS, "Software rendering is enabled")
         }
-        if (!softwareRendering() && software) {
+        if (software) {
             return CheckResult(CheckId.RENDERING, CheckStatus.WARN, "The GPU path is unavailable; falling back to software rendering")
         }
-        return CheckResult(CheckId.RENDERING, CheckStatus.PASS, if (software) "Software rendering" else "GPU rendering")
+        return CheckResult(CheckId.RENDERING, CheckStatus.PASS, "GPU rendering")
     }
 
     private fun checkSurface(requireSurface: Boolean): CheckResult {

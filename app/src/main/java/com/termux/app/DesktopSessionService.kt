@@ -63,12 +63,14 @@ class DesktopSessionService : Service() {
     private val periodicCheck = object : Runnable {
         override fun run() {
             val setup = stateStore.load()
-            val surfaceVisible = visible || DesktopRuntime.surfaceMonitor.isAttached()
+            // The home screen is visible without a display surface. Only the
+            // X11 activity can satisfy the surface check.
+            val surfaceVisible = DesktopRuntime.surfaceMonitor.isAttached()
             if (setup.isComplete) {
                 supervisor.ensureRunning(surfaceVisible)
                 warnIfStorageLow()
             }
-            handler.postDelayed(this, if (surfaceVisible) VISIBLE_INTERVAL_MS else BACKGROUND_INTERVAL_MS)
+            handler.postDelayed(this, if (visible || surfaceVisible) VISIBLE_INTERVAL_MS else BACKGROUND_INTERVAL_MS)
         }
     }
 
@@ -307,10 +309,12 @@ class DesktopSessionService : Service() {
             start(context, Intent(context, DesktopSessionService::class.java).setAction(ACTION_FIX))
         }
 
+        @JvmStatic
         fun surfaceAttached(context: Context) {
             start(context, Intent(context, DesktopSessionService::class.java).setAction(ACTION_SURFACE_ATTACHED))
         }
 
+        @JvmStatic
         fun surfaceDetached(context: Context) {
             start(context, Intent(context, DesktopSessionService::class.java).setAction(ACTION_SURFACE_DETACHED))
         }

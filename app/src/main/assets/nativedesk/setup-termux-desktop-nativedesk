@@ -63,6 +63,24 @@ progress() {
 log() { printf '[NativeDesk] %s\n' "$*"; }
 fail() { printf '[NativeDesk::ERROR] %s\n' "$*" >&2; exit 1; }
 
+# Old termux-tools chsh versions always prepend $PREFIX/bin/, so passing an
+# absolute path creates $PREFIX/bin//data/.../zsh. Write the symlink directly
+# and only use chsh with a relative name for compatibility.
+set_login_shell() {
+    shell_name="$1"
+    shell_path="$(command -v "$shell_name" 2>/dev/null || true)"
+    case "$shell_path" in
+        /*) ;;
+        *) shell_path="$PREFIX/bin/$shell_name" ;;
+    esac
+    if [ -x "$shell_path" ]; then
+        mkdir -p "$HOME/.termux"
+        rm -f "$HOME/.termux/shell"
+        ln -s "$shell_path" "$HOME/.termux/shell" 2>/dev/null || true
+    fi
+    chsh -s "$shell_name" >/dev/null 2>&1 || true
+}
+
 run_quiet() {
     local label="$1"
     local status
@@ -491,7 +509,7 @@ EOF
             printf 'zinit ice pick"async.zsh" src"pure.zsh"\nzinit light sindresorhus/pure\n' >>"$HOME/.zshrc"
         fi
     fi
-    chsh -s "$(command -v zsh)" 2>/dev/null || chsh -s zsh 2>/dev/null || true
+    set_login_shell zsh
 elif [ "$chosen_shell_name" = bash_with_ble ]; then
     if [ ! -d "$HOME/.local/share/blesh" ]; then
         run_quiet "clone ble.sh" git clone --depth 1 https://github.com/akinomyoga/ble.sh.git "$HOME/.local/share/blesh"
@@ -500,9 +518,9 @@ elif [ "$chosen_shell_name" = bash_with_ble ]; then
     if ! grep -q 'ble.sh' "$HOME/.bashrc" 2>/dev/null; then
         printf '\n# NativeDesk ble.sh\nsource "$HOME/.local/share/blesh/ble.sh" 2>/dev/null || true\n' >>"$HOME/.bashrc"
     fi
-    chsh -s "$(command -v bash)" 2>/dev/null || true
+    set_login_shell bash
 elif [ "$chosen_shell_name" = bash ]; then
-    chsh -s "$(command -v bash)" 2>/dev/null || true
+    set_login_shell bash
 fi
 
 # Minimal XFCE session; no style or wallpaper repository is fetched.

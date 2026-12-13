@@ -28,7 +28,7 @@ if [ -f "$RENDERING_MODE" ] && [ "$(cat "$RENDERING_MODE" 2>/dev/null | tr -d ' 
 fi
 
 export DISPLAY=":$display_number"
-export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-$TMPDIR}"
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-$HOME/.cache/nativedesk-runtime}"
 export XDG_SESSION_TYPE=x11
 export XDG_CURRENT_DESKTOP=XFCE
 export XDG_SESSION_DESKTOP=xfce
@@ -41,7 +41,16 @@ export SDL_VIDEODRIVER=x11
 export NO_AT_BRIDGE=1
 unset WAYLAND_DISPLAY
 export XAUTHORITY="${XAUTHORITY:-$HOME/.Xauthority}"
-mkdir -p "$XDG_RUNTIME_DIR" "$TMPDIR/.X11-unix" "$HOME/.nativedesk" 2>/dev/null || true
+mkdir -p "$XDG_RUNTIME_DIR" "$TMPDIR/.X11-unix" "$HOME/.nativedesk" "$HOME/.ssh/agent" "$HOME/.config/xfce4/desktop" 2>/dev/null || true
+# Safe mode starts only the session, not the user's desktop autostart apps.
+if [ -f "$HOME/.nativedesk/safe.mode" ]; then
+    if [ -d "$HOME/.config/autostart" ] && [ ! -e "$HOME/.config/autostart.nativedesk-safe" ]; then
+        mv "$HOME/.config/autostart" "$HOME/.config/autostart.nativedesk-safe" 2>/dev/null || true
+    fi
+elif [ -d "$HOME/.config/autostart.nativedesk-safe" ] && [ ! -e "$HOME/.config/autostart" ]; then
+    mv "$HOME/.config/autostart.nativedesk-safe" "$HOME/.config/autostart" 2>/dev/null || true
+fi
+chmod 700 "$XDG_RUNTIME_DIR" "$HOME/.ssh/agent" 2>/dev/null || true
 touch "$XAUTHORITY" 2>/dev/null || true
 
 LOG="$HOME/.nativedesk/desktop.log"
@@ -179,13 +188,14 @@ if [ ! -S "$X_SOCKET" ]; then
     printf 'failed x-socket-missing\n' >"$STATUS" 2>/dev/null || true
     exit 1
 fi
+
 # Give the server a moment to finish initialization before the display
 # activity connects to it. Opening the activity on the first appearance of
 # the socket races with X server startup on slower devices.
 sleep 0.5
 printf 'ready %s\n' "$DISPLAY" >"$STATUS" 2>/dev/null || true
 
-if [ "${NATIVEDESK_NO_ACTIVITY:-0}" != 1 ]; then
+if [ "${NATIVEDESK_NO_ACTIVITY:-1}" != 1 ]; then
     # Only the in-app display activity; a standalone Termux:X11 package would
     # create a second display/task.
     am start --user 0 -n com.termux/com.termux.x11.MainActivity >/dev/null 2>&1 || true
@@ -212,24 +222,38 @@ if [ "$termux_hw_answer" = skip ] || [ "$enable_hw_acc" != y ]; then
 fi
 case "$rendering_mode" in
     virgl_angle|virgl|virgl_angle_gl|virgl_gl)
-        export GALLIUM_DRIVER=virpipe
-        export MESA_GL_VERSION_OVERRIDE=4.3COMPAT
-        export MESA_GLES_VERSION_OVERRIDE=3.2
-        export LIBGL_DRI3_DISABLE=1
         if command -v virgl_test_server_android >/dev/null 2>&1; then
+            export GALLIUM_DRIVER=virpipe
+            export MESA_GL_VERSION_OVERRIDE=4.3COMPAT
+            export MESA_GLES_VERSION_OVERRIDE=3.2
+            export LIBGL_DRI3_DISABLE=1
             if [ "$rendering_mode" = virgl_angle ]; then
                 virgl_test_server_android --angle-gl >/dev/null 2>&1 &
             else
                 virgl_test_server_android >/dev/null 2>&1 &
             fi
+        else
+            # The setup profile may request virgl even when the optional
+            # virglrenderer package is absent. Pointing Mesa at virpipe
+            # without a server makes every GL client fail, which looked like
+            # a terminal/X11 rendering crash.
+            echo "virgl_test_server_android is missing; using software rendering"
+            export LIBGL_ALWAYS_SOFTWARE=1
+            export GALLIUM_DRIVER=llvmpipe
         fi
         ;;
     virgl_vulkan|virgl_angle_vulkan)
-        export GALLIUM_DRIVER=virpipe
-        export MESA_GLES_VERSION_OVERRIDE=3.2
-        export MESA_GLSL_VERSION_OVERRIDE=430
-        export LIBGL_DRI3_DISABLE=1
-        command -v virgl_test_server_android >/dev/null 2>&1 && virgl_test_server_android --angle-vulkan >/dev/null 2>&1 &
+        if command -v virgl_test_server_android >/dev/null 2>&1; then
+            export GALLIUM_DRIVER=virpipe
+            export MESA_GLES_VERSION_OVERRIDE=3.2
+            export MESA_GLSL_VERSION_OVERRIDE=430
+            export LIBGL_DRI3_DISABLE=1
+            virgl_test_server_android --angle-vulkan >/dev/null 2>&1 &
+        else
+            echo "virgl_test_server_android is missing; using software rendering"
+            export LIBGL_ALWAYS_SOFTWARE=1
+            export GALLIUM_DRIVER=llvmpipe
+        fi
         ;;
     zink|zink_with_mesa|zink_with_mesa_zink|zink_virgl)
         export GALLIUM_DRIVER=zink
@@ -250,19 +274,48 @@ if [ "$de_startup" = startxfce4 ]; then
     de_startup=xfce4-session
 fi
 
+# Never create a second session on a display that already has one. This is
+# what produced duplicate window managers, panels and desktop managers.
+if pgrep -f "$de_startup" >/dev/null 2>&1; then
+    echo "Desktop session $de_startup is already running"
+    printf 'running %s\n' "$de_startup" >"$STATUS" 2>/dev/null || true
+    exit 0
+fi
+
 if ! command -v "$de_startup" >/dev/null 2>&1; then
     echo "ERROR: desktop command '$de_startup' is not installed"
     printf 'failed desktop-command-missing %s\n' "$de_startup" >"$STATUS" 2>/dev/null || true
     exit 1
 fi
 
-if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
-    if command -v dbus-launch >/dev/null 2>&1; then
-        eval "$(dbus-launch --sh-syntax)"
-    elif command -v dbus-daemon >/dev/null 2>&1; then
+bus_address="${DBUS_SESSION_BUS_ADDRESS:-}"
+bus_path="${bus_address#unix:path=}"
+if [ -z "$bus_address" ] || [ "$bus_path" = "$bus_address" ] || [ ! -S "$bus_path" ]; then
+    # Prefer a deterministic socket so the app's health checks use the same
+    # bus as the desktop session.
+    if command -v dbus-daemon >/dev/null 2>&1; then
         dbus-daemon --session --fork --address="unix:path=$XDG_RUNTIME_DIR/bus" >/dev/null 2>&1 || true
         export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
+    elif command -v dbus-launch >/dev/null 2>&1; then
+        eval "$(dbus-launch --sh-syntax)"
     fi
+fi
+
+# PulseAudio and the keyring belong to the desktop session, not to the
+# Android app process. Start them after the session bus exists.
+if command -v pulseaudio >/dev/null 2>&1; then
+    pulseaudio --start --exit-idle-time=-1 >/dev/null 2>&1 || true
+fi
+if command -v gnome-keyring-daemon >/dev/null 2>&1; then
+    mkdir -p "$XDG_RUNTIME_DIR/keyring" 2>/dev/null || true
+    chmod 700 "$XDG_RUNTIME_DIR/keyring" 2>/dev/null || true
+    eval "$(gnome-keyring-daemon --start --components=secrets 2>/dev/null)" || true
+fi
+
+# Start the file-manager daemon before the session so the health check sees
+# a complete session on its first pass.
+if command -v thunar >/dev/null 2>&1; then
+    thunar --daemon >>"$LOG" 2>&1 &
 fi
 
 echo "Starting desktop: $de_startup"
@@ -275,5 +328,20 @@ fi
 DESKTOP_PID=$!
 printf '%s\n' "$DESKTOP_PID" >"$PIDFILE"
 printf 'running %s pid %s\n' "$de_startup" "$DESKTOP_PID" >"$STATUS" 2>/dev/null || true
+
+# Give the session's panel and file manager a moment to appear. The app's
+# health check must not see a half-started session and start a repair loop.
+if command -v pgrep >/dev/null 2>&1; then
+    i=0
+    while [ "$i" -lt 50 ]; do
+        if pgrep -f 'xfce4-panel|polybar|mate-panel|lxpanel|tint2|plasma' >/dev/null 2>&1 &&
+           pgrep -f 'thunar|nemo|caja|nautilus|pcmanfm' >/dev/null 2>&1; then
+            break
+        fi
+        i=$((i + 1))
+        sleep 0.1
+    done
+fi
+
 wait "$DESKTOP_PID"
 exit $?

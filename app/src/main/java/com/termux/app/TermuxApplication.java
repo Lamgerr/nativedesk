@@ -35,14 +35,23 @@ public class TermuxApplication extends com.termux.x11.LorieApp {
         super.onCreate();
 
         Context context = getApplicationContext();
+        // Repair a login shell link written by old Termux chsh versions before
+        // TermuxActivity can start its terminal.
+        NativeDeskProvisioner.ensureLoginShell(context);
 
         // The single X11 activity only reports its surface lifecycle; the
         // DesktopSessionService owns the X server and session. Register through
         // the bridge so Application startup does not load MainActivity and its
         // native display library.
         SurfaceLifecycleBridge.setListener(new SurfaceLifecycleBridge.Listener() {
-            @Override public void onSurfaceAttached() { DesktopRuntime.INSTANCE.attachSurface(); }
-            @Override public void onSurfaceDetached() { DesktopRuntime.INSTANCE.detachSurface(); }
+            @Override public void onSurfaceAttached() {
+                DesktopRuntime.INSTANCE.attachSurface();
+                DesktopSessionService.surfaceAttached(context);
+            }
+            @Override public void onSurfaceDetached() {
+                DesktopRuntime.INSTANCE.detachSurface();
+                DesktopSessionService.surfaceDetached(context);
+            }
             @Override public void onFrame() { DesktopRuntime.INSTANCE.onFrame(); }
         });
 

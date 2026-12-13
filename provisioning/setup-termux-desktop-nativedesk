@@ -42,13 +42,17 @@ GPU_NAME="${GPU_NAME:-others}"
 exp_termux_vulkan_hw_answer="${exp_termux_vulkan_hw_answer:-skip}"
 termux_hw_answer="${termux_hw_answer:-virgl_angle}"
 de_on_startup="${de_on_startup:-y}"
+# The app owns startup. Never write a shell/session autostart hook while the
+# state machine is installing, even if the generated profile asked for one.
+if [ -n "${NATIVEDESK_STAGE:-}" ]; then
+    de_on_startup=n
+fi
 enable_mic="${enable_mic:-n}"
 enable_vsouchi="${enable_vsouchi:-n}"
 de_name="${de_name:-xfce}"
-PACKAGE_MANAGER=apt
 
 mkdir -p "$NATIVEDESK_ASSET_DIR" "$TMPDIR" "$HOME/.config/kitty" "$HOME/.local/bin"
-: >"$NATIVEDESK_LOG"
+: >>"$NATIVEDESK_LOG"
 
 ND_STAGE=0
 ND_TOTAL=11
@@ -58,6 +62,24 @@ progress() {
 }
 log() { printf '[NativeDesk] %s\n' "$*"; }
 fail() { printf '[NativeDesk::ERROR] %s\n' "$*" >&2; exit 1; }
+
+# Old termux-tools chsh versions always prepend $PREFIX/bin/, so passing an
+# absolute path creates $PREFIX/bin//data/.../zsh. Write the symlink directly
+# and only use chsh with a relative name for compatibility.
+set_login_shell() {
+    shell_name="$1"
+    shell_path="$(command -v "$shell_name" 2>/dev/null || true)"
+    case "$shell_path" in
+        /*) ;;
+        *) shell_path="$PREFIX/bin/$shell_name" ;;
+    esac
+    if [ -x "$shell_path" ]; then
+        mkdir -p "$HOME/.termux"
+        rm -f "$HOME/.termux/shell"
+        ln -s "$shell_path" "$HOME/.termux/shell" 2>/dev/null || true
+    fi
+    chsh -s "$shell_name" >/dev/null 2>&1 || true
+}
 
 run_quiet() {
     local label="$1"
@@ -487,7 +509,7 @@ EOF
             printf 'zinit ice pick"async.zsh" src"pure.zsh"\nzinit light sindresorhus/pure\n' >>"$HOME/.zshrc"
         fi
     fi
-    chsh -s "$(command -v zsh)" 2>/dev/null || chsh -s zsh 2>/dev/null || true
+    set_login_shell zsh
 elif [ "$chosen_shell_name" = bash_with_ble ]; then
     if [ ! -d "$HOME/.local/share/blesh" ]; then
         run_quiet "clone ble.sh" git clone --depth 1 https://github.com/akinomyoga/ble.sh.git "$HOME/.local/share/blesh"
@@ -496,9 +518,9 @@ elif [ "$chosen_shell_name" = bash_with_ble ]; then
     if ! grep -q 'ble.sh' "$HOME/.bashrc" 2>/dev/null; then
         printf '\n# NativeDesk ble.sh\nsource "$HOME/.local/share/blesh/ble.sh" 2>/dev/null || true\n' >>"$HOME/.bashrc"
     fi
-    chsh -s "$(command -v bash)" 2>/dev/null || true
+    set_login_shell bash
 elif [ "$chosen_shell_name" = bash ]; then
-    chsh -s "$(command -v bash)" 2>/dev/null || true
+    set_login_shell bash
 fi
 
 # Minimal XFCE session; no style or wallpaper repository is fetched.
@@ -536,36 +558,8 @@ EOF
 chmod +x "$WELCOME_SCRIPT"
 
 # --------------------------------------------------------------------------
-progress "Starting embedded/display X11 + selected desktop"
-if command -v tx11start >/dev/null 2>&1; then
-    NATIVEDESK_NO_ACTIVITY=1 nohup tx11start >/dev/null 2>&1 &
-    x11_wait=0
-    while [ "$x11_wait" -lt 150 ]; do
-        [ -S "$TMPDIR/.X11-unix/X0" ] && break
-        x11_wait=$((x11_wait + 1))
-        sleep 0.1
-    done
-    if [ -S "$TMPDIR/.X11-unix/X0" ]; then
-        log "X server is ready on :0."
-    else
-        log "WARNING: the X server did not create its socket; see $HOME/.nativedesk/desktop.log and display-status."
-    fi
-else
-    fail "tx11start was not installed."
-fi
-
-if [ "$de_name" = xfce ] && command -v xfconf-query >/dev/null 2>&1; then
-    sleep 2
-    xfconf-query -c xfwm4 -p /general/use_compositing -n -t bool -s true >/dev/null 2>&1 || \
-        xfconf-query -c xfwm4 -p /general/use_compositing -s true >/dev/null 2>&1 || true
-fi
-
-# Centered first-boot welcome, only on first successful desktop launch.
-if [ ! -f "$HOME/.nativedesk-welcome-shown" ] && [ -x "$WELCOME_SCRIPT" ]; then
-    (sleep 4; DISPLAY="${DISPLAY:-:0}" "$WELCOME_SCRIPT" >/dev/null 2>&1) &
-fi
-
-# --------------------------------------------------------------------------
+# DesktopSupervisor starts X and the session only after state.json is complete.
+# Setup never launches a display or a desktop component.
 progress "Verifying session"
 command -v kitty >/dev/null 2>&1 || fail "Kitty missing after installation."
 command -v zed >/dev/null 2>&1 || fail "Zed missing after installation."

@@ -25,7 +25,8 @@ class RepairLadderTest {
         assertTrue(scripts.any { it.contains("pkill -f 'termux-x11") })
         assertTrue(scripts.any { it.contains("rm -f") })
         assertTrue(scripts.any { it.contains("tx11start") })
-        assertFalse(scripts.any { it.contains("xfce4-session") })
+        // Restarting X must also clear its old session children.
+        assertTrue(scripts.any { it.contains("xfce4-session") })
     }
 
     @Test
