@@ -1,13 +1,15 @@
 #!/data/data/com.termux/files/usr/bin/sh
 # Force a Termux package mirror without the termux-change-repo TUI.
-# Usage: nativedesk-mirror [grimler.se|packages-cf.termux.dev] [--no-update] [--quiet]
+# Usage: nativedesk-mirror [grimler.se|packages-cf.termux.dev] [--no-update] [--no-upgrade] [--quiet]
 set -u
 
 PREFIX="${PREFIX:-/data/data/com.termux/files/usr}"
 export TERMUX_PKG_NO_MIRROR_SELECT=1
+export DEBIAN_FRONTEND=noninteractive
 
 mirror=grimler
 update=1
+upgrade=1
 quiet=0
 for arg in "$@"; do
     case "$arg" in
@@ -15,15 +17,17 @@ for arg in "$@"; do
         packages-cf|packages-cf.termux.dev) mirror=packages-cf ;;
         --no-update|-n) update=0 ;;
         --update|-u) update=1 ;;
+        --no-upgrade) upgrade=0 ;;
+        --upgrade) upgrade=1 ;;
         --quiet|-q) quiet=1 ;;
         -h|--help)
-            echo "Usage: nativedesk-mirror [grimler.se|packages-cf.termux.dev] [--no-update] [--quiet]"
-            echo "  Default: grimler.se, then apt-get update."
+            echo "Usage: nativedesk-mirror [grimler.se|packages-cf.termux.dev] [--no-update] [--no-upgrade] [--quiet]"
+            echo "  Default: grimler.se, apt-get update, then a dist-upgrade to repair broken libraries."
             exit 0
             ;;
         *)
             echo "Unknown argument: $arg" >&2
-            echo "Usage: nativedesk-mirror [grimler.se|packages-cf.termux.dev] [--no-update] [--quiet]" >&2
+            echo "Usage: nativedesk-mirror [grimler.se|packages-cf.termux.dev] [--no-update] [--no-upgrade] [--quiet]" >&2
             exit 2
             ;;
     esac
@@ -94,4 +98,12 @@ if [ "$update" = 1 ]; then
         pkg update || { echo "Mirror is set, but pkg update failed. Check your connection." >&2; exit 1; }
     fi
     say "Package indexes updated."
+    if [ "$upgrade" = 1 ]; then
+        say "Repairing and upgrading installed packages..."
+        apt-get -o Dpkg::Options::=--force-confold dist-upgrade -y || {
+            echo "Mirror is set, but the package upgrade failed. Check your connection." >&2
+            exit 1
+        }
+        say "Installed packages are up to date."
+    fi
 fi

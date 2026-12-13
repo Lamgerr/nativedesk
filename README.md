@@ -157,7 +157,13 @@ The extra-keys bar provides Esc/Ctrl/Alt/arrows, keyboard toggle, zoom, preferen
 
 ### Force grimler.se without the TUI
 
-`termux-change-repo` is interactive only. To pin grimler.se, update the indexes and repair a `curl`/`libngtcp2` mismatch in one non-interactive command:
+`termux-change-repo` is interactive only. Once NativeDesk has installed its helper, one command pins grimler.se, updates the indexes, and repairs a `curl`/`libngtcp2` mismatch:
+
+```bash
+nativedesk-mirror grimler.se
+```
+
+If the helper is not installed yet, the equivalent one-liner is:
 
 ```bash
 ln -sfn "$PREFIX/etc/termux/mirrors/europe/grimler.se" "$PREFIX/etc/termux/chosen_mirrors" && sed -i -E 's#https?://[^[:space:]]*/termux-(main|x11|root)#https://grimler.se/termux/termux-\1#g' "$PREFIX/etc/apt/sources.list" "$PREFIX"/etc/apt/sources.list.d/*.list "$PREFIX"/etc/apt/sources.list.d/*.sources 2>/dev/null; apt-get update && apt-get -o Dpkg::Options::=--force-confold dist-upgrade -y
