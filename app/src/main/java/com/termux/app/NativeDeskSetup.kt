@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.widget.Toast
+import com.termux.BuildConfig
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -430,7 +431,7 @@ class NativeDeskSetupActivity : ComponentActivity() {
 
     /** Opens the single in-app X11 display activity in the launcher task. */
     private fun tryOpenDisplay(): Boolean {
-        val component = ComponentName(packageName, "com.termux.x11.MainActivity")
+        val component = ComponentName(BuildConfig.APPLICATION_ID, "com.termux.x11.MainActivity")
         return try {
             packageManager.getActivityInfo(component, 0)
             startActivity(
@@ -667,7 +668,31 @@ private fun renderPackages(a: Map<String, List<String>>): String {
 private fun desktopStartup(de: String): String = when (de) { "xfce" -> "xfce4-session"; "lxqt" -> "startlxqt"; "openbox" -> "openbox-session"; "mate" -> "mate-session"; "gnome" -> "gnome-session"; "cinnamon" -> "cinnamon-session"; "plasma" -> "startplasma-x11"; "i3wm" -> "i3"; "dwm" -> "dwm"; "bspwm" -> "bspwm"; "awesome" -> "awesome"; "fluxbox" -> "fluxbox"; "icewm" -> "icewm-session"; "wmaker" -> "wmaker"; else -> "xfce4-session" }
 private fun themeFolder(de: String): String = if (de == "xfce" || de == "mate") "\$HOME/.themes" else "\$PREFIX/share/themes"; private fun iconFolder(de: String): String = if (de == "xfce" || de == "mate") "\$HOME/.icons" else "\$PREFIX/share/icons"
 
-@Composable private fun Intro(tokens: NativeDeskTokens) { Column(Modifier.fillMaxWidth().fillMaxSize().padding(horizontal = 8.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) { NativeDeskLogo(104.dp); Spacer(Modifier.height(28.dp)); Text("NativeDesk", style = TextStyle(fontFamily = Poppins, fontSize = 44.sp, fontWeight = FontWeight.Medium), color = tokens.text) } }
+@Composable private fun Intro(tokens: NativeDeskTokens) {
+    Column(
+        Modifier.fillMaxWidth().fillMaxSize().padding(horizontal = 24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        NativeDeskLogo(104.dp)
+        Spacer(Modifier.height(28.dp))
+        Text("NativeDesk", style = TextStyle(fontFamily = Poppins, fontSize = 44.sp, fontWeight = FontWeight.Medium), color = tokens.text)
+        Spacer(Modifier.height(24.dp))
+        Text(
+            "Before you start",
+            style = TextStyle(fontFamily = Poppins, fontSize = 17.sp, fontWeight = FontWeight.Medium),
+            color = tokens.text,
+        )
+        Spacer(Modifier.height(10.dp))
+        Text(
+            "• At least 5 GB of free storage\n" +
+                "• A stable network connection\n" +
+                "• Setup continues if you leave the app",
+            style = TextStyle(fontFamily = Poppins, fontSize = 14.sp, lineHeight = 22.sp),
+            color = tokens.t2,
+        )
+    }
+}
 
 @Composable private fun QuestionScreen(
     question: Question,
@@ -892,21 +917,33 @@ private fun themeFolder(de: String): String = if (de == "xfce" || de == "mate") 
         HealthStatus.DEGRADED, HealthStatus.REPAIRING -> Color(0xFFF9A825)
         HealthStatus.DOWN, HealthStatus.FAILED -> Color(0xFFC62828)
     }
+    var showHealthDetails by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().background(tokens.bg).padding(horizontal = 16.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
         NativeDeskLogo(104.dp)
         Spacer(Modifier.height(28.dp))
         Text("NativeDesk", style = TextStyle(fontFamily = Poppins, fontSize = 34.sp, fontWeight = FontWeight.Medium), color = tokens.text)
         Spacer(Modifier.height(12.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier.clickable { showHealthDetails = !showHealthDetails },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Box(Modifier.size(12.dp).clip(CircleShape).background(dot))
             Spacer(Modifier.width(8.dp))
             Text(health.message, Modifier.widthIn(max = 380.dp), style = TextStyle(fontFamily = Poppins, fontSize = 15.sp, lineHeight = 22.sp), color = tokens.t2, textAlign = TextAlign.Center)
         }
         Spacer(Modifier.height(8.dp))
         Text(message, Modifier.widthIn(max = 416.dp), style = TextStyle(fontFamily = Poppins, fontSize = 14.sp, lineHeight = 20.sp), color = tokens.t2, textAlign = TextAlign.Center)
-        if (health.status == HealthStatus.FAILED || health.status == HealthStatus.DEGRADED) {
+        if (showHealthDetails || health.status == HealthStatus.FAILED || health.status == HealthStatus.DEGRADED) {
             Spacer(Modifier.height(8.dp))
-            Text(health.failingCheckTitle ?: "Desktop needs attention", style = TextStyle(fontFamily = Poppins, fontSize = 14.sp, fontWeight = FontWeight.Medium), color = tokens.text, textAlign = TextAlign.Center)
+            Text(
+                health.failingCheckTitle
+                    ?: if (health.status == HealthStatus.HEALTHY) "Desktop is healthy" else "Desktop needs attention",
+                style = TextStyle(fontFamily = Poppins, fontSize = 14.sp, fontWeight = FontWeight.Medium),
+                color = tokens.text,
+                textAlign = TextAlign.Center,
+            )
+        }
+        if (health.status == HealthStatus.FAILED || health.status == HealthStatus.DEGRADED) {
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Button(onFixDesktop, Modifier.height(48.dp), shape = RoundedCornerShape(24.dp), colors = ButtonDefaults.buttonColors(tokens.card, tokens.text)) { Text("Fix desktop") }

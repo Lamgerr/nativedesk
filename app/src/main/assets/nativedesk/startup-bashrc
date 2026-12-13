@@ -1,0 +1,4 @@
+# NativeDesk shell startup. Keep this file free of downloads and installs.
+if [ -r "$HOME/.local/share/blesh/ble.sh" ]; then
+    source "$HOME/.local/share/blesh/ble.sh"
+fi

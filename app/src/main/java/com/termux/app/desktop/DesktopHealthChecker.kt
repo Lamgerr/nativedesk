@@ -11,6 +11,7 @@ class DesktopHealthChecker(
     private val runner: CommandRunner,
     private val stateStore: StateStore,
     private val surfaceMonitor: SurfaceMonitor,
+    private val displayProbe: DisplayProbe = UnixDisplayProbe(paths.xSocket.absolutePath),
     private val clock: () -> Long = System::currentTimeMillis,
     private val freeBytes: () -> Long = { paths.usableSpace() },
     private val softwareRendering: () -> Boolean = { false },
@@ -91,12 +92,9 @@ class DesktopHealthChecker(
     private fun checkDisplay(): CheckResult {
         if (!paths.xSocket.exists()) return fail(CheckId.DISPLAY, "X0 socket is missing", null)
 
-        val answers = shell(
-            "xdpyinfo -display ${paths.display} >/dev/null 2>&1 || " +
-                "xset -display ${paths.display} q >/dev/null 2>&1",
-            4_000,
-        )
-        if (!answers.succeeded) return fail(CheckId.DISPLAY, "The X server does not answer on ${paths.display}", answers)
+        if (!displayProbe.canConnect(4_000)) {
+            return fail(CheckId.DISPLAY, "The X server does not answer on ${paths.display}", null)
+        }
 
         val pid = readPid(paths.xPidFile)
         if (pid == null) return fail(CheckId.DISPLAY, "The X server pidfile is missing", null)

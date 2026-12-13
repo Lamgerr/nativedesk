@@ -11,7 +11,10 @@ import android.content.IntentFilter;
 import android.content.ServiceConnection;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Handler;
 import android.os.IBinder;
+import android.os.Looper;
+import android.os.SystemClock;
 import android.view.ContextMenu;
 import android.view.ContextMenu.ContextMenuInfo;
 import android.view.Gravity;
@@ -41,6 +44,7 @@ import com.termux.shared.termux.TermuxConstants;
 import com.termux.shared.termux.TermuxConstants.TERMUX_APP.TERMUX_ACTIVITY;
 import com.termux.app.activities.HelpActivity;
 import com.termux.app.activities.SettingsActivity;
+import com.termux.app.desktop.ShellStartupWatchdog;
 import com.termux.shared.termux.crash.TermuxCrashUtils;
 import com.termux.shared.termux.settings.preferences.TermuxAppSharedPreferences;
 import com.termux.app.terminal.TermuxSessionsListViewController;
@@ -147,6 +151,10 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
      * The last toast shown, used cancel current toast before showing new in {@link #showToast(String, boolean)}.
      */
     Toast mLastToast;
+
+    private final Handler mShellWatchdogHandler = new Handler(Looper.getMainLooper());
+    private ShellStartupWatchdog mShellStartupWatchdog;
+    private Runnable mShellWatchdogCheck;
 
     /**
      * If between onResume() and onStop(). Note that only one session is in the foreground of the terminal view at the
@@ -349,6 +357,8 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         super.onDestroy();
 
         Logger.logDebug(LOG_TAG, "onDestroy");
+        if (mShellWatchdogCheck != null) mShellWatchdogHandler.removeCallbacks(mShellWatchdogCheck);
+        if (mShellStartupWatchdog != null) mShellStartupWatchdog.cancel();
 
         if (mIsInvalidState) return;
 
@@ -427,6 +437,43 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
 
         // Update the {@link TerminalSession} and {@link TerminalEmulator} clients.
         mTermuxService.setTermuxTerminalSessionClient(mTermuxTerminalSessionActivityClient);
+    }
+
+    /** Watches a newly created interactive shell for a prompt or output. */
+    public void watchShellStartup(TerminalSession session) {
+        if (mShellStartupWatchdog == null) {
+            mShellStartupWatchdog = new ShellStartupWatchdog(
+                4_000L, SystemClock::elapsedRealtime, (Runnable) this::showSlowShellDialog);
+        }
+        mShellStartupWatchdog.start();
+        if (mShellWatchdogCheck != null) mShellWatchdogHandler.removeCallbacks(mShellWatchdogCheck);
+        mShellWatchdogCheck = () -> {
+            if (session != getCurrentSession()) return;
+            if (!session.isRunning()) {
+                mShellStartupWatchdog.onExit();
+                return;
+            }
+            mShellStartupWatchdog.check();
+        };
+        mShellWatchdogHandler.postDelayed(mShellWatchdogCheck, 4_000L);
+    }
+
+    public void onTerminalOutput(TerminalSession session) {
+        if (mShellStartupWatchdog != null) mShellStartupWatchdog.onOutput();
+    }
+
+    public void onTerminalExit(TerminalSession session) {
+        if (mShellStartupWatchdog != null) mShellStartupWatchdog.onExit();
+    }
+
+    private void showSlowShellDialog() {
+        if (isFinishing() || isDestroyed() || mTermuxTerminalSessionActivityClient == null) return;
+        new AlertDialog.Builder(this)
+            .setTitle("Shell is slow to start")
+            .setMessage("Your shell startup files are taking a while. Open a safe terminal without them?")
+            .setPositiveButton("Safe terminal", (dialog, which) -> mTermuxTerminalSessionActivityClient.addSafeSession())
+            .setNegativeButton("Wait", null)
+            .show();
     }
 
     @Override

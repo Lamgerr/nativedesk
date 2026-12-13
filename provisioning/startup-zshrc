@@ -1,0 +1,9 @@
+# NativeDesk shell startup. Keep this file free of downloads and installs.
+if [ -r "$HOME/.local/share/nativedesk/plugins/td/td.zsh-theme" ]; then
+    source "$HOME/.local/share/nativedesk/plugins/td/td.zsh-theme"
+elif [ -r "$HOME/.local/share/nativedesk/plugins/powerlevel10k/powerlevel10k.zsh-theme" ]; then
+    source "$HOME/.local/share/nativedesk/plugins/powerlevel10k/powerlevel10k.zsh-theme"
+elif [ -r "$HOME/.local/share/nativedesk/plugins/pure/pure.zsh" ]; then
+    [ -r "$HOME/.local/share/nativedesk/plugins/pure/async.zsh" ] && source "$HOME/.local/share/nativedesk/plugins/pure/async.zsh"
+    source "$HOME/.local/share/nativedesk/plugins/pure/pure.zsh"
+fi

@@ -35,11 +35,13 @@ class DesktopHealthCheckerTest {
         monitor: InMemorySurfaceMonitor,
         runner: FakeCommandRunner,
         free: Long = 10L * 1024 * 1024 * 1024,
+        probe: DisplayProbe = FakeDisplayProbe(fallback = true),
     ) = DesktopHealthChecker(
         paths = paths,
         runner = runner,
         stateStore = stateStore,
         surfaceMonitor = monitor,
+        displayProbe = probe,
         freeBytes = { free },
         softwareRendering = { false },
         sessionBinary = { "xfce4-session" },
@@ -60,6 +62,15 @@ class DesktopHealthCheckerTest {
         val (paths, state, monitor) = fixture()
         paths.xSocket.delete()
         val report = checker(paths, state, monitor, runner()).check(requireSurface = false)
+        assertEquals(HealthStatus.DOWN, report.status)
+        assertEquals(CheckId.DISPLAY, report.failingCheck)
+    }
+
+    @Test
+    fun socketWithoutAConnectionIsDownOnDisplay() {
+        val (paths, state, monitor) = fixture()
+        val report = checker(paths, state, monitor, runner(), probe = FakeDisplayProbe(mutableListOf(false)))
+            .check(requireSurface = false)
         assertEquals(HealthStatus.DOWN, report.status)
         assertEquals(CheckId.DISPLAY, report.failingCheck)
     }

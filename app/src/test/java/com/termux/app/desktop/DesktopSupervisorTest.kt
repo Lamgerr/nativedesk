@@ -22,6 +22,7 @@ class DesktopSupervisorTest {
         healthy: Boolean = true,
         free: Long = 10L * 1024 * 1024 * 1024,
         starterFactory: ((DesktopPaths) -> DesktopStarter)? = null,
+        probeFactory: ((DesktopPaths) -> DisplayProbe)? = null,
     ): Fixture {
         val root = Files.createTempDirectory("nativedesk-supervisor").toFile()
         val paths = DesktopPaths(root, root.resolve("usr"))
@@ -58,11 +59,13 @@ class DesktopSupervisorTest {
             monitor.attach()
             monitor.onFrame(now)
         }
+        val probe = probeFactory?.invoke(paths) ?: SocketFileDisplayProbe(paths.xSocket)
         val checker = DesktopHealthChecker(
             paths = paths,
             runner = runner,
             stateStore = state,
             surfaceMonitor = monitor,
+            displayProbe = probe,
             clock = { now },
             freeBytes = { free },
             softwareRendering = { false },
@@ -80,11 +83,50 @@ class DesktopSupervisorTest {
             installLock = InstallLock(paths.installLockFile),
             runner = runner,
             starter = actualStarter,
+            displayProbe = probe,
             softwareRendering = software,
             clock = { now },
+            sleep = { now += it },
             log = {},
         )
         return Fixture(paths, state, runner, supervisor, actualStarter)
+    }
+
+    @Test
+    fun staleSocketWithoutAConnectionRestartsX() {
+        val f = fixture(
+            healthy = true,
+            starterFactory = { FakeDesktopStarter(it) },
+            probeFactory = { FakeDisplayProbe(mutableListOf(false, false), fallback = true) },
+        )
+        val result = f.supervisor.ensureRunning(requireSurface = false, allowStart = true)
+        assertEquals(HealthStatus.HEALTHY, result.status)
+        assertEquals(1, (f.starter as FakeDesktopStarter).xStarts)
+    }
+
+    @Test
+    fun exitedDisplayIsReportedInsteadOfWaiting() {
+        val f = fixture(
+            healthy = false,
+            starterFactory = { FakeDesktopStarter(it, xExitCode = 1) },
+            probeFactory = { FakeDisplayProbe() },
+        )
+        assertFalse(f.supervisor.startDesktopComponents())
+        assertEquals(HealthStatus.DOWN, f.supervisor.state.value.status)
+        assertTrue(f.supervisor.state.value.message.contains("stopped (code 1)"))
+        assertEquals(0, (f.starter as FakeDesktopStarter).sessionStarts)
+    }
+
+    @Test
+    fun exitedSessionIsReportedInsteadOfWaiting() {
+        val f = fixture(
+            healthy = true,
+            starterFactory = { FakeDesktopStarter(it, sessionExitCode = 2) },
+            probeFactory = { FakeDisplayProbe(fallback = true) },
+        )
+        assertFalse(f.supervisor.startDesktopComponents())
+        assertEquals(HealthStatus.DOWN, f.supervisor.state.value.status)
+        assertTrue(f.supervisor.state.value.message.contains("stopped (code 2)"))
     }
 
     @Test
@@ -200,7 +242,7 @@ class DesktopSupervisorTest {
         val state = f.supervisor.ensureRunning(requireSurface = false, allowStart = true)
 
         assertEquals(HealthStatus.DOWN, state.status)
-        assertTrue(state.message.contains("X server could not be started"))
+        assertTrue(state.message.contains("display could not be started"))
         assertEquals(1, starter.xStarts)
     }
 

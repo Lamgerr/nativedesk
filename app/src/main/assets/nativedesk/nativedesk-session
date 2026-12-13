@@ -10,4 +10,9 @@ export NATIVEDESK_SESSION_ONLY=1
 export NATIVEDESK_NO_ACTIVITY=1
 export NATIVEDESK_LOG="$HOME/.nativedesk/logs/session.log"
 mkdir -p "$HOME/.nativedesk/logs" "$TMPDIR/.X11-unix" 2>/dev/null || true
-exec "$PREFIX/bin/tx11start"
+EXIT_FILE="$HOME/.nativedesk/session.exit"
+rm -f "$EXIT_FILE"
+"$PREFIX/bin/tx11start" >>"$NATIVEDESK_LOG" 2>&1
+code=$?
+printf '%s\n' "$code" >"$EXIT_FILE"
+exit "$code"

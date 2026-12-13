@@ -49,6 +49,7 @@ object DesktopLog {
             paths.setupLog,
             paths.x11Log,
             paths.sessionLog,
+            paths.terminalLog,
             paths.anrLog,
             paths.desktopLog,
             paths.healthLog,
