@@ -283,7 +283,7 @@ base_packages=(
     termux-am termux-api
     kitty
     zed
-    termux-x11
+    termux-x11-nightly
     proot-distro
     pulseaudio dbus gnome-keyring
     python pygobject gtk3 libsecret
@@ -291,7 +291,7 @@ base_packages=(
     otf-noto-sans-cjk
     unzip
     zenity xdg-utils wmctrl
-    xorg-xrdb
+    xorg-xrdb xorg-xdpyinfo
 )
 case "$chosen_shell_name" in
 zsh) base_packages+=(zsh) ;;

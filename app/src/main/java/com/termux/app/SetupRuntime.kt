@@ -35,7 +35,7 @@ object SetupRuntime {
     @Synchronized
     fun line(text: String, style: ConsoleStyle = ConsoleStyle.Normal) {
         if (text.isBlank()) return
-        _snapshot.update { it.copy(lines = (it.lines + ConsoleLine(text.take(500), style)).takeLast(500)) }
+        _snapshot.update { it.copy(lines = (it.lines + ConsoleLine(text.take(2_000), style)).takeLast(2_000)) }
     }
 
     @Synchronized
