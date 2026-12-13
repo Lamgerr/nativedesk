@@ -103,17 +103,28 @@ data class InstallState(
 
 /** Atomic, schema-versioned state.json store. */
 class StateStore(private val file: File) {
+    @Volatile private var cached: InstallState? = null
+
+    @Synchronized
     fun load(): InstallState {
-        if (!file.isFile) return InstallState()
-        return try {
-            val parsed = MiniJson.parse(file.readText())
-            InstallState.fromMap(MiniJson.objectOrEmpty(parsed))
-        } catch (throwable: Throwable) {
-            // A corrupt state file must never crash the app. Treat it as a
-            // fresh, resumable state and let the next write repair it.
-            InstallState(status = InstallStatus.FAILED, message = "Unreadable state: ${throwable.message}")
+        val state = if (!file.isFile) {
+            InstallState()
+        } else {
+            try {
+                val parsed = MiniJson.parse(file.readText())
+                InstallState.fromMap(MiniJson.objectOrEmpty(parsed))
+            } catch (throwable: Throwable) {
+                // A corrupt state file must never crash the app. Treat it as a
+                // fresh, resumable state and let the next write repair it.
+                InstallState(status = InstallStatus.FAILED, message = "Unreadable state: ${throwable.message}")
+            }
         }
+        cached = state
+        return state
     }
+
+    /** Last state loaded on a background thread; never touches the disk. */
+    fun peek(): InstallState = cached ?: InstallState()
 
     @Synchronized
     fun save(state: InstallState) {
@@ -124,6 +135,7 @@ class StateStore(private val file: File) {
             file.writeText(temp.readText())
             temp.delete()
         }
+        cached = state
     }
 
     @Synchronized

@@ -298,7 +298,7 @@ target_compile_definitions(Xlorie PRIVATE "LOADER=\"${LOADER}\"" "APPLICATION_ID
 # -nostdlib++ keeps this shared object free of any libc++ dependency; renderer.cpp, activity.cpp,
 # and cmdentrypoint.cpp are restricted to a runtime-free subset of C++ (no exceptions, no RTTI, no
 # STL) to make that possible.
-target_link_options(Xlorie PRIVATE "-Wl,--as-needed" "-Wl,--no-undefined" "-fvisibility=hidden" "-nostdlib++"
+target_link_options(Xlorie PRIVATE "-Wl,--as-needed" "-Wl,--no-undefined" "-Wl,--allow-multiple-definition" "-fvisibility=hidden" "-nostdlib++"
         "-Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/lorie/libXlorie.map")
 set_target_properties(Xlorie PROPERTIES LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/lorie/libXlorie.map")
 target_link_libraries(Xlorie "-Wl,--whole-archive" ${XSERVER_LIBS} "-Wl,--no-whole-archive" android mediandk log m z EGL GLESv2)

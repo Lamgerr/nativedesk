@@ -21,6 +21,9 @@ import com.termux.shared.termux.shell.am.TermuxAmSocketServer;
 import com.termux.shared.termux.shell.TermuxShellManager;
 import com.termux.shared.termux.theme.TermuxThemeUtils;
 
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
 /**
  * Merged NativeDesk application class. Extending {@code LorieApp} (instead of
  * the other way round) keeps the module graph acyclic — {@code :app} depends
@@ -33,6 +36,16 @@ import com.termux.shared.termux.theme.TermuxThemeUtils;
 public class TermuxApplication extends com.termux.x11.LorieApp {
 
     private static final String LOG_TAG = "TermuxApplication";
+    private static final ExecutorService IO_EXECUTOR = Executors.newSingleThreadExecutor(runnable -> {
+        Thread thread = new Thread(runnable, "nativedesk-io");
+        thread.setPriority(Thread.MIN_PRIORITY);
+        return thread;
+    });
+    private static volatile TermuxAppSharedPreferences sSharedPreferences;
+
+    public static TermuxAppSharedPreferences getSharedPreferences() {
+        return sSharedPreferences;
+    }
 
     public void onCreate() {
         super.onCreate();
@@ -46,8 +59,9 @@ public class TermuxApplication extends com.termux.x11.LorieApp {
         Context context = getApplicationContext();
         AnrTraceWriter.INSTANCE.writeAsync(context, DesktopPaths.Companion.fromFilesDir(context.getFilesDir()));
         // Repair a login shell link written by old Termux chsh versions before
-        // TermuxActivity can start its terminal.
-        NativeDeskProvisioner.ensureLoginShell(context);
+        // TermuxActivity can start its terminal. The repair touches the file
+        // system, so it must never run on the main thread.
+        IO_EXECUTOR.execute(() -> NativeDeskProvisioner.ensureLoginShell(context));
 
         // The single X11 activity only reports its surface lifecycle; the
         // DesktopSessionService owns the X server and session. Register through
@@ -118,6 +132,7 @@ public class TermuxApplication extends com.termux.x11.LorieApp {
         // Load the log level from shared preferences and set it to the {@link Logger.CURRENT_LOG_LEVEL}
         TermuxAppSharedPreferences preferences = TermuxAppSharedPreferences.build(context);
         if (preferences == null) return;
+        sSharedPreferences = preferences;
         preferences.setLogLevel(null, preferences.getLogLevel());
     }
 

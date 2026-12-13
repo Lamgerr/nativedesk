@@ -19,6 +19,8 @@ data class DesktopPaths(val home: File, val prefix: File) {
     val stateDir: File get() = File(home, ".nativedesk")
     val logsDir: File get() = File(stateDir, "logs")
     val stateFile: File get() = File(stateDir, "state.json")
+    val appEnvFile: File get() = File(stateDir, "app.env")
+    val displayMismatchFile: File get() = File(stateDir, "display-mismatch")
     val healthFile: File get() = File(stateDir, "health.json")
     val surfaceFile: File get() = File(stateDir, "surface.json")
     val installLockFile: File get() = File(stateDir, "install.lock")

@@ -9,6 +9,7 @@
     <string name="not_connected">Not connected</string>
     <string name="start_desktop">Start desktop</string>
     <string name="desktop_not_running">The desktop is not running. Tap Start desktop.</string>
+    <string name="display_component_mismatch">Display component mismatch\nClient: %1$s\nServer: %2$s</string>
     <string name="no_server_signal">X server stalled</string>
     <string name="preferences_button_text">Preferences</string>
     <string name="help_button_text">Help</string>

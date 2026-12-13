@@ -287,6 +287,7 @@ class NativeDeskSetupActivity : ComponentActivity() {
     private var storageMessage by mutableStateOf("")
     private var showStorageDialog by mutableStateOf(false)
     private var showPhantomDialog by mutableStateOf(false)
+    private var legacyX11Installed by mutableStateOf(false)
 
     private val paths by lazy { DesktopPaths.fromFilesDir(filesDir) }
     private val stateStore by lazy { StateStore(paths.stateFile) }
@@ -294,9 +295,11 @@ class NativeDeskSetupActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        val storage = checkStorage(paths.usableSpace())
-        storageMessage = storage.message
-        showStorageDialog = !storage.ok
+        lifecycleScope.launch {
+            val storage = withContext(Dispatchers.IO) { checkStorage(paths.usableSpace()) }
+            storageMessage = storage.message
+            showStorageDialog = !storage.ok
+        }
 
         setContent {
             NativeDeskSetupTheme {
@@ -311,6 +314,7 @@ class NativeDeskSetupActivity : ComponentActivity() {
                         message = homeMessage,
                         health = health,
                         storageMessage = storageMessage,
+                        legacyX11Installed = legacyX11Installed,
                         onOpenDesktop = ::openDesktop,
                         onOpenTerminal = ::openTerminalRecovery,
                         onOpenSettings = ::openSettings,
@@ -349,25 +353,35 @@ class NativeDeskSetupActivity : ComponentActivity() {
             BatteryGuidance.markPhantomGuideShown(this)
         }
 
-        if (File(File(filesDir, "usr"), "bin/bash").isFile) {
-            routeInitial()
-        } else {
-            TermuxInstaller.setupBootstrapIfNeeded(this) { routeInitial() }
+        lifecycleScope.launch {
+            legacyX11Installed = withContext(Dispatchers.IO) {
+                try {
+                    packageManager.getPackageInfo("com.termux.x11", 0)
+                    true
+                } catch (_: PackageManager.NameNotFoundException) {
+                    false
+                }
+            }
+            val bashReady = withContext(Dispatchers.IO) { File(File(filesDir, "usr"), "bin/bash").isFile }
+            if (bashReady) routeInitial()
+            else TermuxInstaller.setupBootstrapIfNeeded(this@NativeDeskSetupActivity) { routeInitial() }
         }
     }
 
     override fun onResume() {
         super.onResume()
-        val storage = checkStorage(paths.usableSpace())
-        storageMessage = storage.message
-        if (!storage.ok && !showStorageDialog) showStorageDialog = true
-        // The desktop health service must not run (or load its native display
-        // dependencies) before setup has completed. Setup has its own service.
-        if (stateStore.load().isComplete) DesktopSessionService.setVisible(applicationContext, true)
+        lifecycleScope.launch {
+            val storage = withContext(Dispatchers.IO) { checkStorage(paths.usableSpace()) }
+            storageMessage = storage.message
+            if (!storage.ok && !showStorageDialog) showStorageDialog = true
+            // The desktop health service must not run (or load its native display
+            // dependencies) before setup has completed. Setup has its own service.
+            if (stateStore.peek().isComplete) DesktopSessionService.setVisible(applicationContext, true)
+        }
     }
 
     override fun onPause() {
-        if (stateStore.load().isComplete) DesktopSessionService.setVisible(applicationContext, false)
+        if (stateStore.peek().isComplete) DesktopSessionService.setVisible(applicationContext, false)
         super.onPause()
     }
 
@@ -384,18 +398,22 @@ class NativeDeskSetupActivity : ComponentActivity() {
     }
 
     private fun routeInitial() {
-        val state = stateStore.load()
-        val provisioned = state.isComplete && paths.provisionedMarker.isFile
-        val startOnApp = getSharedPreferences("nativedesk-preflight", Context.MODE_PRIVATE)
-            .getBoolean("startOnApp", false)
-        when {
-            !provisioned -> {
-                resumeInstall = state.status == InstallStatus.RUNNING
-                screen = "setup"
-                if (resumeInstall) NativeDeskSetupService.start(applicationContext)
+        lifecycleScope.launch {
+            val state = withContext(Dispatchers.IO) { stateStore.load() }
+            val provisioned = state.isComplete && withContext(Dispatchers.IO) { paths.provisionedMarker.isFile }
+            val startOnApp = getSharedPreferences("nativedesk-preflight", Context.MODE_PRIVATE)
+                .getBoolean("startOnApp", false)
+            withContext(Dispatchers.Main) {
+                when {
+                    !provisioned -> {
+                        resumeInstall = state.status == InstallStatus.RUNNING
+                        screen = "setup"
+                        if (resumeInstall) NativeDeskSetupService.start(applicationContext)
+                    }
+                    startOnApp -> openDesktop()
+                    else -> screen = "home"
+                }
             }
-            startOnApp -> openDesktop()
-            else -> screen = "home"
         }
     }
 
@@ -905,6 +923,7 @@ private fun themeFolder(de: String): String = if (de == "xfce" || de == "mate") 
     message: String,
     health: DesktopHealthState,
     storageMessage: String,
+    legacyX11Installed: Boolean,
     onOpenDesktop: () -> Unit,
     onOpenTerminal: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -933,6 +952,16 @@ private fun themeFolder(de: String): String = if (de == "xfce" || de == "mate") 
         }
         Spacer(Modifier.height(8.dp))
         Text(message, Modifier.widthIn(max = 416.dp), style = TextStyle(fontFamily = Poppins, fontSize = 14.sp, lineHeight = 20.sp), color = tokens.t2, textAlign = TextAlign.Center)
+        if (legacyX11Installed) {
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "An old com.termux.x11 package is installed and ignored.",
+                Modifier.widthIn(max = 416.dp),
+                style = TextStyle(fontFamily = Poppins, fontSize = 13.sp, lineHeight = 18.sp),
+                color = tokens.t2,
+                textAlign = TextAlign.Center,
+            )
+        }
         if (showHealthDetails || health.status == HealthStatus.FAILED || health.status == HealthStatus.DEGRADED) {
             Spacer(Modifier.height(8.dp))
             Text(
