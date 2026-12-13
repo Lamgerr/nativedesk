@@ -234,7 +234,7 @@ private fun preflightQuestions(answers: Map<String, List<String>>, rec: Recommen
     add(Question("camera", "Camera support", listOf(Option("No", "no"), Option("VSouchi on aarch64", "yes")), recommended = "no"))
     add(Question("storage", "Storage permission", listOf(Option("Skip", "no"), Option("Request shared storage", "yes")), recommended = "yes"))
     add(Question("notifications", "Notifications permission", listOf(Option("No", "no"), Option("Yes", "yes")), recommended = "yes"))
-    add(Question("startup", "Startup", listOf(Option("When app opens", "app"), Option("Also at boot (best effort)", "boot"), Option("Do not start display", "never")), recommended = "boot"))
+    add(Question("startup", "Startup", listOf(Option("When app opens", "app"), Option("Do not start display", "never")), recommended = "app"))
     add(Question("distro", "Optional Linux container", listOf(Option("No", "no"), Option("Yes", "yes")), recommended = "no"))
     if (one(answers, "distro") == "yes") {
         add(Question("distroType", "Container type", listOf(Option("Proot Distro", "proot"), Option("Chroot Distro", "chroot")), recommended = "proot"))
@@ -263,10 +263,6 @@ private fun preflightQuestions(answers: Map<String, List<String>>, rec: Recommen
  *    activity could not be opened -> home screen with explicit actions.
  */
 class NativeDeskSetupActivity : ComponentActivity() {
-    companion object {
-        const val EXTRA_AUTOSTART = "com.termux.app.NATIVEDESK_AUTOSTART"
-    }
-
     private var screen by mutableStateOf("loading")
     private var desktopOpening = false
     private var homeMessage by mutableStateOf("Your desktop is ready. Open it to use Kitty and your apps inside the display.")
@@ -295,10 +291,9 @@ class NativeDeskSetupActivity : ComponentActivity() {
     private fun routeInitial() {
         val provisioned = File(File(filesDir, "home"), ".nativedesk-provisioned").isFile
         val startOnApp = getSharedPreferences("nativedesk-preflight", Context.MODE_PRIVATE).getBoolean("startOnApp", true)
-        val bootAutostart = intent.getBooleanExtra(EXTRA_AUTOSTART, false)
         screen = when {
             !provisioned -> "setup"
-            !startOnApp && !bootAutostart -> "home"
+            !startOnApp -> "home"
             else -> {
                 // Start the X server and desktop while the boot animation runs,
                 // so the display usually has something to show when it opens.
@@ -459,7 +454,7 @@ fun startDesktop(context: Context): Boolean {
         val zshTheme = when { one(snapshot, "shell") == "zsh-p10k" -> "p10k_zsh"; one(snapshot, "shell") == "zsh-pure" -> "pure_zsh"; one(snapshot, "zshTheme") == "p10k" -> "p10k_zsh"; one(snapshot, "zshTheme") == "td" -> "td_zsh"; else -> "pure_zsh" }
         val rendering = one(snapshot, "gfx").ifEmpty { rec.rendering }; val renderer = when (rendering) { "software" -> "skip"; "manual" -> one(snapshot, "renderer").ifEmpty { rec.renderer }; else -> rec.renderer }; val effectiveRendering = if (rendering == "software") "no" else "y"
         val env = mapOf("chosen_shell_name" to shellName, "selected_zsh_theme_name" to zshTheme, "enable_hw_acc" to effectiveRendering, "termux_hw_answer" to renderer, "GPU_NAME" to one(snapshot, "gpu").ifEmpty { rec.gpu }, "de_name" to deName, "de_startup" to desktopStartup(deName), "exp_termux_vulkan_hw_answer" to if (rendering == "manual") one(snapshot, "vulkanDriver").ifEmpty { "skip" } else if (rec.gpu == "adreno") "mesa_freedreno" else "skip")
-        prefs.edit().putBoolean("startOnBoot", one(snapshot, "startup") == "boot").putBoolean("startOnApp", one(snapshot, "startup") != "never").putString("renderingMode", rendering).apply()
+        prefs.edit().putBoolean("startOnApp", one(snapshot, "startup") != "never").putString("renderingMode", rendering).apply()
 
         mode = "run"; consoleLines = emptyList(); progress = 0f; timeLeft = 360
         scope.launch {
@@ -517,7 +512,7 @@ fun startDesktop(context: Context): Boolean {
 }
 
 private fun initialAnswers(rec: Recommendations): Map<String, List<String>> = mapOf(
-    "de" to listOf(rec.desktop), "style" to listOf(DesktopStyleCatalog.defaultStyleNumber(rec.desktop).toString()), "browser" to listOf(rec.browser), "communication" to listOf(rec.communication), "editor" to listOf(rec.editor), "nvimConfig" to listOf("stock"), "media" to listOf("none"), "photo" to listOf("none"), "wine" to listOf("none"), "shell" to listOf(rec.shell), "zshTheme" to listOf("pure"), "font" to listOf("0xProto"), "fmTools" to listOf("no"), "gfx" to listOf(rec.rendering), "renderer" to listOf(rec.renderer), "gpu" to listOf(rec.gpu), "vulkanDriver" to listOf("skip"), "guiMode" to listOf("termux_x11"), "extWall" to listOf("no"), "terminalUtils" to listOf("no"), "mic" to listOf("no"), "camera" to listOf("no"), "storage" to listOf("yes"), "notifications" to listOf("yes"), "startup" to listOf("boot"), "distro" to listOf("no"), "distroType" to listOf("proot"), "distroName" to listOf("debian"), "accountType" to listOf("user"), "userName" to listOf("nativedesk"), "userPass" to listOf(""), "pdAudio" to listOf("no"), "pdHw" to listOf("virgl"),
+    "de" to listOf(rec.desktop), "style" to listOf(DesktopStyleCatalog.defaultStyleNumber(rec.desktop).toString()), "browser" to listOf(rec.browser), "communication" to listOf(rec.communication), "editor" to listOf(rec.editor), "nvimConfig" to listOf("stock"), "media" to listOf("none"), "photo" to listOf("none"), "wine" to listOf("none"), "shell" to listOf(rec.shell), "zshTheme" to listOf("pure"), "font" to listOf("0xProto"), "fmTools" to listOf("no"), "gfx" to listOf(rec.rendering), "renderer" to listOf(rec.renderer), "gpu" to listOf(rec.gpu), "vulkanDriver" to listOf("skip"), "guiMode" to listOf("termux_x11"), "extWall" to listOf("no"), "terminalUtils" to listOf("no"), "mic" to listOf("no"), "camera" to listOf("no"), "storage" to listOf("yes"), "notifications" to listOf("yes"), "startup" to listOf("app"), "distro" to listOf("no"), "distroType" to listOf("proot"), "distroName" to listOf("debian"), "accountType" to listOf("user"), "userName" to listOf("nativedesk"), "userPass" to listOf(""), "pdAudio" to listOf("no"), "pdHw" to listOf("virgl"),
 )
 
 private fun renderProfile(a: Map<String, List<String>>, styles: List<DesktopStyle>): String {
@@ -540,7 +535,7 @@ private fun renderPackages(a: Map<String, List<String>>): String {
     when (one(a, "browser")) { "zen-browser" -> add("zen-browser"); "firefox" -> add("firefox"); "chromium" -> add("chromium") }; when (one(a, "communication")) { "vesktop" -> add("vesktop"); "discordo" -> add("discordo") }; when (one(a, "editor")) { "code-oss" -> add("code-oss"); "geany" -> add("geany"); "neovim" -> add("neovim"); "all" -> { add("code-oss"); add("geany"); add("neovim") } }; when (one(a, "media")) { "vlc" -> add("vlc"); "mpv" -> add("mpv"); "all" -> { add("vlc"); add("mpv") } }; when (one(a, "photo")) { "gimp" -> add("gimp"); "inkscape" -> add("inkscape"); "all" -> { add("gimp"); add("inkscape") } }; when (one(a, "wine")) { "stock" -> add("wine-stable"); "mobox" -> add("mobox"); "wine_hangover" -> add("wine-hangover") }; return packages.distinct().sorted().joinToString("\n") + if (packages.isEmpty()) "" else "\n"
 }
 
-private fun desktopStartup(de: String): String = when (de) { "xfce" -> "startxfce4"; "lxqt" -> "startlxqt"; "openbox" -> "openbox-session"; "mate" -> "mate-session"; "gnome" -> "gnome-session"; "cinnamon" -> "cinnamon-session"; "plasma" -> "startplasma-x11"; "i3wm" -> "i3"; "dwm" -> "dwm"; "bspwm" -> "bspwm"; "awesome" -> "awesome"; "fluxbox" -> "fluxbox"; "icewm" -> "icewm-session"; "wmaker" -> "wmaker"; else -> "startxfce4" }
+private fun desktopStartup(de: String): String = when (de) { "xfce" -> "xfce4-session"; "lxqt" -> "startlxqt"; "openbox" -> "openbox-session"; "mate" -> "mate-session"; "gnome" -> "gnome-session"; "cinnamon" -> "cinnamon-session"; "plasma" -> "startplasma-x11"; "i3wm" -> "i3"; "dwm" -> "dwm"; "bspwm" -> "bspwm"; "awesome" -> "awesome"; "fluxbox" -> "fluxbox"; "icewm" -> "icewm-session"; "wmaker" -> "wmaker"; else -> "xfce4-session" }
 private fun themeFolder(de: String): String = if (de == "xfce" || de == "mate") "\$HOME/.themes" else "\$PREFIX/share/themes"; private fun iconFolder(de: String): String = if (de == "xfce" || de == "mate") "\$HOME/.icons" else "\$PREFIX/share/icons"
 
 @Composable private fun Intro(tokens: NativeDeskTokens) { Column(Modifier.fillMaxWidth().fillMaxSize().padding(horizontal = 8.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) { NativeDeskLogo(104.dp); Spacer(Modifier.height(28.dp)); Text("NativeDesk", style = TextStyle(fontFamily = Poppins, fontSize = 44.sp, fontWeight = FontWeight.Medium), color = tokens.text) } }

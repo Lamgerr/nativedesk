@@ -24,6 +24,14 @@ export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-$TMPDIR}"
 export XDG_SESSION_TYPE=x11
 export XDG_CURRENT_DESKTOP=XFCE
 export XDG_SESSION_DESKTOP=xfce
+# Never let GTK/Qt/Clutter clients fall back to a Wayland socket left in
+# the environment; Termux:X11 is an X11 server only.
+export GDK_BACKEND=x11
+export QT_QPA_PLATFORM=xcb
+export CLUTTER_BACKEND=x11
+export SDL_VIDEODRIVER=x11
+export NO_AT_BRIDGE=1
+unset WAYLAND_DISPLAY
 export XAUTHORITY="${XAUTHORITY:-$HOME/.Xauthority}"
 mkdir -p "$XDG_RUNTIME_DIR" "$TMPDIR/.X11-unix" "$HOME/.nativedesk" 2>/dev/null || true
 touch "$XAUTHORITY" 2>/dev/null || true
@@ -75,14 +83,12 @@ trap on_signal INT TERM
 # original server still held the display lock.
 server_alive() {
     [ -S "$X_SOCKET" ] || return 1
-    if [ -f "$X_LOCK" ]; then
-        lock_pid="$(head -n 1 "$X_LOCK" 2>/dev/null | tr -d ' ' || true)"
-        if [ -n "$lock_pid" ] && kill -0 "$lock_pid" 2>/dev/null; then
-            return 0
-        fi
-        return 1
-    fi
-    return 0
+    # A socket without a live X lock is normally a stale file from a killed
+    # session. Do not hand it to a new desktop: remove it and start a real
+    # server instead.
+    [ -f "$X_LOCK" ] || return 1
+    lock_pid="$(head -n 1 "$X_LOCK" 2>/dev/null | tr -d ' ' || true)"
+    [ -n "$lock_pid" ] && kill -0 "$lock_pid" 2>/dev/null
 }
 
 if [ -S "$X_SOCKET" ] && server_alive; then
@@ -116,6 +122,10 @@ if [ ! -S "$X_SOCKET" ]; then
     printf 'failed x-socket-missing\n' >"$STATUS" 2>/dev/null || true
     exit 1
 fi
+# Give the server a moment to finish initialization before the display
+# activity connects to it. Opening the activity on the first appearance of
+# the socket races with X server startup on slower devices.
+sleep 0.5
 printf 'ready %s\n' "$DISPLAY" >"$STATUS" 2>/dev/null || true
 
 if [ "${NATIVEDESK_NO_ACTIVITY:-0}" != 1 ]; then
@@ -175,6 +185,13 @@ case "$rendering_mode" in
         export GALLIUM_DRIVER=llvmpipe
         ;;
 esac
+
+# startxfce4 is a wrapper that may try to launch its own X server. Once
+# tx11start has a server, run the session directly (Termux:X11's documented
+# xfce4-session path) and keep all clients on X11.
+if [ "$de_startup" = startxfce4 ]; then
+    de_startup=xfce4-session
+fi
 
 if ! command -v "$de_startup" >/dev/null 2>&1; then
     echo "ERROR: desktop command '$de_startup' is not installed"
