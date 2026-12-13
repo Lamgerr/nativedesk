@@ -16,7 +16,6 @@
 #include "buffer.h"
 
 #define PORT 7892
-#define DOCUMENT_PORT_BASE 7900
 #define MAGIC "0xDEADBEEF"
 
 #ifdef __cplusplus
@@ -50,6 +49,7 @@ void lorieSendShownChanged(void);
 void lorieSetCursorVisible(Bool visible);
 void lorieSendSyncReply(uint32_t serial);
 void lorieSendHeartbeat(void);
+void lorieGetLatencyStats(int64_t* frames, int64_t* frameNanos, int64_t* cursorNanos, int* overlay);
 
 typedef struct {
     uint16_t code; // Linux key code that does not fit into X keycode range.
@@ -199,6 +199,9 @@ struct lorie_renderer_state {
 
     /* Needed to show FPS counter in logcat */
     volatile int renderedFrames;
+    /* CLOCK_MONOTONIC timestamps for the latency instrumentation. */
+    volatile int64_t lastFrameNanos;
+    volatile int64_t lastCursorNanos;
 
     struct {
         // We should not allow updating cursor content the same time renderer draws it.

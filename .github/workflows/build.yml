@@ -50,11 +50,12 @@ jobs:
           bash -n provisioning/setup-termux-desktop-nativedesk
           bash -n app/src/main/assets/nativedesk/nd-session
           bash -n app/src/main/assets/nativedesk/nd-x11
+          bash -n app/src/main/assets/nativedesk/nativedesk-health.sh
           bash -n provisioning/nd-session
           bash -n provisioning/nd-x11
           bash -n tools/nd-x11-selftest.sh
           bash -n tools/nd-collect.sh
-          shellcheck -S warning app/src/main/assets/nativedesk/nd-session app/src/main/assets/nativedesk/nd-x11 provisioning/nd-session provisioning/nd-x11 tools/nd-x11-selftest.sh tools/nd-collect.sh
+          shellcheck -S warning app/src/main/assets/nativedesk/nd-session app/src/main/assets/nativedesk/nd-x11 app/src/main/assets/nativedesk/nativedesk-health.sh provisioning/nd-session provisioning/nd-x11 tools/nd-x11-selftest.sh tools/nd-collect.sh
 
       - name: Resolve app version and release tag
         env:

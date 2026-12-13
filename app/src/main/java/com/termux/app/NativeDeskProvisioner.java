@@ -109,7 +109,7 @@ public final class NativeDeskProvisioner {
                 throw new IOException("Cannot create " + nativeDeskDirectory);
             writeAppEnv(appContext, nativeDeskDirectory);
 
-            for (String name : new String[]{"nd-session", "nd-x11", "nativedesk-mirror"}) {
+            for (String name : new String[]{"nd-session", "nd-x11", "nativedesk-mirror", "nativedesk-health.sh"}) {
                 copyAssetAtomic(appContext, ASSET_DIRECTORY + "/" + name, new File(prefixBin, name));
                 copyAssetAtomic(appContext, ASSET_DIRECTORY + "/" + name, new File(nativeDeskDirectory, name));
             }

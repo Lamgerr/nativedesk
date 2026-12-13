@@ -47,6 +47,13 @@ char *xtrans_unix_path_x11 = nullptr;
 char *xtrans_unix_dir_x11 = nullptr;
 
 static Renderer renderer;
+
+extern "C" void lorieGetLatencyStats(int64_t* frames, int64_t* frameNanos, int64_t* cursorNanos, int* overlay) {
+    *frames = renderer.renderedFrames;
+    *frameNanos = renderer.lastFrameNanos;
+    *cursorNanos = renderer.lastCursorNanos;
+    *overlay = renderer.cursorControl != nullptr;
+}
 static JavaVM* vm = nullptr;
 static JNIEnv* serverEnv = nullptr;
 static jobject thiz = nullptr;

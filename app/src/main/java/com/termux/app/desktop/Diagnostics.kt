@@ -6,6 +6,7 @@ import android.content.IntentFilter
 import android.os.BatteryManager
 import android.os.Build
 import android.os.PowerManager
+import com.termux.x11.LatencyTracker
 import java.io.File
 
 data class Diagnostics(
@@ -16,6 +17,12 @@ data class Diagnostics(
     val frameRate: Int = 0,
     val timings: Map<String, Long> = emptyMap(),
     val phase: String = "stopped",
+    val inputToFrameP50Ms: Double = 0.0,
+    val inputToFrameP95Ms: Double = 0.0,
+    val inputToCursorP50Ms: Double = 0.0,
+    val inputToCursorP95Ms: Double = 0.0,
+    val latencySamples: Int = 0,
+    val cursorPath: String = "unknown",
 )
 
 object DiagnosticsReader {
@@ -25,6 +32,7 @@ object DiagnosticsReader {
         val thermal = if (Build.VERSION.SDK_INT >= 29) {
             (context.getSystemService(Context.POWER_SERVICE) as PowerManager).currentThermalStatus
         } else 0
+        val latency = LatencyTracker.snapshot()
         return Diagnostics(
             appCpuMs = processCpuMs(android.os.Process.myPid()),
             desktopCpuMs = pid?.let(::processCpuMs) ?: 0L,
@@ -33,6 +41,12 @@ object DiagnosticsReader {
             frameRate = state.frameRate,
             timings = state.timings,
             phase = state.status.key,
+            inputToFrameP50Ms = latency.inputToFrameP50Ms,
+            inputToFrameP95Ms = latency.inputToFrameP95Ms,
+            inputToCursorP50Ms = latency.inputToCursorP50Ms,
+            inputToCursorP95Ms = latency.inputToCursorP95Ms,
+            latencySamples = latency.frameSamples,
+            cursorPath = latency.cursorPath(),
         )
     }
 

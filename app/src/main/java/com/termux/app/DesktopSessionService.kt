@@ -23,6 +23,9 @@ import com.termux.app.desktop.DesktopRuntime
 import com.termux.app.desktop.DesktopSession
 import com.termux.app.desktop.DesktopState
 import com.termux.app.desktop.DesktopStateMachine
+import com.termux.app.desktop.DesktopSupervisor
+import com.termux.app.desktop.HealthReport
+import com.termux.app.desktop.HealthStatus
 import com.termux.app.desktop.DiagnosticsReader
 import com.termux.app.desktop.ProcessCommandRunner
 import com.termux.app.desktop.StateStore
@@ -45,22 +48,33 @@ class DesktopSessionService : Service() {
     private lateinit var paths: DesktopPaths
     private lateinit var session: DesktopSession
     private lateinit var machine: DesktopStateMachine
+    private lateinit var supervisor: DesktopSupervisor
     private lateinit var provisioning: Job
     @Volatile private var visible = false
+    @Volatile private var displayVisible = false
     @Volatile private var lowStorageWarned = false
     private var thermalListener: PowerManager.OnThermalStatusChangedListener? = null
     private val autoStop = Runnable {
-        if (!visible && !keepRunning()) scope.launch { session.stop() }
+        if (!visible && !keepRunning()) scope.launch { session.stop("idle timeout") }
     }
+    private val healthCheck = Runnable { runHealthCheck() }
 
     override fun onCreate() {
         super.onCreate()
         paths = DesktopPaths.fromFilesDir(filesDir)
         machine = DesktopStateMachine()
+        val runner = ProcessCommandRunner()
         session = DesktopSession(
             paths = paths,
-            runner = ProcessCommandRunner(),
+            runner = runner,
             machine = machine,
+            log = { DesktopLog.append(paths.desktopLogFile, it) },
+        )
+        supervisor = DesktopSupervisor(
+            paths = paths,
+            runner = runner,
+            session = session,
+            stateStore = StateStore(paths.stateFile),
             log = { DesktopLog.append(paths.desktopLogFile, it) },
         )
         provisioning = scope.launch {
@@ -87,29 +101,38 @@ class DesktopSessionService : Service() {
             }
             ACTION_FULL_CHECK -> ensure(intent.getBooleanExtra(EXTRA_ALLOW_START, paths.autostartEnabled.isFile))
             ACTION_VISIBLE -> {
+                // Visibility alone must not start the desktop. The user opens
+                // it explicitly, or the autostart setting does so after setup.
                 visible = true
                 handler.removeCallbacks(autoStop)
-                ensure(true)
+                scheduleHealth(30_000L)
             }
             ACTION_INVISIBLE -> {
                 visible = false
                 scheduleAutoStop()
+                scheduleHealth(15 * 60_000L)
             }
             ACTION_SURFACE_ATTACHED -> {
                 visible = true
+                displayVisible = true
                 DesktopRuntime.attachSurface()
                 ensure(true)
             }
-            ACTION_SURFACE_DETACHED -> DesktopRuntime.detachSurface()
+            ACTION_SURFACE_DETACHED -> {
+                displayVisible = false
+                DesktopRuntime.detachSurface()
+            }
             ACTION_FRAME -> {
                 DesktopRuntime.onFrame()
                 if (session.shouldPostFrame()) scope.launch { session.onFrame() }
             }
-            ACTION_FIX -> ensure(true)
+            ACTION_FIX -> repairNow()
             ACTION_DIAGNOSTICS -> publishDiagnostics()
             ACTION_STOP -> scope.launch {
                 paths.desktopRequested.delete()
-                session.stop()
+                handler.removeCallbacks(healthCheck)
+                displayVisible = false
+                session.stop("user stop")
                 stopForeground(true)
                 stopSelf()
             }
@@ -126,9 +149,67 @@ class DesktopSessionService : Service() {
                 return@launch
             }
             if (allowStart) paths.desktopRequested.writeText("1\n")
-            val state = session.ensureRunning(allowStart)
+            var state = session.ensureRunning(allowStart)
+            if (allowStart && state.status == DesktopPhase.RUNNING) {
+                var report = supervisor.check(requireSurface = false)
+                if (report.status == HealthStatus.DOWN || report.status == HealthStatus.FAILED) {
+                    report = supervisor.repair(report)
+                    if (report.status == HealthStatus.HEALTHY || report.status == HealthStatus.DEGRADED)
+                        state = session.ensureRunning(allowStart = true)
+                }
+                publishHealth(report)
+            }
             warnIfStorageLow()
             publishDiagnostics(state)
+            scheduleHealth(if (visible) 30_000L else 15 * 60_000L)
+        }
+    }
+
+    private fun repairNow() {
+        scope.launch {
+            provisioning.join()
+            val report = supervisor.repair()
+            publishHealth(report)
+            if (report.status == HealthStatus.HEALTHY || report.status == HealthStatus.DEGRADED)
+                session.ensureRunning(allowStart = true)
+            publishDiagnostics()
+        }
+    }
+
+    private fun runHealthCheck() {
+        scope.launch {
+            if (!paths.desktopRequested.isFile && session.check() != null) {
+                scheduleHealth(if (visible) 30_000L else 15 * 60_000L)
+                return@launch
+            }
+            val report = supervisor.check(requireSurface = displayVisible)
+            publishHealth(report)
+            if (report.status == HealthStatus.FAILED) updateNotification(machine.current())
+            scheduleHealth(if (visible) 30_000L else 15 * 60_000L)
+        }
+    }
+
+    private fun scheduleHealth(delayMs: Long) {
+        handler.removeCallbacks(healthCheck)
+        handler.postDelayed(healthCheck, delayMs)
+    }
+
+    private fun publishHealth(report: HealthReport) {
+        val phase = when (report.status) {
+            HealthStatus.HEALTHY -> DesktopPhase.RUNNING
+            HealthStatus.DEGRADED -> DesktopPhase.DEGRADED
+            HealthStatus.REPAIRING -> DesktopPhase.STARTING
+            HealthStatus.DOWN, HealthStatus.FAILED -> DesktopPhase.FAILED
+        }
+        scope.launch {
+            machine.transition(
+                phase,
+                report.message,
+                report.failingCheck,
+                machine.current().timings,
+                machine.current().softwareRendering,
+                machine.current().thermalStatus,
+            )
         }
     }
 
@@ -149,14 +230,14 @@ class DesktopSessionService : Service() {
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        if (level >= TRIM_MEMORY_UI_HIDDEN && !visible) {
-            handler.removeCallbacks(autoStop)
-            scope.launch { session.stop() }
-        }
+        // Do not kill the desktop the instant the UI is hidden. The idle
+        // timeout is the only background stop path.
+        if (level >= TRIM_MEMORY_UI_HIDDEN && !visible) scheduleAutoStop()
     }
 
     override fun onDestroy() {
         handler.removeCallbacks(autoStop)
+        handler.removeCallbacks(healthCheck)
         thermalListener?.let { listener ->
             if (Build.VERSION.SDK_INT >= 29) {
                 (getSystemService(Context.POWER_SERVICE) as PowerManager)

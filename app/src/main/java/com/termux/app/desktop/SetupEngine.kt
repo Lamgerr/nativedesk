@@ -194,7 +194,9 @@ class SetupEngine(
     }
 
     private fun verifyInteractiveShell(shell: String): CommandResult {
-        val check = if (shell == "zsh") "$shell -fc 'echo ok'" else "$shell -lc 'echo ok'"
+        // -i sources the user's rc files, so a blocking startup hook is caught
+        // before setup can be marked complete.
+        val check = "$shell -ic 'echo ok'"
         val script = "command -v $shell >/dev/null 2>&1 || exit 127; $check >/dev/null 2>&1 || exit 1"
         return runner.run(
             listOf(paths.bash.absolutePath, "-lc", script),

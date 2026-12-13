@@ -7,6 +7,7 @@ enum class DesktopPhase(val key: String, val exitCode: Int) {
     STOPPED("stopped", 2),
     STARTING("starting", 1),
     RUNNING("running", 0),
+    DEGRADED("degraded", 1),
     STOPPING("stopping", 1),
     FAILED("failed", 2);
 
@@ -28,8 +29,8 @@ data class DesktopState(
     val statusColorHint: String
         get() = when (status) {
             DesktopPhase.RUNNING -> "green"
-            DesktopPhase.STARTING, DesktopPhase.STOPPING -> "amber"
-            DesktopPhase.STOPPED, DesktopPhase.FAILED -> "red"
+            DesktopPhase.STARTING, DesktopPhase.DEGRADED, DesktopPhase.STOPPING, DesktopPhase.STOPPED -> "amber"
+            DesktopPhase.FAILED -> "red"
         }
 
     val failingCheckTitle: String? get() = failingCheck

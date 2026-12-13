@@ -24,7 +24,8 @@
             android:supportsPictureInPicture="true"
             android:configChanges="fontScale|orientation|screenSize|keyboard|keyboardHidden|layoutDirection|locale|mcc|mnc|navigation|screenLayout|touchscreen|uiMode|smallestScreenSize|density"
             android:resizeableActivity="true"
-            android:windowSoftInputMode="stateHidden|adjustNothing"
+            android:screenOrientation="sensorLandscape"
+            android:windowSoftInputMode="stateAlwaysHidden|adjustNothing"
             android:exported="true">
             <!-- No LAUNCHER or SECONDARY_HOME filter: the single launcher is
                  NativeDeskSetupActivity and the display lives in that same

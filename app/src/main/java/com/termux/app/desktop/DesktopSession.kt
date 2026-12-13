@@ -23,17 +23,17 @@ class DesktopSession(
         val existing = check()
         if (existing == null) return@withLock publishRunning()
         if (!allowStart) return@withLock machine.transition(DesktopPhase.STOPPED, existing)
-        startLocked()
+        startLocked("open desktop")
     }
 
     suspend fun restartOnce(): DesktopState = mutex.withLock {
-        run("stop", 12_000)
-        startLocked()
+        run("stop", 12_000, "repair")
+        startLocked("repair")
     }
 
-    suspend fun stop(): DesktopState = mutex.withLock {
+    suspend fun stop(reason: String = "user stop"): DesktopState = mutex.withLock {
         machine.transition(DesktopPhase.STOPPING, "Stopping desktop…")
-        run("stop", 12_000)
+        run("stop", 12_000, reason)
         machine.transition(DesktopPhase.STOPPED, "Desktop is stopped.")
     }
 
@@ -63,16 +63,16 @@ class DesktopSession(
         return null
     }
 
-    private suspend fun startLocked(): DesktopState {
+    private suspend fun startLocked(reason: String): DesktopState {
         machine.transition(DesktopPhase.STARTING, "Starting desktop…", software = isSoftware())
         val started = clock()
-        val result = run("start", 20_000)
+        val result = run("start", 20_000, reason)
         if (!result.succeeded) {
             return machine.transition(DesktopPhase.FAILED, cleanError(result), "session", mapOf("start" to clock() - started), isSoftware(), thermal)
         }
         if (!socketCheck(paths.xSocket, 8_000)) {
-            run("stop", 8_000)
-            val retry = run("start", 20_000)
+            run("stop", 8_000, "start retry")
+            val retry = run("start", 20_000, "start retry")
             if (!retry.succeeded || !socketCheck(paths.xSocket, 8_000)) {
                 return machine.transition(DesktopPhase.FAILED, "The desktop could not start. Open diagnostics for details.", "display", mapOf("start" to clock() - started), isSoftware(), thermal)
             }
@@ -85,15 +85,20 @@ class DesktopSession(
         return machine.transition(DesktopPhase.RUNNING, "Desktop is ready.", null, timings, isSoftware(), thermal)
     }
 
-    private fun run(action: String, timeoutMs: Long): CommandResult {
+    private fun run(action: String, timeoutMs: Long, reason: String? = null): CommandResult {
         if (!paths.ndSession.isFile) return CommandResult(127, stderr = "nd-session is missing")
+        val command = buildList {
+            add(paths.ndSession.absolutePath)
+            add(action)
+            if (!reason.isNullOrBlank()) add(reason)
+        }
         val result = runner.run(
-            listOf(paths.ndSession.absolutePath, action),
+            command,
             paths.environment(),
             paths.home,
             timeoutMs,
         )
-        log("nd-session $action exit=${result.exitCode} timeout=${result.timedOut}")
+        log("nd-session $action${reason?.let { " reason=$it" } ?: ""} exit=${result.exitCode} timeout=${result.timedOut}")
         return result
     }
 

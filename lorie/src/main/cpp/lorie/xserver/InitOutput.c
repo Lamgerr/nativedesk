@@ -153,7 +153,7 @@ void OsVendorInit(void) {
 
     if (lorieStartRenderer(lorieScreen.shared, &lorieScreen.state))
         lorieScreen.root.legacyDrawing = TRUE;
-    lorieListenForKnocks(documentTag ? DOCUMENT_PORT_BASE + atoi(display) : PORT, documentTag);
+    lorieListenForKnocks(PORT, documentTag);
 }
 
 void lorieActivityConnected(void) {

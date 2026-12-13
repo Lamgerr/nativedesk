@@ -13,10 +13,10 @@ class NdSessionScriptTest {
 
     @Test
     fun oneScriptOwnsTheProcessGroup() {
-        assertTrue(script.contains("set -m"))
+        assertTrue(script.contains("setsid"))
         assertTrue(script.contains("kill -TERM -\"\$g\""))
         assertTrue(script.contains("PGIDFILE"))
-        assertTrue(script.contains("nd-x11 \"\$DISPLAY\""))
+        assertTrue(script.contains("com.termux.x11.CmdEntryPoint"))
         assertFalse(script.contains("command -v termux-x11"))
     }
 

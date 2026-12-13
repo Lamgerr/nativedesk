@@ -70,7 +70,7 @@ class SetupEngineTest {
     fun failingZshStartupSwitchesTheLoginShellToBash() {
         val f = fixture(handler = { command, _ ->
             val script = command.lastOrNull().orEmpty()
-            if (script.contains("zsh -fc 'echo ok'")) CommandResult(1, stderr = "zsh: bad rc") else CommandResult(0)
+            if (script.contains("zsh -ic 'echo ok'")) CommandResult(1, stderr = "zsh: bad rc") else CommandResult(0)
         })
         assertEquals(SetupResult.SUCCESS, f.engine.run(f.requests.read()!!))
         assertTrue(f.runner.scripts().any { it.contains("ln -s") && it.contains("/bash") })
@@ -82,8 +82,8 @@ class SetupEngineTest {
         val f = fixture(handler = { command, _ ->
             val script = command.lastOrNull().orEmpty()
             when {
-                script.contains("zsh -fc 'echo ok'") -> CommandResult(1)
-                script.contains("bash -lc 'echo ok'") -> CommandResult(1, stderr = "bash: bad rc")
+                script.contains("zsh -ic 'echo ok'") -> CommandResult(1)
+                script.contains("bash -ic 'echo ok'") -> CommandResult(1, stderr = "bash: bad rc")
                 else -> CommandResult(0)
             }
         })
@@ -235,13 +235,13 @@ class SetupEngineTest {
     }
 
     @Test
-    fun verifyUsesNonInteractiveShellChecks() {
+    fun verifySourcesInteractiveStartupFilesWithoutAPty() {
         val f = fixture()
         assertEquals(SetupResult.SUCCESS, f.engine.run(f.requests.read()!!))
         val scripts = f.runner.scripts()
-        assertTrue(scripts.none { it.contains(" -i") || it.contains("script -qec") })
-        assertTrue(scripts.any { it.contains("zsh -fc 'echo ok'") })
-        assertTrue(scripts.any { it.contains("bash -lc 'echo ok'") })
+        assertTrue(scripts.none { it.contains("script -qec") })
+        assertTrue(scripts.any { it.contains("zsh -ic 'echo ok'") })
+        assertTrue(scripts.any { it.contains("bash -ic 'echo ok'") })
     }
 
     @Test
