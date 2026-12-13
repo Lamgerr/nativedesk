@@ -74,7 +74,6 @@ import com.termux.x11.R as LorieR
 import com.termux.x11.LorieApp
 import com.termux.x11.Prefs
 import com.termux.x11.utils.KeyInterceptor
-import com.termux.x11.utils.TermuxX11ExtraKeys
 import kotlin.math.roundToInt
 
 /**
@@ -116,7 +115,7 @@ private fun NativeDeskX11SettingsScreen(prefs: Prefs, onBack: () -> Unit) {
     // Read once per epoch so conditional rows recompose after any write.
     @Suppress("UNUSED_EXPRESSION") val epochRead = epoch
     val resMode = prefs.displayResolutionMode.get()
-    val touchMode = prefs.touchMode.get()
+    val touchMode = "1"
     val exactOrCustom = resMode == "exact" || resMode == "custom"
     val autoA11y = prefs.enableAccessibilityServiceAutomatically.get()
     val dexCapture = prefs.dexMetaKeyCapture.get()
@@ -191,15 +190,6 @@ private fun NativeDeskX11SettingsScreen(prefs: Prefs, onBack: () -> Unit) {
                 SwitchRow(stringResource(LorieR.string.lorie_pref_PIP), stringResource(LorieR.string.lorie_pref_PIP_summary), prefs.PIP.get()) {
                     prefs.PIP.put(it); changed("PIP")
                 }
-                SwitchRow(stringResource(LorieR.string.lorie_pref_fullscreen), stringResource(LorieR.string.lorie_pref_fullscreen_summary), prefs.fullscreen.get()) {
-                    prefs.fullscreen.put(it); changed("fullscreen")
-                }
-                ChoiceRow(stringResource(LorieR.string.lorie_pref_forceOrientation), prefs.forceOrientation.getEntries(), prefs.forceOrientation.getValues(), prefs.forceOrientation.get()) {
-                    prefs.forceOrientation.put(it); changed("forceOrientation")
-                }
-                SwitchRow(stringResource(LorieR.string.lorie_pref_hideCutout), null, prefs.hideCutout.get()) {
-                    prefs.hideCutout.put(it); changed("hideCutout")
-                }
                 ChoiceRow(stringResource(LorieR.string.lorie_pref_screenIdleTimeout), prefs.screenIdleTimeout.getEntries(), prefs.screenIdleTimeout.getValues(), prefs.screenIdleTimeout.get()) {
                     prefs.screenIdleTimeout.put(it); changed("screenIdleTimeout")
                 }
@@ -217,9 +207,6 @@ private fun NativeDeskX11SettingsScreen(prefs: Prefs, onBack: () -> Unit) {
             }
 
             Section(stringResource(LorieR.string.lorie_pref_pointer)) {
-                ChoiceRow(stringResource(LorieR.string.lorie_pref_touchMode), prefs.touchMode.getEntries(), prefs.touchMode.getValues(), touchMode) {
-                    prefs.touchMode.put(it); changed("touchMode")
-                }
                 SwitchRow(stringResource(LorieR.string.lorie_pref_scaleTouchpad), stringResource(LorieR.string.lorie_pref_summary_requiresTrackpadAndNative), prefs.scaleTouchpad.get(), touchMode == "1" && resMode != "native") {
                     prefs.scaleTouchpad.put(it); changed("scaleTouchpad")
                 }
@@ -261,13 +248,8 @@ private fun NativeDeskX11SettingsScreen(prefs: Prefs, onBack: () -> Unit) {
             }
 
             Section(stringResource(LorieR.string.lorie_pref_kbd)) {
-                SwitchRow(stringResource(LorieR.string.lorie_pref_showAdditionalKbd), stringResource(LorieR.string.lorie_pref_showAdditionalKbd_summary), prefs.showAdditionalKbd.get()) { value ->
-                    prefs.showAdditionalKbd.put(value)
-                    if (value) prefs.additionalKbdVisible.put(true)
-                    changed("showAdditionalKbd")
-                }
-                SwitchRow(stringResource(LorieR.string.lorie_pref_showIMEWhileExternalConnected), stringResource(LorieR.string.lorie_pref_showIMEWhileExternalConnected_summary), prefs.showIMEWhileExternalConnected.get()) {
-                    prefs.showIMEWhileExternalConnected.put(it); changed("showIMEWhileExternalConnected")
+                SwitchRow("On-screen keyboard", "Optional app-owned keyboard. Off by default; it never opens the system IME.", prefs.onscreenKeyboard.get()) {
+                    prefs.onscreenKeyboard.put(it); changed("onscreenKeyboard")
                 }
                 SwitchRow(stringResource(LorieR.string.lorie_pref_preferScancodes), stringResource(LorieR.string.lorie_pref_preferScancodes_summary), prefs.preferScancodes.get()) {
                     prefs.preferScancodes.put(it); changed("preferScancodes")
@@ -297,40 +279,10 @@ private fun NativeDeskX11SettingsScreen(prefs: Prefs, onBack: () -> Unit) {
                 SwitchRow(stringResource(LorieR.string.lorie_pref_filterOutWinkey), stringResource(LorieR.string.lorie_pref_filterOutWinkey_summary), prefs.filterOutWinkey.get(), autoA11y || KeyInterceptor.isLaunched()) {
                     prefs.filterOutWinkey.put(it); changed("filterOutWinkey")
                 }
-                SwitchRow(stringResource(LorieR.string.lorie_pref_enforceCharBasedInput), stringResource(LorieR.string.lorie_pref_enforceCharBasedInput_summary), prefs.enforceCharBasedInput.get()) {
-                    prefs.enforceCharBasedInput.put(it); changed("enforceCharBasedInput")
-                }
-            }
-
-            Section(stringResource(LorieR.string.lorie_pref_ekbar)) {
-                SwitchRow(stringResource(LorieR.string.lorie_pref_adjustHeightForEK), null, prefs.adjustHeightForEK.get()) {
-                    prefs.adjustHeightForEK.put(it); changed("adjustHeightForEK")
-                }
-                SwitchRow(stringResource(LorieR.string.lorie_pref_useTermuxEKBarBehaviour), stringResource(LorieR.string.lorie_pref_useTermuxEKBarBehaviour_summary), prefs.useTermuxEKBarBehaviour.get()) {
-                    prefs.useTermuxEKBarBehaviour.put(it); changed("useTermuxEKBarBehaviour")
-                }
-                ChoiceRow(stringResource(LorieR.string.lorie_pref_ekbarPosition), prefs.ekbarPosition.getEntries(), prefs.ekbarPosition.getValues(), prefs.ekbarPosition.get()) {
-                    prefs.ekbarPosition.put(it); changed("ekbarPosition")
-                }
-                SwitchRow(stringResource(LorieR.string.lorie_pref_ekbarPositionIgnoreOrientation), null, prefs.ekbarPositionIgnoreOrientation.get()) {
-                    prefs.ekbarPositionIgnoreOrientation.put(it); changed("ekbarPositionIgnoreOrientation")
-                }
-                key(epoch) {
-                    SliderRow(stringResource(LorieR.string.lorie_pref_opacityEKBar), prefs.opacityEKBar.get(), 1, 100) {
-                        prefs.putInt("opacityEKBar", it); changed("opacityEKBar")
-                    }
-                }
-                TextPrefRow(stringResource(LorieR.string.lorie_pref_extra_keys_config), prefs.extra_keys_config.get(), singleLine = false) { value ->
-                    prefs.extra_keys_config.put(value.ifEmpty { TermuxX11ExtraKeys.DEFAULT_IVALUE_EXTRA_KEYS }); changed("extra_keys_config"); true
-                }
-                ActionRow("Reset extra keys config", null) {
-                    prefs.extra_keys_config.put(TermuxX11ExtraKeys.DEFAULT_IVALUE_EXTRA_KEYS); changed("extra_keys_config")
-                }
             }
 
             Section(stringResource(LorieR.string.lorie_pref_userActions)) {
                 ChoiceRow(stringResource(LorieR.string.lorie_pref_swipeUpAction), prefs.swipeUpAction.getEntries(), prefs.swipeUpAction.getValues(), prefs.swipeUpAction.get()) { prefs.swipeUpAction.put(it); changed("swipeUpAction") }
-                ChoiceRow(stringResource(LorieR.string.lorie_pref_swipeDownAction), prefs.swipeDownAction.getEntries(), prefs.swipeDownAction.getValues(), prefs.swipeDownAction.get()) { prefs.swipeDownAction.put(it); changed("swipeDownAction") }
                 ChoiceRow(stringResource(LorieR.string.lorie_pref_volumeUpAction), prefs.volumeUpAction.getEntries(), prefs.volumeUpAction.getValues(), prefs.volumeUpAction.get()) { prefs.volumeUpAction.put(it); changed("volumeUpAction") }
                 ChoiceRow(stringResource(LorieR.string.lorie_pref_volumeDownAction), prefs.volumeDownAction.getEntries(), prefs.volumeDownAction.getValues(), prefs.volumeDownAction.get()) { prefs.volumeDownAction.put(it); changed("volumeDownAction") }
                 ChoiceRow(stringResource(LorieR.string.lorie_pref_backButtonAction), prefs.backButtonAction.getEntries(), prefs.backButtonAction.getValues(), prefs.backButtonAction.get()) { prefs.backButtonAction.put(it); changed("backButtonAction") }

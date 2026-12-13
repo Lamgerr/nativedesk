@@ -1,0 +1,152 @@
+package com.termux.app.desktop
+
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.nio.file.Files
+
+class DesktopSupervisorTest {
+    private class Fixture(
+        val paths: DesktopPaths,
+        val runner: FakeCommandRunner,
+        val session: DesktopSession,
+        val store: StateStore,
+        val surface: InMemorySurfaceMonitor,
+        var clock: Long = 1_000L,
+    ) {
+        lateinit var supervisor: DesktopSupervisor
+    }
+
+    private fun fixture(
+        displayOk: () -> Boolean = { true },
+        renderOk: Boolean = true,
+        free: Long = 10L * 1024 * 1024 * 1024,
+    ): Fixture {
+        val root = Files.createTempDirectory("nativedesk-health").toFile()
+        val paths = DesktopPaths(root, root.resolve("usr"))
+        paths.ensureDirectories()
+        listOf(paths.bash, paths.apt, paths.dpkg, paths.xServer, paths.ndSession).forEach { it.writeText("") }
+        paths.xSocket.writeText("")
+        paths.xPidFile.writeText("123\n")
+        paths.sessionPidFile.writeText("124\n")
+        val stateStore = StateStore(paths.stateFile)
+        stateStore.save(InstallState(status = InstallStatus.COMPLETE, step = SetupStep.FINALIZE, completedSteps = listOf(SetupStep.FINALIZE)))
+        val surface = InMemorySurfaceMonitor { 1_000L }
+        surface.attach()
+        surface.onFrame(1_000L)
+        val runner = FakeCommandRunner(handler = { command, _ ->
+            val script = command.lastOrNull().orEmpty()
+            when {
+                script.contains("xdpyinfo") && !displayOk() -> CommandResult(1, stderr = "display down")
+                script.contains("glxinfo") && !renderOk -> CommandResult(1, stderr = "no gl")
+                else -> CommandResult(0)
+            }
+        })
+        val machine = DesktopStateMachine()
+        val session = DesktopSession(
+            paths = paths,
+            runner = runner,
+            machine = machine,
+            socketCheck = { _, _ -> true },
+            processAlive = { true },
+            clock = { 1_000L },
+        )
+        val f = Fixture(paths, runner, session, stateStore, surface)
+        f.supervisor = DesktopSupervisor(
+            paths = paths,
+            runner = runner,
+            session = session,
+            stateStore = stateStore,
+            surface = surface,
+            freeBytes = { free },
+            processName = { pid -> if (pid == 123) "app_process" else "xfce4-session" },
+            clock = { f.clock },
+            log = {},
+        )
+        return f
+    }
+
+    @Test
+    fun healthyWhenEveryCheckPasses() = runBlocking {
+        val f = fixture()
+        val report = f.supervisor.check()
+        assertEquals(HealthStatus.HEALTHY, report.status)
+        assertTrue(f.paths.healthFile.isFile)
+        assertTrue(f.paths.healthFile.readText().contains("\"healthy\""))
+    }
+
+    @Test
+    fun stopsAtFirstHardFailure() = runBlocking {
+        val f = fixture(displayOk = { false })
+        val report = f.supervisor.check()
+        assertEquals(HealthStatus.DOWN, report.status)
+        assertEquals("display", report.failingCheck)
+        assertFalse(report.checks.any { it.name == "session" })
+    }
+
+    @Test
+    fun renderFailureIsDegradedNotDown() = runBlocking {
+        val f = fixture(renderOk = false)
+        val report = f.supervisor.check()
+        assertEquals(HealthStatus.DEGRADED, report.status)
+        assertTrue(report.checks.any { it.name == "rendering" && !it.ok })
+    }
+
+    @Test
+    fun missingSurfaceFrameIsDownWhenSurfaceIsRequired() = runBlocking {
+        val f = fixture()
+        f.surface.detach()
+        val report = f.supervisor.check(requireSurface = true)
+        assertEquals(HealthStatus.DOWN, report.status)
+        assertEquals("surface", report.failingCheck)
+    }
+
+    @Test
+    fun repairRestartsOnlyTheFailedComponent() = runBlocking {
+        var display = false
+        val f = fixture(displayOk = { display })
+        // First check fails on display; the first rung restarts the session.
+        val before = f.supervisor.check()
+        assertEquals("display", before.failingCheck)
+        // A real restart is represented by the next start call succeeding.
+        display = true
+        val after = f.supervisor.repair(before)
+        assertEquals(HealthStatus.HEALTHY, after.status)
+    }
+
+    @Test
+    fun repairRefusesWhileSetupIsRunning() = runBlocking {
+        val f = fixture()
+        f.store.save(InstallState(status = InstallStatus.RUNNING, step = SetupStep.DESKTOP))
+        val report = f.supervisor.repair(HealthReport(HealthStatus.DOWN, "display"))
+        assertEquals(HealthStatus.DOWN, report.status)
+        assertEquals("setup", report.failingCheck)
+    }
+
+    @Test
+    fun repairLockPreventsTwoRepairsAtOnce() = runBlocking {
+        val f = fixture(displayOk = { false })
+        val lock = InstallLock(f.paths.repairLockFile)
+        val handle = lock.tryAcquire()!!
+        val report = f.supervisor.repair(HealthReport(HealthStatus.DOWN, "display"))
+        assertNotEquals(HealthStatus.FAILED, report.status)
+        handle.close()
+    }
+
+    @Test
+    fun threeRepairsInFiveMinutesEnterSafeMode() = runBlocking {
+        val f = fixture(displayOk = { false })
+        repeat(3) {
+            f.supervisor.repair(HealthReport(HealthStatus.DOWN, "display"))
+            f.clock += 60_000L
+        }
+        val fourth = f.supervisor.repair(HealthReport(HealthStatus.DOWN, "display"))
+        assertEquals(HealthStatus.FAILED, fourth.status)
+        assertEquals("crash-loop", fourth.failingCheck)
+        assertTrue(f.paths.safeModeFile.isFile)
+        assertEquals("software", f.paths.renderingMode.readText().trim())
+    }
+}

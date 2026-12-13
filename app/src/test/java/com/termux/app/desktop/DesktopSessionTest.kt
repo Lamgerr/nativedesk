@@ -44,14 +44,14 @@ class DesktopSessionTest {
         assertEquals(DesktopPhase.RUNNING, f.session.ensureRunning().status)
         markRunning(f)
         assertEquals(DesktopPhase.RUNNING, f.session.ensureRunning().status)
-        assertEquals(1, f.runner.calls.count { it.command.lastOrNull() == "start" })
+        assertEquals(1, f.runner.calls.count { it.command.getOrNull(1) == "start" })
     }
 
     @Test
     fun ensureRunningWithoutPermissionNeverStarts() = runBlocking {
         val f = fixture()
         assertEquals(DesktopPhase.STOPPED, f.session.ensureRunning(allowStart = false).status)
-        assertTrue(f.runner.calls.none { it.command.lastOrNull() == "start" })
+        assertTrue(f.runner.calls.none { it.command.getOrNull(1) == "start" })
     }
 
     @Test
@@ -66,7 +66,7 @@ class DesktopSessionTest {
     fun restartOnceStopsAndStarts() = runBlocking {
         val f = fixture()
         f.session.restartOnce()
-        assertEquals(listOf("stop", "start"), f.runner.calls.map { it.command.lastOrNull() })
+        assertEquals(listOf("stop", "start"), f.runner.calls.map { it.command.getOrNull(1) })
     }
 
     @Test
@@ -83,7 +83,7 @@ class DesktopSessionTest {
         val f = fixture()
         f.session.onFrame()
         f.session.onFrame()
-        assertEquals(1, f.runner.calls.count { it.command.lastOrNull() == "post-frame" })
+        assertEquals(1, f.runner.calls.count { it.command.getOrNull(1) == "post-frame" })
     }
 
     @Test

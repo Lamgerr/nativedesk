@@ -23,6 +23,7 @@
 #include <android/log.h>
 #include <media/NdkImageReader.h>
 #include <cmath>
+#include <ctime>
 #include <cstring>
 #include <sys/syscall.h>
 #include <linux/futex.h>
@@ -38,6 +39,12 @@ __attribute__((weak)) EGLClientBuffer eglGetNativeClientBufferANDROID(const stru
 #define loge(...) __android_log_print(ANDROID_LOG_ERROR, "gles-renderer", __VA_ARGS__)
 
 static constexpr EGLTimeKHR FENCE_TIMEOUT_NANOS = 100000000;
+
+static int64_t nowNanos() {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t) ts.tv_sec * 1000000000LL + ts.tv_nsec;
+}
 
 static void waitForFence(EGLDisplay egl_display, EGLSync fence, EGLint flags) {
     if (eglClientWaitSyncKHR(egl_display, fence, flags, FENCE_TIMEOUT_NANOS) == EGL_TIMEOUT_EXPIRED_KHR)
@@ -780,6 +787,7 @@ void Renderer::updateCursor() {
     }
     drawnCursorW = w;
     drawnCursorH = h;
+    lastCursorNanos = nowNanos();
 }
 
 static void lockServerState(struct lorie_renderer_state *state) {
@@ -972,6 +980,8 @@ void Renderer::redrawLocked(bool* waitingForBuffers) {
 
     if (eglSwapBuffers(egl_display, sfc) != EGL_TRUE)
         printEglError("Failed to swap buffers", __LINE__);
+    else
+        lastFrameNanos = nowNanos();
 
     // Perform a little drawing operation to make sure the next buffer is ready on the next invocation of drawing
     glEnable(GL_SCISSOR_TEST);

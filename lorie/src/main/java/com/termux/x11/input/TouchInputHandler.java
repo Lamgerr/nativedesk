@@ -462,7 +462,10 @@ public class TouchInputHandler {
     }
 
     public void reloadPreferences(Prefs p) {
-        setInputMode(Integer.parseInt(p.touchMode.get()));
+        // Trackpad is the only supported mode. Old values must not revive
+        // direct-touch or simulated-touchscreen behaviour.
+        p.touchMode.put("1");
+        setInputMode(InputMode.TRACKPAD);
         mInjector.tapToMove = p.tapToMove.get();
         mInjector.invertScrolling = p.invertScrolling.get();
         mInjector.preferScancodes = p.preferScancodes.get();
@@ -519,11 +522,8 @@ public class TouchInputHandler {
             return noAction;
 
         switch(pref.asList().get()) {
-            case "toggle soft keyboard": return (key, down) -> { if (down) mActivity.toggleKeyboardVisibility(); };
-            case "toggle additional key bar": return (key, down) -> { if (down) mActivity.toggleExtraKeys(); };
             case "open preferences": return (key, down) -> { if (down) mActivity.startActivity(new Intent().setComponent(new ComponentName(mActivity.getPackageName(), "com.termux.app.NativeDeskX11PreferencesActivity")).setAction(Intent.ACTION_MAIN)); };
             case "release pointer and keyboard capture": return (key, down) -> { if (down) setCapturingEnabled(false); };
-            case "toggle fullscreen": return (key, down) -> { if (down) mActivity.prefs.fullscreen.put(!mActivity.prefs.fullscreen.get()); };
             case "exit": return (key, down) -> { if (down) mActivity.finish(); };
             case "send volume up": return (key, down) -> mActivity.getLorieView().sendKeyEvent(0, KEYCODE_VOLUME_UP, down);
             case "send volume down": return (key, down) -> mActivity.getLorieView().sendKeyEvent(0, KEYCODE_VOLUME_DOWN, down);

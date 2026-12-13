@@ -192,9 +192,7 @@ public class TermuxX11ExtraKeys implements ExtraKeysView.IExtraKeysView {
 
     @SuppressLint("RtlHardcoded")
     public void onLorieExtraKeyButtonClick(View view, String key, boolean ctrlDown, boolean altDown, boolean shiftDown, boolean metaDown, boolean fnDown) {
-        if ("KEYBOARD".equals(key))
-            mActivity.toggleKeyboardVisibility();
-        else if ("DRAWER".equals(key) || "PREFERENCES".equals(key)) {
+        if ("DRAWER".equals(key) || "PREFERENCES".equals(key)) {
             Intent intent = new Intent();
             intent.setComponent(new ComponentName(mActivity.getPackageName(), "com.termux.app.NativeDeskX11PreferencesActivity"));
             intent.setAction(ACTION_START_PREFERENCES_ACTIVITY);

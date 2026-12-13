@@ -19,7 +19,6 @@ import android.content.pm.ActivityInfo;
 import android.content.res.Configuration;
 import android.content.res.Resources;
 import android.graphics.Canvas;
-import android.graphics.Rect;
 import android.graphics.RectF;
 import android.hardware.display.DisplayManager;
 import android.net.Uri;
@@ -72,11 +71,13 @@ import androidx.viewpager.widget.ViewPager;
 import com.termux.x11.extrakeys.ExtraKeysInfo;
 import com.termux.x11.input.InputEventSender;
 import com.termux.x11.input.InputStub;
+import com.termux.x11.LatencyTracker;
 import com.termux.x11.input.TouchInputHandler;
 import com.termux.x11.utils.ImeHeightProvider;
 import com.termux.x11.utils.KeyInterceptor;
 import com.termux.x11.utils.TermuxX11ExtraKeys;
 import com.termux.x11.utils.X11ToolbarViewPager;
+import com.termux.x11.NativeDeskKeyboardOverlay;
 
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
@@ -104,20 +105,21 @@ public class MainActivity extends AppCompatActivity {
     protected ICmdEntryInterface service = null;
     public TermuxX11ExtraKeys mExtraKeys;
     private DisplayManager displayManager;
-    private boolean showIMEWhileExternalConnected = true;
     private boolean externalKeyboardConnected = false;
     private View.OnKeyListener mLorieKeyListener;
     private boolean filterOutWinKey = false;
     boolean useTermuxEKBarBehaviour = false;
     private boolean isInPictureInPictureMode = false;
     /** The display the system letterboxed us on instead of rotating, {@code null} until it does. */
-    private Rect orientationDeniedAt = null;
     private String screenIdleTimeoutArmedMode = null; // numeric screenIdleTimeout mode the pending idle check reflects, or null if none pending
     private final Runnable screenIdleTimeoutCheck = this::checkScreenIdleTimeout;
-    private static final long SERVER_WATCHDOG_INTERVAL_MS = 200, SERVER_HEARTBEAT_TIMEOUT_MS = 3000;
+    private static final long SERVER_WATCHDOG_INTERVAL_MS = 1000, SERVER_HEARTBEAT_TIMEOUT_MS = 3000;
     private final Runnable serverWatchdog = this::checkServerHeartbeat;
     @Keep private long lastServerHeartbeat;
     private boolean surfacePending;
+    private long lastRenderedFrames = -1;
+    private long lastNativeCursorNanos = -1;
+    private NativeDeskKeyboardOverlay keyboardOverlay;
     private long lastServerWatchdogRun;
     /** Aspect ratios outside of the range the device is configured with are rejected by the system. */
     private static final float MIN_PIP_ASPECT_RATIO = getSystemDimenFloat("config_pictureInPictureMinAspectRatio", 1.f / 2.39f);
@@ -126,7 +128,6 @@ public class MainActivity extends AppCompatActivity {
     public Prefs prefs;
     LorieApp app;
 
-    private boolean oldFullscreen = false, oldHideCutout = false;
     private OrientationEventListener orientationListener;
 
     ViewTreeObserver.OnPreDrawListener mOnPredrawListener = new ViewTreeObserver.OnPreDrawListener() {
@@ -259,18 +260,24 @@ public class MainActivity extends AppCompatActivity {
         instances.put(tag, new WeakReference<>(this));
 
         prefs = app.getPrefs(this);
-        int modeValue = Integer.parseInt(prefs.touchMode.get()) - 1;
-        if (modeValue > 2)
-            prefs.touchMode.put("1");
-
-        oldFullscreen = prefs.fullscreen.get();
-        oldHideCutout = prefs.hideCutout.get();
+        // These are product policy, not user choices. Force them on every start
+        // so an old preference cannot bring back a second touch mode, an IME or
+        // a windowed display.
+        prefs.touchMode.put("1");
+        prefs.fullscreen.put(true);
+        prefs.forceOrientation.put("landscape");
+        prefs.hideCutout.put(true);
+        prefs.showAdditionalKbd.put(false);
+        prefs.additionalKbdVisible.put(false);
+        prefs.showIMEWhileExternalConnected.put(false);
+        prefs.enforceCharBasedInput.put(true);
 
         requestWindowFeature(Window.FEATURE_NO_TITLE);
         setContentView(R.layout.main_activity);
         applyWindowSettings();
 
         frm = findViewById(R.id.frame);
+        applyKeyboardOverlay();
         findViewById(R.id.preferences_button).setOnClickListener((l) -> {
             // NativeDesk settings screen (in the host app module); the legacy
             // LoriePreferences activity forwards there too and stays as fallback.
@@ -301,8 +308,12 @@ public class MainActivity extends AppCompatActivity {
         lorieParent.setOnTouchListener((v, e) -> {
             // Avoid batched MotionEvent objects and reduce potential latency.
             // For reference: https://developer.android.com/develop/ui/views/touch-and-input/stylus-input/advanced-stylus-features#rendering.
-            if (e.getAction() == MotionEvent.ACTION_DOWN)
+            if (e.getActionMasked() == MotionEvent.ACTION_DOWN) {
                 lorieParent.requestUnbufferedDispatch(e);
+                LatencyTracker.onInput(System.nanoTime());
+            } else if (e.getActionMasked() == MotionEvent.ACTION_MOVE) {
+                LatencyTracker.onInput(System.nanoTime());
+            }
 
             return mInputHandler.handleTouchEvent(lorieParent, lorieView, e);
         });
@@ -356,8 +367,6 @@ public class MainActivity extends AppCompatActivity {
             scheduleConnect();
         }
         onPreferencesChanged("");
-
-        toggleExtraKeys(false, false);
 
         initStylusAuxButtons();
         initMouseAuxButtons();
@@ -916,7 +925,6 @@ public class MainActivity extends AppCompatActivity {
             KeyInterceptor.shutdown(true);
 
         useTermuxEKBarBehaviour = prefs.useTermuxEKBarBehaviour.get();
-        showIMEWhileExternalConnected = prefs.showIMEWhileExternalConnected.get();
 
         findViewById(R.id.mouse_buttons).setVisibility(prefs.showMouseHelper.get() && "1".equals(prefs.touchMode.get()) && getLorieView().connected() ? View.VISIBLE : View.GONE);
         showMouseAuxButtons(prefs.showMouseHelper.get());
@@ -930,6 +938,21 @@ public class MainActivity extends AppCompatActivity {
         app.refreshNotificationIfShown();
     }
 
+    /** Adds or removes the opt-in app-owned keyboard. No system IME is involved. */
+    private void applyKeyboardOverlay() {
+        boolean enabled = prefs.onscreenKeyboard.get();
+        if (enabled && keyboardOverlay == null) {
+            keyboardOverlay = new NativeDeskKeyboardOverlay(this, getLorieView());
+            FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM);
+            frm.addView(keyboardOverlay, params);
+        }
+        if (keyboardOverlay != null)
+            keyboardOverlay.setVisible(enabled);
+    }
+
     @Override
     public void onResume() {
         super.onResume();
@@ -937,6 +960,7 @@ public class MainActivity extends AppCompatActivity {
         app.onActivityResumed(this);
 
         orientationListener.enable();
+        applyWindowSettings();
         setTerminalToolbarView();
         getLorieView().requestFocus();
 
@@ -951,8 +975,20 @@ public class MainActivity extends AppCompatActivity {
 
     private void checkServerHeartbeat() {
         SurfaceLifecycleBridge.Listener listener = SurfaceLifecycleBridge.listener();
-        if (listener != null && getLorieView().connected())
-            listener.onFrame();
+        long[] latency = new long[4];
+        if (getLorieView().getLatencyStats(latency)) {
+            if (latency[0] != lastRenderedFrames) {
+                lastRenderedFrames = latency[0];
+                LatencyTracker.onFrameCommit(latency[1]);
+                if (listener != null && getLorieView().connected())
+                    listener.onFrame();
+            }
+            if (latency[2] != lastNativeCursorNanos) {
+                lastNativeCursorNanos = latency[2];
+                LatencyTracker.onNativeCursor(latency[2]);
+            }
+            LatencyTracker.setCursorOverlay(latency[3] != 0);
+        }
         long now = SystemClock.uptimeMillis();
         // A late run means this thread was stalled, so queued heartbeats have not been read yet.
         if (now - lastServerWatchdogRun > SERVER_HEARTBEAT_TIMEOUT_MS / 2)
@@ -969,12 +1005,11 @@ public class MainActivity extends AppCompatActivity {
 
     @Override
     public void onPause() {
-        getLorieView().setKeyboardVisible(false);
-
         handler.removeCallbacks(connectRetry);
         handler.removeCallbacks(serverWatchdog);
         findViewById(R.id.no_server_signal).setVisibility(View.GONE);
         orientationListener.disable();
+        restoreWindowSettings();
         super.onPause();
 
         app.onActivityPaused();
@@ -996,7 +1031,7 @@ public class MainActivity extends AppCompatActivity {
         final ViewPager pager = getTerminalToolbarViewPager();
         ViewGroup parent = (ViewGroup) pager.getParent();
 
-        boolean showNow = !isInPictureInPictureMode && getLorieView().connected() && prefs.showAdditionalKbd.get() && prefs.additionalKbdVisible.get();
+        boolean showNow = false; // the extra-keys bar was removed from the display
 
         pager.setVisibility(showNow ? View.VISIBLE : View.INVISIBLE);
 
@@ -1107,19 +1142,6 @@ public class MainActivity extends AppCompatActivity {
         setTerminalToolbarViewLayout();
     }
 
-    public void toggleExtraKeys(boolean visible, boolean saveState) {
-        boolean enabled = prefs.showAdditionalKbd.get();
-
-        if (enabled && getLorieView().connected() && saveState)
-            prefs.additionalKbdVisible.put(visible);
-
-        setTerminalToolbarView();
-    }
-
-    public void toggleExtraKeys() {
-        toggleExtraKeys(getTerminalToolbarViewPager().getVisibility() != View.VISIBLE, true);
-    }
-
     public boolean handleKey(KeyEvent e) {
         if (filterOutWinKey && (e.getKeyCode() == KEYCODE_META_LEFT || e.getKeyCode() == KEYCODE_META_RIGHT || e.isMetaPressed()))
             return false;
@@ -1133,10 +1155,7 @@ public class MainActivity extends AppCompatActivity {
         super.onConfigurationChanged(newConfig);
 
         if (newConfig.orientation != orientation)
-            getLorieView().setKeyboardVisible(false);
-
-        if (newConfig.densityDpi != densityDpi)
-            orientationDeniedAt = null;
+            if (newConfig.densityDpi != densityDpi)
 
         orientation = newConfig.orientation;
         densityDpi = newConfig.densityDpi;
@@ -1169,27 +1188,22 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void applyImmersiveMode() {
-        boolean isFullscreen = prefs.fullscreen.get();
-
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            getWindow().setDecorFitsSystemWindows(!isFullscreen);
+            getWindow().setDecorFitsSystemWindows(false);
             WindowInsetsController controller = getWindow().getInsetsController();
             if (controller != null) {
-                if (!isFullscreen)
-                    controller.show(WindowInsets.Type.systemBars());
-                else {
-                    controller.hide(WindowInsets.Type.systemBars());
-                    controller.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
-                }
+                controller.hide(WindowInsets.Type.systemBars());
+                controller.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
             }
-        } else
-            getWindow().getDecorView().setSystemUiVisibility(!isFullscreen ? 0 :
+        } else {
+            getWindow().getDecorView().setSystemUiVisibility(
                 View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-                        | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
-                        | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-                        | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                        | View.SYSTEM_UI_FLAG_FULLSCREEN
-                        | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+                    | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                    | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                    | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                    | View.SYSTEM_UI_FLAG_FULLSCREEN
+                    | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+        }
     }
 
     private void setWindowFlag(int flag, boolean enabled) {
@@ -1239,61 +1253,42 @@ public class MainActivity extends AppCompatActivity {
 
     void applyWindowSettings() {
         Window window = getWindow();
-        boolean fullscreen = prefs.fullscreen.get();
-        boolean hideCutout = prefs.hideCutout.get();
-
-        // Recreating would take the window out of picture-in-picture, so it waits for the normal size.
-        if (!isInPictureInPictureMode && (oldHideCutout != hideCutout || oldFullscreen != fullscreen)) {
-            oldHideCutout = hideCutout;
-            oldFullscreen = fullscreen;
-            // For some reason cutout or fullscreen change makes layout calculations wrong and invalid.
-            // I did not find simple and reliable way to fix it so it is better to start from the beginning.
-            recreate();
-            return;
-        }
-
-        int requestedOrientation;
-        switch (isInMultiWindowMode() ? "auto" : prefs.forceOrientation.get()) {
-            case "portrait": requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT; break;
-            case "landscape": requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE; break;
-            case "reverse portrait": requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT; break;
-            case "reverse landscape": requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE; break;
-            default: requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED;
-        }
-
-        // A display ignoring orientation requests letterboxes the window into the requested
-        // proportions instead of rotating, leaving the rest of the screen unusable. The request is
-        // retried once the display changes, the next one may well honour it.
-        if (SDK_INT >= VERSION_CODES.R) {
-            WindowManager wm = getWindowManager();
-            Rect display = wm.getMaximumWindowMetrics().getBounds();
-            if (requestedOrientation != ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED && !wm.getCurrentWindowMetrics().getBounds().equals(display))
-                orientationDeniedAt = display;
-            if (display.equals(orientationDeniedAt))
-                requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED;
-        }
+        int requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE;
 
         if (getRequestedOrientation() != requestedOrientation)
             setRequestedOrientation(requestedOrientation);
 
         if (SDK_INT >= VERSION_CODES.P) {
             WindowManager.LayoutParams attributes = window.getAttributes();
-            int cutoutMode = !hideCutout ? LAYOUT_IN_DISPLAY_CUTOUT_MODE_NEVER :
-                    (SDK_INT >= VERSION_CODES.R ? LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS : LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES);
-            if (attributes.layoutInDisplayCutoutMode != cutoutMode) {
-                attributes.layoutInDisplayCutoutMode = cutoutMode;
+            if (attributes.layoutInDisplayCutoutMode != LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES) {
+                attributes.layoutInDisplayCutoutMode = LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
                 window.setAttributes(attributes);
             }
         }
 
-        setWindowFlag(FLAG_FULLSCREEN, fullscreen);
+        setWindowFlag(FLAG_FULLSCREEN, true);
         applyScreenIdleTimeout();
         applyImmersiveMode();
 
         View contentChild = ((FrameLayout) findViewById(android.R.id.content)).getChildAt(0);
-        if (contentChild.getFitsSystemWindows() == fullscreen) {
-            contentChild.setFitsSystemWindows(!fullscreen);
+        if (contentChild.getFitsSystemWindows()) {
+            contentChild.setFitsSystemWindows(false);
             ViewCompat.requestApplyInsets(contentChild);
+        }
+    }
+
+    /** Restores the normal system UI and orientation when the display is not in front. */
+    private void restoreWindowSettings() {
+        setWindowFlag(FLAG_FULLSCREEN, false);
+        if (SDK_INT >= VERSION_CODES.R) {
+            getWindow().setDecorFitsSystemWindows(true);
+            WindowInsetsController controller = getWindow().getInsetsController();
+            if (controller != null) {
+                controller.show(WindowInsets.Type.systemBars());
+                controller.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_DEFAULT);
+            }
+        } else {
+            getWindow().getDecorView().setSystemUiVisibility(0);
         }
     }
 
@@ -1356,18 +1351,6 @@ public class MainActivity extends AppCompatActivity {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig);
     }
 
-    /**
-     * Manually toggle soft keyboard visibility
-     */
-    public void toggleKeyboardVisibility() {
-        Log.d("MainActivity", "Toggling keyboard visibility");
-        LorieView view = getLorieView();
-        if (!externalKeyboardConnected || showIMEWhileExternalConnected)
-            view.toggleKeyboardVisible();
-        else
-            view.setKeyboardVisible(false);
-    }
-
     @SuppressWarnings("SameParameterValue")
     void clientConnectedStateChanged() {
         runOnUiThread(()-> {
@@ -1421,11 +1404,6 @@ public class MainActivity extends AppCompatActivity {
 
     public void setExternalKeyboardConnected(boolean connected) {
         externalKeyboardConnected = connected;
-        EditText textInput = findViewById(R.id.terminal_toolbar_text_input);
-        if (textInput != null)
-            textInput.setShowSoftInputOnFocus(!connected || showIMEWhileExternalConnected);
-        if (connected && !showIMEWhileExternalConnected)
-            getLorieView().setKeyboardVisible(false);
         getLorieView().requestFocus();
     }
 

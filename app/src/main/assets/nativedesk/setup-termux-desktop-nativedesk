@@ -171,6 +171,10 @@ use_grimler_mirror
 # Self-heal a system left with a newer libcurl than libngtcp2 by an earlier
 # run, before any package download uses curl.
 run_quiet "Update package indexes" apt-get update
+# Upgrade first so package post-install scripts do not run against a stale
+# libc/libcurl/libngtcp2 combination. This is the same order as the app's
+# state machine, and is idempotent.
+run_quiet "Full upgrade before installs" apt-get full-upgrade -y
 
 progress "Enabling X11 and TUR package repositories"
 if [ "${NATIVEDESK_SKIP_PACKAGES:-0}" != 1 ]; then
@@ -187,7 +191,7 @@ base_packages=(
     xkeyboard-config
     pulseaudio dbus gnome-keyring
     python pygobject gtk3 libsecret
-    fontconfig freetype
+    fontconfig fontconfig-utils freetype
     otf-noto-sans-cjk
     unzip
     util-linux
@@ -445,6 +449,12 @@ command -v nativedesk-mirror >/dev/null 2>&1 || fail "nativedesk-mirror command 
 command -v nativedesk-secret >/dev/null 2>&1 || fail "nativedesk-secret CLI missing after installation."
 command -v "${de_startup:-xfce4-session}" >/dev/null 2>&1 || fail "Selected desktop startup ${de_startup:-xfce4-session} missing after installation."
 command -v nd-session >/dev/null 2>&1 || fail "Desktop session launcher missing after installation."
+if [ "$de_name" = xfce ]; then
+    command -v xfwm4 >/dev/null 2>&1 || fail "xfwm4 is missing after installing XFCE."
+    command -v xfdesktop >/dev/null 2>&1 || fail "xfdesktop is missing after installing XFCE."
+    command -v xfce4-panel >/dev/null 2>&1 || fail "xfce4-panel is missing after installing XFCE."
+fi
+command -v fc-cache >/dev/null 2>&1 || fail "fc-cache is missing after installing fontconfig-utils."
 
 touch "$HOME/.nativedesk-provisioned"
 log "Provisioning complete; no further questions will be asked."

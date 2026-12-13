@@ -32,6 +32,8 @@ data class DesktopPaths(val home: File, val prefix: File) {
     val autostartDir: File get() = File(stateDir, "autostart.d")
     val renderingMode: File get() = File(stateDir, "rendering.mode")
     val safeModeFile: File get() = File(stateDir, "safe.mode")
+    val healthFile: File get() = File(stateDir, "health.json")
+    val repairLockFile: File get() = File(stateDir, "repair.lock")
     val setupScript: File get() = File(stateDir, "setup-nativedesk.sh")
     val aptPlanFile: File get() = File(stateDir, "apt-plan.txt")
     val profile: File get() = File(stateDir, "nativedesk-minimal.conf")
@@ -47,6 +49,7 @@ data class DesktopPaths(val home: File, val prefix: File) {
     val xServer: File get() = File(prefixBin, "nd-x11")
     val ndSession: File get() = File(prefixBin, "nd-session")
     val kitty: File get() = File(prefixBin, "kitty")
+    val healthScript: File get() = File(prefixBin, "nativedesk-health.sh")
 
     val tmpDir: File get() = File(prefix, "tmp")
     /** Private XDG runtime dir; dbus refuses a world-writable directory. */
@@ -55,6 +58,7 @@ data class DesktopPaths(val home: File, val prefix: File) {
     val xLock: File get() = File(tmpDir, ".X$NATIVEDESK_DISPLAY_NUMBER-lock")
     val sessionPidFile: File get() = File(tmpDir, "nativedesk-session.pid")
     val sessionGroupFile: File get() = File(tmpDir, "nativedesk-session.pgid")
+    val xPidFile: File get() = File(tmpDir, "nativedesk-x11.pid")
 
     val display: String get() = ":$NATIVEDESK_DISPLAY_NUMBER"
 

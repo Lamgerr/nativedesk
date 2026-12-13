@@ -449,10 +449,12 @@ class NativeDeskSetupActivity : ComponentActivity() {
             NativeDeskDeviceBridge.start(applicationContext)
             DesktopSessionService.ensureRunning(applicationContext, false, allowStart = true)
             val state = withTimeoutOrNull(90_000L) {
-                DesktopRuntime.state.first { it.status == DesktopPhase.RUNNING || it.status == DesktopPhase.FAILED }
+                DesktopRuntime.state.first {
+                    it.status == DesktopPhase.RUNNING || it.status == DesktopPhase.DEGRADED || it.status == DesktopPhase.FAILED
+                }
             } ?: DesktopRuntime.state.value
             desktopOpening = false
-            if (state.status == DesktopPhase.RUNNING && tryOpenDisplay()) {
+            if ((state.status == DesktopPhase.RUNNING || state.status == DesktopPhase.DEGRADED) && tryOpenDisplay()) {
                 finish()
             } else {
                 homeMessage = state.message
@@ -499,9 +501,9 @@ class NativeDeskSetupActivity : ComponentActivity() {
                         DesktopSessionService.ensureRunning(applicationContext, false, allowStart = true)
                         withTimeoutOrNull(20_000L) {
                             DesktopRuntime.state.first {
-                                it.status == DesktopPhase.RUNNING || it.status == DesktopPhase.FAILED
+                                it.status == DesktopPhase.RUNNING || it.status == DesktopPhase.DEGRADED || it.status == DesktopPhase.FAILED
                             }
-                        }?.status == DesktopPhase.RUNNING
+                        }?.status.let { it == DesktopPhase.RUNNING || it == DesktopPhase.DEGRADED }
                     },
                     onKittyReady = {
                         runOnUiThread {
@@ -996,8 +998,8 @@ private fun themeFolder(de: String): String = if (de == "xfce" || de == "mate") 
     val tokens = if (isSystemInDarkTheme()) DarkTokens else LightTokens
     val dot = when (health.status) {
         DesktopPhase.RUNNING -> Color(0xFF2E7D32)
-        DesktopPhase.STARTING, DesktopPhase.STOPPING -> Color(0xFFF9A825)
-        DesktopPhase.STOPPED, DesktopPhase.FAILED -> Color(0xFFC62828)
+        DesktopPhase.STARTING, DesktopPhase.DEGRADED, DesktopPhase.STOPPING, DesktopPhase.STOPPED -> Color(0xFFF9A825)
+        DesktopPhase.FAILED -> Color(0xFFC62828)
     }
     var showHealthDetails by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().background(tokens.bg).padding(horizontal = 16.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
@@ -1089,6 +1091,12 @@ private fun formatDiagnostics(diagnostics: Diagnostics, health: DesktopHealthSta
     appendLine("batteryTemperatureC=${diagnostics.batteryTemperatureC}")
     appendLine("thermalStatus=${diagnostics.thermalStatus}")
     appendLine("frameRate=${diagnostics.frameRate}")
+    appendLine("inputToFrameP50Ms=${"%.2f".format(diagnostics.inputToFrameP50Ms)}")
+    appendLine("inputToFrameP95Ms=${"%.2f".format(diagnostics.inputToFrameP95Ms)}")
+    appendLine("inputToCursorP50Ms=${"%.2f".format(diagnostics.inputToCursorP50Ms)}")
+    appendLine("inputToCursorP95Ms=${"%.2f".format(diagnostics.inputToCursorP95Ms)}")
+    appendLine("latencySamples=${diagnostics.latencySamples}")
+    appendLine("cursorPath=${diagnostics.cursorPath}")
     diagnostics.timings.forEach { (key, value) -> appendLine("timing.$key=${value}ms") }
 }
 
