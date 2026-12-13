@@ -21,8 +21,6 @@ import androidx.core.app.NotificationCompat;
 
 import com.termux.R;
 import com.termux.app.desktop.DesktopRuntime;
-import com.termux.x11.MainActivity;
-import com.termux.x11.input.TouchInputHandler;
 import com.termux.app.event.SystemEventReceiver;
 import com.termux.app.terminal.TermuxTerminalSessionActivityClient;
 import com.termux.app.terminal.TermuxTerminalSessionServiceClient;
@@ -812,11 +810,9 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
      * The single unified NativeDesk notification, posted only by this
      * foreground service (id {@code TERMUX_APP_NOTIFICATION_ID}, channel
      * {@code TERMUX_APP_NOTIFICATION_CHANNEL_ID}). It combines the Termux
-     * session/task counts and wake-lock toggle with, while an X11 display
-     * activity exists, the X11 content intent and buttons configured in the
-     * display preferences ({@link TouchInputHandler#setupNotification}).
-     * Would-be second posters (LorieApp) instead request a refresh via
-     * {@code ACTION_REFRESH_NOTIFICATION}.
+     * session/task counts and wake-lock toggle with a display indicator while
+     * a surface is attached. Would-be second posters (LorieApp) instead
+     * request a refresh via {@code ACTION_REFRESH_NOTIFICATION}.
      */
     private Notification buildNotification() {
         final int pendingIntentFlags = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
@@ -841,11 +837,9 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
         final boolean wakeLockHeld = mWakeLock != null;
         if (wakeLockHeld) notificationText += " (wake lock held)";
 
-        // Do not load MainActivity (and libXlorie) just because a terminal
-        // session started. The display activity only exists once a surface is
-        // attached, so a terminal-only start stays independent of X11.
-        MainActivity x11Activity = hasX11Display() ? MainActivity.getFocusedOrAnyInstance() : null;
-        if (x11Activity != null) notificationText += " • " + getString(R.string.notification_x11_display);
+        // Do not load the X11 display activity (or libXlorie) from the
+        // terminal service. The display service owns that lifecycle.
+        if (hasX11Display()) notificationText += " • " + getString(R.string.notification_x11_display);
 
         // If holding a wake or wifi lock consider the notification of high priority since it's using power,
         // otherwise use a low priority
@@ -874,10 +868,6 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
         int actionIcon = wakeLockHeld ? android.R.drawable.ic_lock_idle_lock : android.R.drawable.ic_lock_lock;
         builder.addAction(actionIcon, actionTitle, PendingIntent.getService(this, 2, toggleWakeLockIntent, pendingIntentFlags));
 
-        // X11 content intent and buttons on the same unified notification.
-        if (x11Activity != null && x11Activity.prefs != null)
-            TouchInputHandler.setupNotification(x11Activity, x11Activity.prefs, builder);
-
         return builder.build();
     }
 
@@ -890,8 +880,7 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
 
     /** Update the shown foreground service notification after making any changes that affect it. */
     private boolean hasX11Display() {
-        return DesktopRuntime.INSTANCE.getSurfaceMonitor().isAttached() &&
-            MainActivity.getFocusedOrAnyInstance() != null;
+        return DesktopRuntime.INSTANCE.getSurfaceMonitor().isAttached();
     }
 
     private synchronized void updateNotification() {

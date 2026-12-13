@@ -82,7 +82,7 @@ class DesktopHealthCheckerTest {
         val runner = FakeCommandRunner { command, _ ->
             val script = command.lastOrNull().orEmpty()
             when {
-                script.contains("pgrep -f 'dbus-daemon'") -> CommandResult(1)
+                script.contains("pgrep -f '[d]bus-daemon'") -> CommandResult(1)
                 script.contains("ps -p") -> CommandResult(0, stdout = "termux-x11\n")
                 else -> CommandResult(0)
             }
@@ -99,6 +99,22 @@ class DesktopHealthCheckerTest {
             val script = command.lastOrNull().orEmpty()
             when {
                 script.contains("pactl info") -> CommandResult(1)
+                script.contains("ps -p") -> CommandResult(0, stdout = "termux-x11\n")
+                else -> CommandResult(0)
+            }
+        }
+        val report = checker(paths, state, monitor, runner).check(requireSurface = false)
+        assertEquals(HealthStatus.DOWN, report.status)
+        assertEquals(CheckId.AUDIO_KEYRING, report.failingCheck)
+    }
+
+    @Test
+    fun missingAudioPackageIsDown() {
+        val (paths, state, monitor) = fixture()
+        val runner = FakeCommandRunner { command, _ ->
+            val script = command.lastOrNull().orEmpty()
+            when {
+                script.contains("command -v pulseaudio") -> CommandResult(1)
                 script.contains("ps -p") -> CommandResult(0, stdout = "termux-x11\n")
                 else -> CommandResult(0)
             }

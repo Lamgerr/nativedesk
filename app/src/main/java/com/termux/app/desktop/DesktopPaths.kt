@@ -80,6 +80,7 @@ data class DesktopPaths(val home: File, val prefix: File) {
         put("XAUTHORITY", File(home, ".Xauthority").absolutePath)
         put("XDG_RUNTIME_DIR", runtimeDir.absolutePath)
         put("DBUS_SESSION_BUS_ADDRESS", "unix:path=${runtimeDir.absolutePath}/bus")
+        put("PULSE_SERVER", "unix:${runtimeDir.absolutePath}/pulse/native")
         putAll(extra)
     }
 }
