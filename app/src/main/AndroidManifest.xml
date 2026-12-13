@@ -238,9 +238,8 @@
                 android:value="NativeDesk first-run desktop provisioning" />
         </service>
 
-        <!-- The only owner of the X server and desktop session. It also hosts
-             DesktopSupervisor and is restarted by BOOT_COMPLETED / package
-             update without opening an activity. -->
+        <!-- The only owner of the X server and desktop session. Boot and
+             package-update receivers start it without opening an activity. -->
         <service
             android:name=".app.DesktopSessionService"
             android:exported="false"

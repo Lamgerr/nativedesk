@@ -137,10 +137,9 @@ The extra-keys bar provides Esc/Ctrl/Alt/arrows, keyboard toggle, zoom, preferen
 |---|---|
 | `nativedesk-settings` | Desktop settings app |
 | `nativedesk-secret …` | Secrets vault CLI (above) |
-| `tx11start` | Start X11 display + desktop session |
+| `nd-session` | Start or stop the one X11 display and desktop session |
 | `kitty` | Primary terminal |
 | `zed` | Zed editor |
-| `yapfast` | Yapfast Discord client |
 
 ## Troubleshooting
 
@@ -212,7 +211,6 @@ Commands: `0x01` makeCredential, `0x02` getAssertion, `0x04` authenticatorInfo, 
 - **Termux** (`termux/termux-app`) — base app, terminal emulator, bootstrap. GPLv3 (`LICENSE.md`); terminal-emulator parts retain upstream Apache-2.0 notices.
 - **Termux:X11** (`termux/termux-x11`) — vendored `lorie` display stack, GPLv3, with NativeDesk patches.
 - **Sabamdarif `termux-desktop`** — provisioning derived from it, GPL-3.0-or-later (`provisioning/LICENSE.sabamdarif`).
-- **Yapfast** — Lamgerr's aarch64 rebuild (`Lamgerr/yapfast`, release `termux-aarch64`), fetched at setup time as a separate binary.
 - Packages installed during setup remain under their upstream licenses.
 
 ## Support

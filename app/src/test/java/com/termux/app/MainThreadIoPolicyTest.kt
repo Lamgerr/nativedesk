@@ -27,11 +27,9 @@ class MainThreadIoPolicyTest {
     @Test
     fun applicationOnCreateDoesNotRepairLoginShellInline() {
         val text = source("app/src/main/java/com/termux/app/TermuxApplication.java")
-        assertFalse(
-            "ensureLoginShell must run on the IO executor",
-            Regex("(?m)^\\s*NativeDeskProvisioner\\.ensureLoginShell\\(context\\);").containsMatchIn(text),
-        )
-        assertTrue(text.contains("IO_EXECUTOR.execute(() -> NativeDeskProvisioner.ensureLoginShell(context))"))
+        assertTrue(text.contains("IO_EXECUTOR.execute(() -> {"))
+        assertTrue(text.contains("NativeDeskProvisioner.ensureLoginShell(context);"))
+        assertTrue(text.contains("NativeDeskProvisioner.ensureTheme(context);"))
     }
 
     @Test
@@ -68,8 +66,8 @@ class MainThreadIoPolicyTest {
     fun desktopServiceCopiesSupportScriptsOffTheMainThread() {
         val text = source("app/src/main/java/com/termux/app/DesktopSessionService.kt")
         val onCreate = methodBody(text, "override fun onCreate()")
-        assertTrue(onCreate.contains("worker.execute"))
-        assertTrue(onCreate.contains("ensureSupportScripts(this)"))
+        assertTrue(onCreate.contains("scope.launch"))
+        assertTrue(onCreate.contains("ensureSupportScripts(this@DesktopSessionService)"))
         assertFalse(onCreate.contains("\n        NativeDeskProvisioner.ensureSupportScripts(this)\n"))
     }
 }

@@ -12,187 +12,157 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.termux.R
-import com.termux.app.desktop.AutostartRunner
-import com.termux.app.desktop.CheckId
-import com.termux.app.desktop.DesktopHealthChecker
-import com.termux.app.desktop.DesktopHealthState
 import com.termux.app.desktop.DesktopLog
 import com.termux.app.desktop.DesktopPaths
+import com.termux.app.desktop.DesktopPhase
 import com.termux.app.desktop.DesktopRuntime
-import com.termux.app.desktop.DesktopSupervisor
-import com.termux.app.desktop.HealthStatus
-import com.termux.app.desktop.HealthStore
-import com.termux.app.desktop.InstallLock
-import com.termux.app.desktop.InstallStatus
-import com.termux.app.desktop.MissingStepRepair
+import com.termux.app.desktop.DesktopSession
+import com.termux.app.desktop.DesktopState
+import com.termux.app.desktop.DesktopStateMachine
+import com.termux.app.desktop.DiagnosticsReader
 import com.termux.app.desktop.ProcessCommandRunner
-import com.termux.app.desktop.RepairGate
-import com.termux.app.desktop.RepairLadder
-import com.termux.app.desktop.SetupEngine
-import com.termux.app.desktop.SetupRequestStore
-import com.termux.app.desktop.SoftwareRenderingStore
 import com.termux.app.desktop.StateStore
 import com.termux.app.desktop.StorageRequirements
 import com.termux.app.desktop.checkStorage
 import com.termux.app.desktop.formatBytes
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
-import java.util.concurrent.Executors
-import java.util.concurrent.atomic.AtomicBoolean
+import java.io.File
 
-/**
- * Owns the single X server and desktop session, and hosts DesktopSupervisor.
- * Activities only attach and detach a surface; they never start X or the
- * session themselves.
- */
+/** The one owner of the desktop process group. */
 class DesktopSessionService : Service() {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val handler = Handler(Looper.getMainLooper())
-    private val worker = Executors.newSingleThreadExecutor { runnable ->
-        Thread(runnable, "nativedesk-desktop").apply { isDaemon = true }
-    }
-    private val ensureLock = Any()
-    private val ensureInFlight = AtomicBoolean(false)
-    @Volatile private var pendingEnsure: EnsureRequest? = null
     private lateinit var paths: DesktopPaths
-    private lateinit var stateStore: StateStore
-    private lateinit var supervisor: DesktopSupervisor
+    private lateinit var session: DesktopSession
+    private lateinit var machine: DesktopStateMachine
+    private lateinit var provisioning: Job
     @Volatile private var visible = false
-    @Volatile private var lastStatus: HealthStatus? = null
     @Volatile private var lowStorageWarned = false
-    @Volatile private var supportReady = false
-
-    private val periodicCheck = object : Runnable {
-        override fun run() {
-            val surfaceVisible = DesktopRuntime.surfaceMonitor.isAttached()
-            // Boot and periodic checks must not autostart the desktop. The
-            // explicit Open desktop path sets allowStart=true.
-            requestEnsure(surfaceVisible, allowStart = false)
-            if (visible || surfaceVisible) worker.execute { warnIfStorageLow() }
-            handler.postDelayed(this, if (visible || surfaceVisible) VISIBLE_INTERVAL_MS else BACKGROUND_INTERVAL_MS)
-        }
+    private var thermalListener: PowerManager.OnThermalStatusChangedListener? = null
+    private val autoStop = Runnable {
+        if (!visible && !keepRunning()) scope.launch { session.stop() }
     }
 
     override fun onCreate() {
         super.onCreate()
         paths = DesktopPaths.fromFilesDir(filesDir)
-        worker.execute {
+        machine = DesktopStateMachine()
+        session = DesktopSession(
+            paths = paths,
+            runner = ProcessCommandRunner(),
+            machine = machine,
+            log = { DesktopLog.append(paths.desktopLogFile, it) },
+        )
+        provisioning = scope.launch {
             paths.ensureDirectories()
-            NativeDeskProvisioner.ensureSupportScripts(this)
-            supportReady = true
+            NativeDeskProvisioner.ensureSupportScripts(this@DesktopSessionService)
+            NativeDeskProvisioner.ensureTheme(this@DesktopSessionService)
         }
-        stateStore = StateStore(paths.stateFile)
-        val runner = ProcessCommandRunner()
-        val software = SoftwareRenderingStore(paths.renderingMode)
-        val healthStore = HealthStore(paths.healthFile)
-        val checker = DesktopHealthChecker(
-            paths = paths,
-            runner = runner,
-            stateStore = stateStore,
-            surfaceMonitor = DesktopRuntime.surfaceMonitor,
-            freeBytes = { paths.usableSpace() },
-            softwareRendering = { software.isSoftware() },
-        )
-        val setupEngine = SetupEngine(
-            paths = paths,
-            runner = runner,
-            stateStore = stateStore,
-            lock = InstallLock(paths.installLockFile),
-            requestStore = SetupRequestStore(paths.setupRequestFile),
-            autostart = AutostartRunner(paths, runner),
-        )
-        val starter = TermuxDesktopStarter(this, paths)
-        val ladder = RepairLadder(
-            paths = paths,
-            runner = runner,
-            softwareRendering = software,
-            missingSteps = MissingStepRepair { setupEngine.resumeMissingSteps() },
-            starter = starter,
-            log = { DesktopLog.append(paths.healthLog, it) },
-        )
-        supervisor = DesktopSupervisor(
-            paths = paths,
-            stateStore = stateStore,
-            checker = checker,
-            ladder = ladder,
-            healthStore = healthStore,
-            installLock = InstallLock(paths.installLockFile),
-            runner = runner,
-            starter = starter,
-            softwareRendering = software,
-            gate = RepairGate(),
-            log = { DesktopLog.append(paths.healthLog, it) },
-        )
         startAsForeground()
         scope.launch {
-            supervisor.state.collectLatest { state ->
+            machine.state.collectLatest { state ->
                 DesktopRuntime.publish(state)
                 updateNotification(state)
             }
         }
-        handler.post(periodicCheck)
+        registerThermalListener()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent == null) {
-            // START_STICKY after a process kill: restore only a desktop the
-            // user explicitly opened before. Boot uses ACTION_FULL_CHECK.
-            worker.execute {
-                if (paths.desktopRequested.isFile)
-                    requestEnsure(DesktopRuntime.surfaceMonitor.isAttached(), allowStart = true)
-            }
-            return START_STICKY
-        }
-        when (intent.action) {
+        when (intent?.action) {
+            null -> if (paths.desktopRequested.isFile) ensure(allowStart = true)
             ACTION_ENSURE -> {
                 visible = intent.getBooleanExtra(EXTRA_VISIBLE, visible)
-                requestEnsure(
-                    DesktopRuntime.surfaceMonitor.isAttached(),
-                    allowStart = intent.getBooleanExtra(EXTRA_ALLOW_START, true),
-                )
+                ensure(intent.getBooleanExtra(EXTRA_ALLOW_START, true))
             }
-            ACTION_FULL_CHECK -> requestEnsure(false, allowStart = false)
+            ACTION_FULL_CHECK -> ensure(intent.getBooleanExtra(EXTRA_ALLOW_START, paths.autostartEnabled.isFile))
             ACTION_VISIBLE -> {
                 visible = true
-                requestEnsure(DesktopRuntime.surfaceMonitor.isAttached(), allowStart = true)
-                reschedule()
+                handler.removeCallbacks(autoStop)
+                ensure(true)
             }
             ACTION_INVISIBLE -> {
                 visible = false
-                reschedule()
+                scheduleAutoStop()
             }
             ACTION_SURFACE_ATTACHED -> {
                 visible = true
                 DesktopRuntime.attachSurface()
-                requestEnsure(true, allowStart = true)
+                ensure(true)
             }
             ACTION_SURFACE_DETACHED -> DesktopRuntime.detachSurface()
-            ACTION_FRAME -> DesktopRuntime.onFrame()
-            ACTION_FIX -> worker.execute { supervisor.repair(userInitiated = true) }
-            ACTION_STOP -> {
-                handler.removeCallbacks(periodicCheck)
-                worker.execute {
-                    paths.desktopRequested.delete()
-                    handler.post {
-                        stopForeground(true)
-                        stopSelf()
-                    }
-                }
+            ACTION_FRAME -> {
+                DesktopRuntime.onFrame()
+                if (session.shouldPostFrame()) scope.launch { session.onFrame() }
+            }
+            ACTION_FIX -> ensure(true)
+            ACTION_DIAGNOSTICS -> publishDiagnostics()
+            ACTION_STOP -> scope.launch {
+                paths.desktopRequested.delete()
+                session.stop()
+                stopForeground(true)
+                stopSelf()
             }
         }
         return START_STICKY
     }
 
+    private fun ensure(allowStart: Boolean) {
+        scope.launch {
+            provisioning.join()
+            if (allowStart && !StateStore(paths.stateFile).load().isComplete) {
+                val state = machine.transition(DesktopPhase.STOPPED, "Finish setup before opening the desktop.")
+                publishDiagnostics(state)
+                return@launch
+            }
+            if (allowStart) paths.desktopRequested.writeText("1\n")
+            val state = session.ensureRunning(allowStart)
+            warnIfStorageLow()
+            publishDiagnostics(state)
+        }
+    }
+
+    private fun publishDiagnostics(state: DesktopState = machine.current()) {
+        val pid = runCatching { paths.sessionPidFile.readText().trim().toInt() }.getOrNull()
+        DesktopRuntime.publishDiagnostics(DiagnosticsReader.read(this, state, pid))
+    }
+
+    private fun scheduleAutoStop() {
+        handler.removeCallbacks(autoStop)
+        if (keepRunning()) return
+        handler.postDelayed(autoStop, BACKGROUND_STOP_MS)
+    }
+
+    private fun keepRunning(): Boolean =
+        getSharedPreferences("nativedesk-preflight", Context.MODE_PRIVATE)
+            .getBoolean("keepDesktopRunning", false)
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= TRIM_MEMORY_UI_HIDDEN && !visible) {
+            handler.removeCallbacks(autoStop)
+            scope.launch { session.stop() }
+        }
+    }
+
     override fun onDestroy() {
-        handler.removeCallbacks(periodicCheck)
-        worker.shutdownNow()
+        handler.removeCallbacks(autoStop)
+        thermalListener?.let { listener ->
+            if (Build.VERSION.SDK_INT >= 29) {
+                (getSystemService(Context.POWER_SERVICE) as PowerManager)
+                    .removeThermalStatusListener(listener)
+            }
+        }
         scope.cancel()
         stopForeground(true)
         super.onDestroy()
@@ -200,48 +170,39 @@ class DesktopSessionService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
-    private fun reschedule() {
-        handler.removeCallbacks(periodicCheck)
-        handler.post(periodicCheck)
-    }
-
-    private fun requestEnsure(requireSurface: Boolean, allowStart: Boolean) {
-        synchronized(ensureLock) {
-            if (ensureInFlight.get()) {
-                pendingEnsure = EnsureRequest(requireSurface, allowStart)
-                return
-            }
-            ensureInFlight.set(true)
-        }
-        worker.execute {
-            try {
-                if (!supportReady) {
-                    NativeDeskProvisioner.ensureSupportScripts(this)
-                    supportReady = true
-                }
-                if (allowStart) paths.desktopRequested.writeText("1\n")
-                var request = EnsureRequest(requireSurface, allowStart)
-                while (true) {
-                    supervisor.ensureRunning(request.requireSurface, request.allowStart)
-                    val next = synchronized(ensureLock) {
-                        pendingEnsure.also { pendingEnsure = null }
-                    } ?: break
-                    request = next
-                }
-            } finally {
-                synchronized(ensureLock) {
-                    ensureInFlight.set(false)
-                    pendingEnsure = null
-                }
+    private fun registerThermalListener() {
+        if (Build.VERSION.SDK_INT < 29) return
+        val power = getSystemService(Context.POWER_SERVICE) as PowerManager
+        val listener = PowerManager.OnThermalStatusChangedListener { status ->
+            scope.launch {
+                val state = session.onThermalStatus(status)
+                publishDiagnostics(state)
+                if (status >= PowerManager.THERMAL_STATUS_SEVERE) notifyThermalOnce()
             }
         }
+        thermalListener = listener
+        power.addThermalStatusListener(listener)
     }
 
-    private data class EnsureRequest(val requireSurface: Boolean, val allowStart: Boolean)
+    private var thermalNotified = false
+    private fun notifyThermalOnce() {
+        if (thermalNotified) return
+        thermalNotified = true
+        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        manager.notify(
+            THERMAL_NOTIFICATION_ID,
+            NotificationCompat.Builder(this, CHANNEL_ID)
+                .setContentTitle("Desktop paused")
+                .setContentText("The phone is hot. Rendering is paused until it cools down.")
+                .setSmallIcon(R.drawable.ic_service_notification)
+                .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+                .build(),
+        )
+    }
 
     private fun startAsForeground() {
         createChannel()
-        val notification = buildNotification(DesktopRuntime.health.value)
+        val notification = buildNotification(machine.current())
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         } else {
@@ -249,29 +210,20 @@ class DesktopSessionService : Service() {
         }
     }
 
-    private fun updateNotification(state: DesktopHealthState) {
-        if (state.status == lastStatus && state.status != HealthStatus.FAILED) return
-        lastStatus = state.status
-        // Keep the mandatory foreground notification current without raising
-        // a new alert for successful self-repairs. Only FAILED is user-facing.
-        if (state.status != HealthStatus.FAILED) {
+    private fun updateNotification(state: DesktopState) {
+        if (state.status == DesktopPhase.FAILED) {
+            val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            manager.notify(NOTIFICATION_ID, buildNotification(state))
+        } else {
             startForeground(NOTIFICATION_ID, buildNotification(state))
-            return
         }
-        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        manager.notify(NOTIFICATION_ID, buildNotification(state))
     }
 
-    private fun buildNotification(state: DesktopHealthState): Notification {
+    private fun buildNotification(state: DesktopState): Notification {
         createChannel()
         val open = Intent(this, NativeDeskSetupActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-        val content = PendingIntent.getActivity(
-            this,
-            0,
-            open,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
+        val content = PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle(getString(R.string.application_name))
             .setContentText(state.message)
@@ -281,18 +233,12 @@ class DesktopSessionService : Service() {
             .setSilent(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setContentIntent(content)
-
-        if (state.status == HealthStatus.FAILED) {
+        if (state.status == DesktopPhase.FAILED) {
             val fix = Intent(this, DesktopSessionService::class.java).setAction(ACTION_FIX)
             builder.addAction(
                 0,
                 "Fix desktop",
-                PendingIntent.getService(
-                    this,
-                    2,
-                    fix,
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-                ),
+                PendingIntent.getService(this, 2, fix, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE),
             )
         }
         return builder.build()
@@ -302,51 +248,38 @@ class DesktopSessionService : Service() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (manager.getNotificationChannel(CHANNEL_ID) == null) {
-            manager.createNotificationChannel(
-                NotificationChannel(CHANNEL_ID, "Desktop health", NotificationManager.IMPORTANCE_LOW),
-            )
+            manager.createNotificationChannel(NotificationChannel(CHANNEL_ID, "Desktop", NotificationManager.IMPORTANCE_LOW))
         }
     }
 
     private fun warnIfStorageLow() {
-        val storage = checkStorage(
-            paths.usableSpace(),
-            StorageRequirements.LOW_SPACE_BYTES,
-        )
-        if (storage.low && !lowStorageWarned) {
-            lowStorageWarned = true
-            val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            val open = Intent(this, NativeDeskSetupActivity::class.java)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-            val notification = NotificationCompat.Builder(this, CHANNEL_ID)
+        val storage = checkStorage(paths.usableSpace(), StorageRequirements.LOW_SPACE_BYTES)
+        if (!storage.low || lowStorageWarned) {
+            if (!storage.low) lowStorageWarned = false
+            return
+        }
+        lowStorageWarned = true
+        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val open = Intent(this, NativeDeskSetupActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        manager.notify(
+            STORAGE_NOTIFICATION_ID,
+            NotificationCompat.Builder(this, CHANNEL_ID)
                 .setContentTitle("Storage is low")
-                .setContentText(
-                    "Only ${formatBytes(storage.freeBytes)} free. Free at least " +
-                        "${formatBytes(StorageRequirements.LOW_SPACE_BYTES)} for the desktop.",
-                )
+                .setContentText("Only ${formatBytes(storage.freeBytes)} free. Free at least ${formatBytes(StorageRequirements.LOW_SPACE_BYTES)}.")
                 .setSmallIcon(R.drawable.ic_service_notification)
                 .setPriority(NotificationCompat.PRIORITY_DEFAULT)
-                .setContentIntent(
-                    PendingIntent.getActivity(
-                        this,
-                        1,
-                        open,
-                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-                    ),
-                )
-                .build()
-            manager.notify(STORAGE_NOTIFICATION_ID, notification)
-        } else if (!storage.low) {
-            lowStorageWarned = false
-        }
+                .setContentIntent(PendingIntent.getActivity(this, 1, open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
+                .build(),
+        )
     }
 
     companion object {
-        private const val CHANNEL_ID = "nativedesk_desktop_health"
+        private const val CHANNEL_ID = "nativedesk_desktop"
         private const val NOTIFICATION_ID = 4711
         private const val STORAGE_NOTIFICATION_ID = 4712
-        private const val VISIBLE_INTERVAL_MS = 30_000L
-        private const val BACKGROUND_INTERVAL_MS = 15 * 60_000L
+        private const val THERMAL_NOTIFICATION_ID = 4713
+        private const val BACKGROUND_STOP_MS = 10 * 60_000L
         const val ACTION_ENSURE = "com.termux.app.desktop.ENSURE"
         const val ACTION_FULL_CHECK = "com.termux.app.desktop.FULL_CHECK"
         const val ACTION_VISIBLE = "com.termux.app.desktop.VISIBLE"
@@ -355,55 +288,48 @@ class DesktopSessionService : Service() {
         const val ACTION_SURFACE_DETACHED = "com.termux.app.desktop.SURFACE_DETACHED"
         const val ACTION_FRAME = "com.termux.app.desktop.FRAME"
         const val ACTION_FIX = "com.termux.app.desktop.FIX"
+        const val ACTION_DIAGNOSTICS = "com.termux.app.desktop.DIAGNOSTICS"
         const val ACTION_STOP = "com.termux.app.desktop.STOP"
         private const val EXTRA_VISIBLE = "visible"
         private const val EXTRA_ALLOW_START = "allow_start"
 
-        fun ensureRunning(context: Context, visible: Boolean = false, allowStart: Boolean = true) {
-            start(
-                context,
-                Intent(context, DesktopSessionService::class.java)
-                    .setAction(ACTION_ENSURE)
-                    .putExtra(EXTRA_VISIBLE, visible)
-                    .putExtra(EXTRA_ALLOW_START, allowStart),
-            )
-        }
+        fun ensureRunning(context: Context, visible: Boolean = false, allowStart: Boolean = true) = start(
+            context,
+            Intent(context, DesktopSessionService::class.java)
+                .setAction(ACTION_ENSURE)
+                .putExtra(EXTRA_VISIBLE, visible)
+                .putExtra(EXTRA_ALLOW_START, allowStart),
+        )
 
-        fun fullCheck(context: Context) {
-            start(context, Intent(context, DesktopSessionService::class.java).setAction(ACTION_FULL_CHECK))
-        }
+        fun fullCheck(context: Context, allowStart: Boolean = false) = start(
+            context,
+            Intent(context, DesktopSessionService::class.java)
+                .setAction(ACTION_FULL_CHECK)
+                .putExtra(EXTRA_ALLOW_START, allowStart),
+        )
 
-        fun setVisible(context: Context, visible: Boolean) {
-            start(context, Intent(context, DesktopSessionService::class.java).setAction(if (visible) ACTION_VISIBLE else ACTION_INVISIBLE))
-        }
+        fun setVisible(context: Context, visible: Boolean) = start(
+            context,
+            Intent(context, DesktopSessionService::class.java).setAction(if (visible) ACTION_VISIBLE else ACTION_INVISIBLE),
+        )
 
-        fun repair(context: Context) {
-            start(context, Intent(context, DesktopSessionService::class.java).setAction(ACTION_FIX))
-        }
-
-        @JvmStatic
-        fun surfaceAttached(context: Context) {
-            start(context, Intent(context, DesktopSessionService::class.java).setAction(ACTION_SURFACE_ATTACHED))
-        }
+        fun repair(context: Context) = start(context, Intent(context, DesktopSessionService::class.java).setAction(ACTION_FIX))
 
         @JvmStatic
-        fun surfaceDetached(context: Context) {
-            start(context, Intent(context, DesktopSessionService::class.java).setAction(ACTION_SURFACE_DETACHED))
-        }
+        fun surfaceAttached(context: Context) = start(context, Intent(context, DesktopSessionService::class.java).setAction(ACTION_SURFACE_ATTACHED))
 
-        fun frame(context: Context) {
-            start(context, Intent(context, DesktopSessionService::class.java).setAction(ACTION_FRAME))
-        }
+        @JvmStatic
+        fun surfaceDetached(context: Context) = start(context, Intent(context, DesktopSessionService::class.java).setAction(ACTION_SURFACE_DETACHED))
+
+        fun frame(context: Context) = start(context, Intent(context, DesktopSessionService::class.java).setAction(ACTION_FRAME))
+
+        fun diagnostics(context: Context) = start(context, Intent(context, DesktopSessionService::class.java).setAction(ACTION_DIAGNOSTICS))
 
         private fun start(context: Context, intent: Intent) {
             try {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    ContextCompat.startForegroundService(context, intent)
-                } else {
-                    context.startService(intent)
-                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) ContextCompat.startForegroundService(context, intent)
+                else context.startService(intent)
             } catch (throwable: Throwable) {
-                // Background-start limits must never crash the activity.
                 android.util.Log.w("NativeDesk", "Could not start desktop service", throwable)
             }
         }

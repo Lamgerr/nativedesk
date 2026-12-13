@@ -1,0 +1,125 @@
+package com.termux.app.desktop
+
+import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+/** One process group, one script, one check on open. */
+class DesktopSession(
+    private val paths: DesktopPaths,
+    private val runner: CommandRunner,
+    private val machine: DesktopStateMachine,
+    private val socketCheck: (File, Long) -> Boolean = { socket, timeout -> UnixSocketProbe.canConnect(socket, timeout) },
+    private val processAlive: (Int) -> Boolean = { File("/proc/$it").exists() },
+    private val clock: () -> Long = System::currentTimeMillis,
+    private val log: (String) -> Unit = {},
+) {
+    private val mutex = Mutex()
+    private val firstFrame = AtomicBoolean(false)
+    @Volatile private var thermal = 0
+
+    suspend fun ensureRunning(allowStart: Boolean = true): DesktopState = mutex.withLock {
+        val existing = check()
+        if (existing == null) return@withLock publishRunning()
+        if (!allowStart) return@withLock machine.transition(DesktopPhase.STOPPED, existing)
+        startLocked()
+    }
+
+    suspend fun restartOnce(): DesktopState = mutex.withLock {
+        run("stop", 12_000)
+        startLocked()
+    }
+
+    suspend fun stop(): DesktopState = mutex.withLock {
+        machine.transition(DesktopPhase.STOPPING, "Stopping desktop…")
+        run("stop", 12_000)
+        machine.transition(DesktopPhase.STOPPED, "Desktop is stopped.")
+    }
+
+    fun shouldPostFrame(): Boolean = !firstFrame.get()
+
+    fun onFrame() {
+        if (!firstFrame.compareAndSet(false, true)) return
+        if (!paths.ndSession.isFile) return
+        runner.run(listOf(paths.ndSession.absolutePath, "post-frame"), paths.environment(), paths.home, 5_000)
+    }
+
+    suspend fun onThermalStatus(status: Int): DesktopState {
+        thermal = status
+        val current = machine.current()
+        return when {
+            status >= 4 -> machine.transition(DesktopPhase.FAILED, "Device is too hot; rendering paused.", "thermal", current.timings, current.softwareRendering, status)
+            status >= 3 -> machine.transition(DesktopPhase.FAILED, "Device is hot; rendering paused.", "thermal", current.timings, current.softwareRendering, status)
+            else -> machine.transition(DesktopPhase.RUNNING, "Desktop is ready.", null, current.timings, current.softwareRendering, status)
+        }
+    }
+
+    fun check(): String? {
+        if (!paths.xSocket.exists()) return "The X server is not running."
+        if (!socketCheck(paths.xSocket, 800)) return "The X server does not answer."
+        val pid = readPid(paths.sessionPidFile) ?: return "The desktop session pid is missing."
+        if (!processAlive(pid)) return "The desktop session is not alive."
+        return null
+    }
+
+    private suspend fun startLocked(): DesktopState {
+        machine.transition(DesktopPhase.STARTING, "Starting desktop…", software = isSoftware())
+        val started = clock()
+        val result = run("start", 20_000)
+        if (!result.succeeded) {
+            return machine.transition(DesktopPhase.FAILED, cleanError(result), "session", mapOf("start" to clock() - started), isSoftware(), thermal)
+        }
+        if (!socketCheck(paths.xSocket, 8_000)) {
+            run("stop", 8_000)
+            val retry = run("start", 20_000)
+            if (!retry.succeeded || !socketCheck(paths.xSocket, 8_000)) {
+                return machine.transition(DesktopPhase.FAILED, "The desktop could not start. Open diagnostics for details.", "display", mapOf("start" to clock() - started), isSoftware(), thermal)
+            }
+        }
+        return machine.transition(DesktopPhase.RUNNING, "Desktop is ready.", null, mapOf("start" to clock() - started), isSoftware(), thermal)
+    }
+
+    private suspend fun publishRunning(): DesktopState {
+        val timings = machine.current().timings
+        return machine.transition(DesktopPhase.RUNNING, "Desktop is ready.", null, timings, isSoftware(), thermal)
+    }
+
+    private fun run(action: String, timeoutMs: Long): CommandResult {
+        if (!paths.ndSession.isFile) return CommandResult(127, stderr = "nd-session is missing")
+        val result = runner.run(
+            listOf(paths.ndSession.absolutePath, action),
+            paths.environment(),
+            paths.home,
+            timeoutMs,
+        )
+        log("nd-session $action exit=${result.exitCode} timeout=${result.timedOut}")
+        return result
+    }
+
+    private fun cleanError(result: CommandResult): String =
+        result.combined().lineSequence().firstOrNull { it.isNotBlank() }?.take(160)
+            ?: "The desktop could not start. Open diagnostics for details."
+
+    private fun readPid(file: File): Int? = runCatching { file.readText().trim().toInt() }.getOrNull()
+
+    private fun isSoftware(): Boolean = paths.renderingMode.isFile &&
+        runCatching { paths.renderingMode.readText().trim() }.getOrDefault("") == "software"
+
+    /** Blocking local-socket connect with a hard timeout. */
+    object UnixSocketProbe {
+        fun canConnect(socket: File, timeoutMs: Long): Boolean {
+            if (!socket.exists()) return false
+            val worker = Thread {
+                try {
+                    android.net.LocalSocket().use { it.connect(android.net.LocalSocketAddress(socket.absolutePath, android.net.LocalSocketAddress.Namespace.FILESYSTEM)) }
+                } catch (_: Throwable) {
+                }
+            }
+            worker.isDaemon = true
+            worker.start()
+            worker.join(timeoutMs)
+            return !worker.isAlive
+        }
+    }
+}

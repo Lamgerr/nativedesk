@@ -34,8 +34,6 @@ enum class SetupStep(val key: String, val title: String) {
 
     companion object {
         fun fromKey(key: String?): SetupStep? = entries.firstOrNull { it.key == key }
-
-        val repairSteps: List<SetupStep> = listOf(BASE, CONFIGURE, VERIFY, FINALIZE)
     }
 }
 

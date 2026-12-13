@@ -1,4 +1,4 @@
-# NativeDesk shell startup. Keep this file free of downloads and installs.
-if [ -r "$HOME/.local/share/blesh/ble.sh" ]; then
-    source "$HOME/.local/share/blesh/ble.sh"
+# NativeDesk bash startup: no downloads, no git, no compile, no blocking exec.
+if [ -n "${BASH_VERSION:-}" ]; then
+    PS1='\[\e[32m\]\w\[\e[0m\] \$ '
 fi
