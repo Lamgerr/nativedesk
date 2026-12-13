@@ -576,7 +576,7 @@ command -v nativedesk-secret >/dev/null 2>&1 || fail "nativedesk-secret CLI miss
 if [ ! -x "$PREFIX/var/lib/proot-distro/containers/debian/rootfs/usr/local/bin/yapfast" ]; then
     log "WARNING: Yapfast binary was not downloaded during setup (see warning above); its launcher is installed and will explain how to finish the install."
 fi
-command -v "${de_startup:-startxfce4}" >/dev/null 2>&1 || fail "Selected desktop startup ${de_startup:-startxfce4} missing after installation."
+command -v "${de_startup:-xfce4-session}" >/dev/null 2>&1 || fail "Selected desktop startup ${de_startup:-xfce4-session} missing after installation."
 command -v tx11start >/dev/null 2>&1 || fail "X11 startup missing after installation."
 
 touch "$HOME/.nativedesk-provisioned"

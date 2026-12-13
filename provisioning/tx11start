@@ -15,7 +15,7 @@ if [ -f "$CONFIG" ]; then
 fi
 
 display_number=0
-de_startup="${de_startup:-startxfce4}"
+de_startup="${de_startup:-xfce4-session}"
 termux_hw_answer="${termux_hw_answer:-virgl_angle}"
 enable_hw_acc="${enable_hw_acc:-y}"
 
@@ -24,6 +24,14 @@ export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-$TMPDIR}"
 export XDG_SESSION_TYPE=x11
 export XDG_CURRENT_DESKTOP=XFCE
 export XDG_SESSION_DESKTOP=xfce
+# Never let GTK/Qt/Clutter clients fall back to a Wayland socket left in
+# the environment; Termux:X11 is an X11 server only.
+export GDK_BACKEND=x11
+export QT_QPA_PLATFORM=xcb
+export CLUTTER_BACKEND=x11
+export SDL_VIDEODRIVER=x11
+export NO_AT_BRIDGE=1
+unset WAYLAND_DISPLAY
 export XAUTHORITY="${XAUTHORITY:-$HOME/.Xauthority}"
 mkdir -p "$XDG_RUNTIME_DIR" "$TMPDIR/.X11-unix" "$HOME/.nativedesk" 2>/dev/null || true
 touch "$XAUTHORITY" 2>/dev/null || true
@@ -38,6 +46,10 @@ display_suffix="${DISPLAY#:}"
 display_suffix="${display_suffix%%.*}"
 X_SOCKET="$TMPDIR/.X11-unix/X$display_suffix"
 X_LOCK="$TMPDIR/.X$display_suffix-lock"
+# termux-x11 runs Xwayland with -displayfd (nolock), so X_LOCK is normally
+# absent. Keep the launcher's own PID so a later launch can tell a live server
+# from a socket left behind by a killed one.
+X_PIDFILE="$TMPDIR/nativedesk-x11.pid"
 
 # One launcher at a time. A stale lock is reclaimed when its owner is gone.
 LOCKDIR="$TMPDIR/nativedesk-tx11start.lock"
@@ -70,16 +82,36 @@ on_signal() {
 trap cleanup EXIT
 trap on_signal INT TERM
 
-# Trust a live socket. The old xrdb probe could fail for an unauthenticated
-# server, delete its socket, and then fail to start a replacement while the
-# original server still held the display lock.
+# Trust a live socket. A process probe avoids the old xrdb failure on an
+# unauthenticated server and still detects a stale socket after an upgrade.
+#
 server_alive() {
     [ -S "$X_SOCKET" ] || return 1
+    if [ -f "$X_PIDFILE" ]; then
+        x_pid="$(cat "$X_PIDFILE" 2>/dev/null | tr -d ' ' || true)"
+        if [ -n "$x_pid" ] && kill -0 "$x_pid" 2>/dev/null; then
+            return 0
+        fi
+        return 1
+    fi
+    # Termux:X11 starts Xwayland with -displayfd, which implies -nolock, so
+    # an X0-lock file is normally absent. For an install upgraded from an
+    # older NativeDesk there is no PID file yet; probe the server instead of
+    # trusting a socket that a killed session may have left behind.
     if [ -f "$X_LOCK" ]; then
         lock_pid="$(head -n 1 "$X_LOCK" 2>/dev/null | tr -d ' ' || true)"
         if [ -n "$lock_pid" ] && kill -0 "$lock_pid" 2>/dev/null; then
             return 0
         fi
+        return 1
+    fi
+    legacy_pid="$(ps -A -o PID,ARGS 2>/dev/null | awk '/com\.termux\.x11\.Loader|termux-x11|Xwayland/ && !/awk/ {print $1; exit}')"
+    if [ -n "$legacy_pid" ] && kill -0 "$legacy_pid" 2>/dev/null; then
+        printf '%s\n' "$legacy_pid" >"$X_PIDFILE"
+        return 0
+    fi
+    # If ps is available and found no server process, the socket is stale.
+    if ps -A -o PID,ARGS >/dev/null 2>&1; then
         return 1
     fi
     return 0
@@ -90,7 +122,7 @@ if [ -S "$X_SOCKET" ] && server_alive; then
     x_server_reused=1
 else
     x_server_reused=0
-    rm -f "$X_LOCK" "$X_SOCKET" 2>/dev/null || true
+    rm -f "$X_LOCK" "$X_SOCKET" "$X_PIDFILE" 2>/dev/null || true
     if ! command -v termux-x11 >/dev/null 2>&1; then
         echo "ERROR: termux-x11 is not installed"
         printf 'failed termux-x11-missing\n' >"$STATUS" 2>/dev/null || true
@@ -99,6 +131,7 @@ else
     echo "Starting termux-x11 $DISPLAY"
     termux-x11 "$DISPLAY" &
     x11_pid=$!
+    printf '%s\n' "$x11_pid" >"$X_PIDFILE"
     i=0
     while [ "$i" -lt 150 ]; do
         [ -S "$X_SOCKET" ] && break
@@ -116,6 +149,10 @@ if [ ! -S "$X_SOCKET" ]; then
     printf 'failed x-socket-missing\n' >"$STATUS" 2>/dev/null || true
     exit 1
 fi
+# Give the server a moment to finish initialization before the display
+# activity connects to it. Opening the activity on the first appearance of
+# the socket races with X server startup on slower devices.
+sleep 0.5
 printf 'ready %s\n' "$DISPLAY" >"$STATUS" 2>/dev/null || true
 
 if [ "${NATIVEDESK_NO_ACTIVITY:-0}" != 1 ]; then
@@ -175,6 +212,13 @@ case "$rendering_mode" in
         export GALLIUM_DRIVER=llvmpipe
         ;;
 esac
+
+# startxfce4 is a wrapper that may try to launch its own X server. Once
+# tx11start has a server, run the session directly (Termux:X11's documented
+# xfce4-session path) and keep all clients on X11.
+if [ "$de_startup" = startxfce4 ]; then
+    de_startup=xfce4-session
+fi
 
 if ! command -v "$de_startup" >/dev/null 2>&1; then
     echo "ERROR: desktop command '$de_startup' is not installed"

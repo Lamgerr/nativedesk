@@ -966,7 +966,7 @@ void Renderer::redrawLocked(bool* waitingForBuffers) {
 
     // Wait until root window drawing is finished before giving control back to X server
     if (fence != EGL_NO_SYNC_KHR)
-        waitForFence(egl_display, fence, 0);
+        waitForFence(egl_display, fence, EGL_SYNC_FLUSH_COMMANDS_BIT_KHR);
     waitForNextFrame = true;
     pthread_mutex_unlock(&lock);
 
