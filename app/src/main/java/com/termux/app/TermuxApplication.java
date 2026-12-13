@@ -4,8 +4,6 @@ import android.content.Context;
 import android.os.StrictMode;
 
 import com.termux.BuildConfig;
-import com.termux.app.desktop.AnrTraceWriter;
-import com.termux.app.desktop.DesktopPaths;
 import com.termux.app.desktop.DesktopRuntime;
 import com.termux.x11.SurfaceLifecycleBridge;
 import com.termux.shared.errors.Error;
@@ -57,11 +55,13 @@ public class TermuxApplication extends com.termux.x11.LorieApp {
         }
 
         Context context = getApplicationContext();
-        AnrTraceWriter.INSTANCE.writeAsync(context, DesktopPaths.Companion.fromFilesDir(context.getFilesDir()));
         // Repair a login shell link written by old Termux chsh versions before
         // TermuxActivity can start its terminal. The repair touches the file
         // system, so it must never run on the main thread.
-        IO_EXECUTOR.execute(() -> NativeDeskProvisioner.ensureLoginShell(context));
+        IO_EXECUTOR.execute(() -> {
+            NativeDeskProvisioner.ensureLoginShell(context);
+            NativeDeskProvisioner.ensureTheme(context);
+        });
 
         // The single X11 activity only reports its surface lifecycle; the
         // DesktopSessionService owns the X server and session. Register through

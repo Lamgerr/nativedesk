@@ -147,7 +147,9 @@ import com.termux.app.desktop.DesktopHealthState
 import com.termux.app.desktop.DesktopLog
 import com.termux.app.desktop.DesktopPaths
 import com.termux.app.desktop.DesktopRuntime
-import com.termux.app.desktop.HealthStatus
+import com.termux.app.desktop.DesktopPhase
+import com.termux.app.desktop.Diagnostics
+import com.termux.app.desktop.ProcessCommandRunner
 import com.termux.app.desktop.InstallStatus
 import com.termux.app.desktop.SetupRequest
 import com.termux.app.desktop.SetupRequestStore
@@ -157,6 +159,7 @@ import com.termux.app.desktop.checkStorage
 import com.termux.app.desktop.formatBytes
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
 import androidx.compose.runtime.withFrameNanos
@@ -296,7 +299,10 @@ class NativeDeskSetupActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         lifecycleScope.launch {
-            val storage = withContext(Dispatchers.IO) { checkStorage(paths.usableSpace()) }
+            val storage = withContext(Dispatchers.IO) {
+                NativeDeskProvisioner.ensureTheme(this@NativeDeskSetupActivity)
+                checkStorage(paths.usableSpace())
+            }
             storageMessage = storage.message
             showStorageDialog = !storage.ok
         }
@@ -304,12 +310,19 @@ class NativeDeskSetupActivity : ComponentActivity() {
         setContent {
             NativeDeskSetupTheme {
                 val health by DesktopRuntime.health.collectAsState()
+                val diagnostics by DesktopRuntime.diagnostics.collectAsState()
                 when (screen) {
                     "setup" -> NativeDeskSetupScreen(resumeInstall = resumeInstall, onSetupComplete = {
                         homeMessage = "Your desktop is ready. Open it to use Kitty and your apps inside the display."
                         screen = "home"
                     })
                     "preparing" -> NativeDeskPreparingScreen(health.message)
+                    "diagnostics" -> NativeDeskDiagnosticsScreen(
+                        diagnostics = diagnostics,
+                        health = health,
+                        onBack = { screen = "home" },
+                        onCopy = ::copyDiagnostics,
+                    )
                     "home" -> NativeDeskHomeScreen(
                         message = homeMessage,
                         health = health,
@@ -317,6 +330,8 @@ class NativeDeskSetupActivity : ComponentActivity() {
                         legacyX11Installed = legacyX11Installed,
                         onOpenDesktop = ::openDesktop,
                         onOpenTerminal = ::openTerminalRecovery,
+                        onQuickShell = ::openQuickShell,
+                        onDiagnostics = { DesktopSessionService.diagnostics(applicationContext); screen = "diagnostics" },
                         onOpenSettings = ::openSettings,
                         onFixDesktop = { DesktopSessionService.repair(applicationContext); openDesktop() },
                         onCopyLog = ::copyLog,
@@ -422,23 +437,22 @@ class NativeDeskSetupActivity : ComponentActivity() {
         desktopOpening = true
         screen = "preparing"
         BatteryGuidance.requestOnce(applicationContext)
-        NativeDeskDeviceBridge.start(applicationContext)
-        DesktopSessionService.ensureRunning(applicationContext, false, allowStart = true)
         openDesktopJob = lifecycleScope.launch {
+            val storage = withContext(Dispatchers.IO) { checkStorage(paths.usableSpace()) }
+            if (!storage.ok) {
+                desktopOpening = false
+                storageMessage = storage.message
+                showStorageDialog = true
+                screen = "home"
+                return@launch
+            }
+            NativeDeskDeviceBridge.start(applicationContext)
+            DesktopSessionService.ensureRunning(applicationContext, false, allowStart = true)
             val state = withTimeoutOrNull(90_000L) {
-                var current = DesktopRuntime.health.value
-                while (current.status != HealthStatus.HEALTHY &&
-                    current.status != HealthStatus.DEGRADED &&
-                    !(current.status == HealthStatus.DOWN && current.report != null) &&
-                    current.status != HealthStatus.FAILED
-                ) {
-                    delay(200)
-                    current = DesktopRuntime.health.value
-                }
-                current
-            } ?: DesktopRuntime.health.value
+                DesktopRuntime.state.first { it.status == DesktopPhase.RUNNING || it.status == DesktopPhase.FAILED }
+            } ?: DesktopRuntime.state.value
             desktopOpening = false
-            if ((state.status == HealthStatus.HEALTHY || state.status == HealthStatus.DEGRADED) && tryOpenDisplay()) {
+            if (state.status == DesktopPhase.RUNNING && tryOpenDisplay()) {
                 finish()
             } else {
                 homeMessage = state.message
@@ -466,8 +480,48 @@ class NativeDeskSetupActivity : ComponentActivity() {
         }
     }
 
-    /** Explicit recovery action only — never used on the default launch path. */
+    private val terminalLauncher by lazy {
+        TerminalLauncher(
+            paths = paths,
+            runner = ProcessCommandRunner(),
+            renderer = {
+                if (paths.renderingMode.isFile && paths.renderingMode.readText().trim() == "software") "software" else "hardware"
+            },
+        )
+    }
+
+    /** Primary: Kitty inside the existing X11 session. Fallback: the native view. */
     private fun openTerminalRecovery() {
+        lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                terminalLauncher.open(
+                    ensureRunning = {
+                        DesktopSessionService.ensureRunning(applicationContext, false, allowStart = true)
+                        withTimeoutOrNull(20_000L) {
+                            DesktopRuntime.state.first {
+                                it.status == DesktopPhase.RUNNING || it.status == DesktopPhase.FAILED
+                            }
+                        }?.status == DesktopPhase.RUNNING
+                    },
+                    onKittyReady = {
+                        runOnUiThread {
+                            if (tryOpenDisplay()) finish()
+                        }
+                    },
+                )
+            }
+            if (result.strategy == TerminalStrategy.NATIVE) {
+                Toast.makeText(this@NativeDeskSetupActivity, result.message, Toast.LENGTH_SHORT).show()
+                openNativeTerminal()
+            }
+        }
+    }
+
+    private fun openQuickShell() {
+        openNativeTerminal()
+    }
+
+    private fun openNativeTerminal() {
         startActivity(
             Intent(this, TermuxActivity::class.java).addFlags(
                 Intent.FLAG_ACTIVITY_NEW_TASK or
@@ -476,6 +530,13 @@ class NativeDeskSetupActivity : ComponentActivity() {
             ),
         )
         finish()
+    }
+
+    private fun copyDiagnostics() {
+        val text = formatDiagnostics(DesktopRuntime.diagnostics.value, DesktopRuntime.state.value)
+        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText("NativeDesk diagnostics", text))
+        Toast.makeText(this, "Diagnostics copied", Toast.LENGTH_SHORT).show()
     }
 
     private fun openSettings() {
@@ -926,15 +987,17 @@ private fun themeFolder(de: String): String = if (de == "xfce" || de == "mate") 
     legacyX11Installed: Boolean,
     onOpenDesktop: () -> Unit,
     onOpenTerminal: () -> Unit,
+    onQuickShell: () -> Unit,
+    onDiagnostics: () -> Unit,
     onOpenSettings: () -> Unit,
     onFixDesktop: () -> Unit,
     onCopyLog: () -> Unit,
 ) {
     val tokens = if (isSystemInDarkTheme()) DarkTokens else LightTokens
     val dot = when (health.status) {
-        HealthStatus.HEALTHY -> Color(0xFF2E7D32)
-        HealthStatus.DEGRADED, HealthStatus.REPAIRING -> Color(0xFFF9A825)
-        HealthStatus.DOWN, HealthStatus.FAILED -> Color(0xFFC62828)
+        DesktopPhase.RUNNING -> Color(0xFF2E7D32)
+        DesktopPhase.STARTING, DesktopPhase.STOPPING -> Color(0xFFF9A825)
+        DesktopPhase.STOPPED, DesktopPhase.FAILED -> Color(0xFFC62828)
     }
     var showHealthDetails by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().background(tokens.bg).padding(horizontal = 16.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
@@ -962,17 +1025,17 @@ private fun themeFolder(de: String): String = if (de == "xfce" || de == "mate") 
                 textAlign = TextAlign.Center,
             )
         }
-        if (showHealthDetails || health.status == HealthStatus.FAILED || health.status == HealthStatus.DEGRADED) {
+        if (showHealthDetails || health.status == DesktopPhase.FAILED) {
             Spacer(Modifier.height(8.dp))
             Text(
                 health.failingCheckTitle
-                    ?: if (health.status == HealthStatus.HEALTHY) "Desktop is healthy" else "Desktop needs attention",
+                    ?: if (health.status == DesktopPhase.RUNNING) "Desktop is healthy" else "Desktop needs attention",
                 style = TextStyle(fontFamily = Poppins, fontSize = 14.sp, fontWeight = FontWeight.Medium),
                 color = tokens.text,
                 textAlign = TextAlign.Center,
             )
         }
-        if (health.status == HealthStatus.FAILED || health.status == HealthStatus.DEGRADED) {
+        if (health.status == DesktopPhase.FAILED) {
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Button(onFixDesktop, Modifier.height(48.dp), shape = RoundedCornerShape(24.dp), colors = ButtonDefaults.buttonColors(tokens.card, tokens.text)) { Text("Fix desktop") }
@@ -983,6 +1046,8 @@ private fun themeFolder(de: String): String = if (de == "xfce" || de == "mate") 
         Column(Modifier.widthIn(max = 416.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Button(onOpenDesktop, Modifier.fillMaxWidth().height(64.dp), shape = RoundedCornerShape(32.dp), colors = ButtonDefaults.buttonColors(tokens.pri, tokens.onPri)) { Text("Open desktop", style = TextStyle(fontFamily = Poppins, fontSize = 17.sp, fontWeight = FontWeight.Medium)) }
             Button(onOpenTerminal, Modifier.fillMaxWidth().height(64.dp), shape = RoundedCornerShape(32.dp), colors = ButtonDefaults.buttonColors(tokens.card, tokens.text)) { Text("Open terminal", style = TextStyle(fontFamily = Poppins, fontSize = 17.sp, fontWeight = FontWeight.Medium)) }
+            TextButton(onQuickShell) { Text("Quick shell", style = TextStyle(fontFamily = Poppins, fontSize = 14.sp), color = tokens.t2) }
+            Button(onDiagnostics, Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(26.dp), colors = ButtonDefaults.buttonColors(tokens.card, tokens.text)) { Text("Diagnostics", style = TextStyle(fontFamily = Poppins, fontSize = 15.sp, fontWeight = FontWeight.Medium)) }
             Button(onOpenSettings, Modifier.fillMaxWidth().height(64.dp), shape = RoundedCornerShape(32.dp), colors = ButtonDefaults.buttonColors(tokens.card, tokens.text)) { Text("Settings", style = TextStyle(fontFamily = Poppins, fontSize = 17.sp, fontWeight = FontWeight.Medium)) }
         }
         Spacer(Modifier.height(16.dp))
@@ -990,6 +1055,41 @@ private fun themeFolder(de: String): String = if (de == "xfce" || de == "mate") 
         Spacer(Modifier.height(8.dp))
         Text("Tip: inside the desktop, open Kitty for a terminal.", style = TextStyle(fontFamily = Poppins, fontSize = 14.sp), color = tokens.t2, textAlign = TextAlign.Center)
     }
+}
+
+@Composable private fun NativeDeskDiagnosticsScreen(
+    diagnostics: Diagnostics,
+    health: DesktopHealthState,
+    onBack: () -> Unit,
+    onCopy: () -> Unit,
+) {
+    val tokens = if (isSystemInDarkTheme()) DarkTokens else LightTokens
+    Column(
+        Modifier.fillMaxSize().background(tokens.bg).padding(20.dp),
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Text("Diagnostics", style = TextStyle(fontFamily = Poppins, fontSize = 30.sp, fontWeight = FontWeight.Medium), color = tokens.text)
+        Spacer(Modifier.height(16.dp))
+        Text(formatDiagnostics(diagnostics, health), style = TextStyle(fontFamily = JetBrainsMono, fontSize = 12.sp, lineHeight = 20.sp), color = tokens.text)
+        Spacer(Modifier.height(20.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Button(onCopy, shape = RoundedCornerShape(24.dp), colors = ButtonDefaults.buttonColors(tokens.pri, tokens.onPri)) { Text("Copy diagnostics") }
+            TextButton(onBack) { Text("Back", color = tokens.t2) }
+        }
+    }
+}
+
+private fun formatDiagnostics(diagnostics: Diagnostics, health: DesktopHealthState): String = buildString {
+    appendLine("NativeDesk diagnostics")
+    appendLine("phase=${health.status.key}")
+    appendLine("message=${health.message}")
+    appendLine("failingCheck=${health.failingCheck ?: "none"}")
+    appendLine("appCpuMs=${diagnostics.appCpuMs}")
+    appendLine("desktopCpuMs=${diagnostics.desktopCpuMs}")
+    appendLine("batteryTemperatureC=${diagnostics.batteryTemperatureC}")
+    appendLine("thermalStatus=${diagnostics.thermalStatus}")
+    appendLine("frameRate=${diagnostics.frameRate}")
+    diagnostics.timings.forEach { (key, value) -> appendLine("timing.$key=${value}ms") }
 }
 
 @Composable private fun NativeDeskPreparingScreen(message: String) {

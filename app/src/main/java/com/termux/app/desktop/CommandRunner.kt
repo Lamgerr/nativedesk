@@ -16,7 +16,15 @@ data class CommandResult(
     fun combined(): String = listOf(stdout.trim(), stderr.trim()).filter { it.isNotEmpty() }.joinToString("\n")
 }
 
-/** Every shell call made by the desktop supervisor goes through this seam. */
+/** A process that may outlive the launch call (Kitty). */
+interface RunningProcess {
+    fun waitFor(timeoutMs: Long): Boolean
+    fun exitCode(): Int?
+    fun stderrTail(): String
+    fun destroy()
+}
+
+/** Every shell call made by the desktop stack goes through this seam. */
 interface CommandRunner {
     fun run(
         command: List<String>,
@@ -36,6 +44,13 @@ interface CommandRunner {
         timeoutMs: Long = 5_000L,
         onLine: (String) -> Unit,
     ): CommandResult = run(command, environment, workingDirectory, timeoutMs)
+
+    /** Starts a long-lived process, or returns null when it cannot start. */
+    fun start(
+        command: List<String>,
+        environment: Map<String, String> = emptyMap(),
+        workingDirectory: File? = null,
+    ): RunningProcess? = null
 }
 
 /**
@@ -57,6 +72,41 @@ class ProcessCommandRunner : CommandRunner {
         timeoutMs: Long,
         onLine: (String) -> Unit,
     ): CommandResult = execute(command, environment, workingDirectory, timeoutMs, onLine)
+
+    override fun start(
+        command: List<String>,
+        environment: Map<String, String>,
+        workingDirectory: File?,
+    ): RunningProcess? {
+        if (command.isEmpty()) return null
+        val builder = ProcessBuilder(command)
+        if (workingDirectory != null) builder.directory(workingDirectory)
+        builder.environment().putAll(environment)
+        val process = try {
+            builder.start()
+        } catch (_: Throwable) {
+            return null
+        }
+        val stderr = StringBuilder()
+        val outThread = thread(name = "nativedesk-kitty-out", isDaemon = true) {
+            drain(process.inputStream, StringBuilder(), null)
+        }
+        val errThread = thread(name = "nativedesk-kitty-err", isDaemon = true) {
+            drain(process.errorStream, stderr, null)
+        }
+        return object : RunningProcess {
+            override fun waitFor(timeoutMs: Long): Boolean =
+                process.waitFor(timeoutMs, TimeUnit.MILLISECONDS)
+            override fun exitCode(): Int? = if (process.isAlive) null else runCatching { process.exitValue() }.getOrNull()
+            override fun stderrTail(): String = synchronized(stderr) { stderr.toString().takeLast(2_000) }
+            override fun destroy() {
+                process.destroy()
+                if (!process.waitFor(500, TimeUnit.MILLISECONDS)) process.destroyForcibly()
+                outThread.join(250)
+                errThread.join(250)
+            }
+        }
+    }
 
     private fun execute(
         command: List<String>,
@@ -142,7 +192,7 @@ class ProcessCommandRunner : CommandRunner {
                         synchronized(target) {
                             if (target.length < MAX_CAPTURE) target.append(character)
                         }
-                        if (character == '\n' || character == '\r') flushLine() else line.append(character)
+                        if (character == '\n') flushLine() else if (character == '\r') line.setLength(0) else line.append(character)
                     }
                 }
             }

@@ -1,0 +1,43 @@
+package com.termux.app.desktop
+
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+
+class NdSessionScriptTest {
+    private val script: String = listOf(
+        File("src/main/assets/nativedesk/nd-session"),
+        File("app/src/main/assets/nativedesk/nd-session"),
+    ).first { it.isFile }.readText()
+
+    @Test
+    fun oneScriptOwnsTheProcessGroup() {
+        assertTrue(script.contains("set -m"))
+        assertTrue(script.contains("kill -TERM -\"\$g\""))
+        assertTrue(script.contains("PGIDFILE"))
+        assertTrue(script.contains("termux-x11 \"\$DISPLAY\""))
+    }
+
+    @Test
+    fun staleSocketAndLockAreRemovedBeforeStarting() {
+        assertTrue(script.contains("rm -f \"\$SOCKET\""))
+        assertTrue(script.contains(".X0-lock"))
+        assertTrue(script.contains("/tmp/.X11-unix/X0"))
+    }
+
+    @Test
+    fun audioAndKeyringStartAfterTheFirstFrame() {
+        assertTrue(script.contains("post-frame"))
+        assertTrue(script.contains("pulseaudio --start"))
+        assertTrue(script.contains("gnome-keyring-daemon"))
+    }
+
+    @Test
+    fun oldMultiInstanceLaunchersAreGone() {
+        assertFalse(script.contains("tx11start"))
+        assertFalse(script.contains("nativedesk-session \"$@\""))
+        assertFalse(script.contains("NATIVEDESK_SESSION_ONLY"))
+        assertFalse(script.contains("NATIVEDESK_X_ONLY"))
+    }
+}

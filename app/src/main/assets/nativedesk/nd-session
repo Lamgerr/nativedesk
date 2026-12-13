@@ -1,0 +1,99 @@
+#!/data/data/com.termux/files/usr/bin/bash
+# NativeDesk: one process group for X, D-Bus and the desktop.
+set -u
+
+export HOME="${HOME:-/data/data/com.termux/files/home}"
+export PREFIX="${PREFIX:-/data/data/com.termux/files/usr}"
+export TMPDIR="${TMPDIR:-$PREFIX/tmp}"
+export PATH="$PREFIX/bin:$HOME/.local/bin:$PATH"
+[ -f "$HOME/.nativedesk/app.env" ] && . "$HOME/.nativedesk/app.env"
+[ -f "$HOME/.nativedesk/nativedesk-minimal.conf" ] && . "$HOME/.nativedesk/nativedesk-minimal.conf"
+
+STATE="$HOME/.nativedesk"
+RUNTIME="${XDG_RUNTIME_DIR:-$HOME/.cache/nativedesk-runtime}"
+DISPLAY=":0"
+SOCKET="$TMPDIR/.X11-unix/X0"
+PIDFILE="$TMPDIR/nativedesk-session.pid"
+PGIDFILE="$TMPDIR/nativedesk-session.pgid"
+X_PIDFILE="$TMPDIR/nativedesk-x11.pid"
+LOG="$STATE/logs/session.log"
+DE="${de_startup:-xfce4-session}"
+[ "$DE" = startxfce4 ] && DE=xfce4-session
+mkdir -p "$STATE/logs" "$TMPDIR/.X11-unix" "$RUNTIME" "$RUNTIME/pulse" "$HOME/.ssh/agent" 2>/dev/null || true
+chmod 700 "$RUNTIME" "$HOME/.ssh/agent" 2>/dev/null || true
+export DISPLAY XDG_RUNTIME_DIR="$RUNTIME" XDG_SESSION_TYPE=x11 XDG_CURRENT_DESKTOP=XFCE
+export DBUS_SESSION_BUS_ADDRESS="unix:path=$RUNTIME/bus"
+export PULSE_SERVER="unix:$RUNTIME/pulse/native"
+export GDK_BACKEND=x11 QT_QPA_PLATFORM=xcb CLUTTER_BACKEND=x11 SDL_VIDEODRIVER=x11 NO_AT_BRIDGE=1
+unset WAYLAND_DISPLAY
+
+pgid() { cat "$PGIDFILE" 2>/dev/null || true; }
+alive() { local g; g=$(pgid); [ -n "$g" ] && kill -0 "$g" 2>/dev/null; }
+
+stop() {
+    local g; g=$(pgid)
+    if [ -n "$g" ]; then
+        kill -TERM -"$g" 2>/dev/null || true
+        for _ in 1 2 3 4 5 6 7 8 9 10; do alive || break; sleep 0.2; done
+        kill -KILL -"$g" 2>/dev/null || true
+    fi
+    pkill -f '[t]ermux-x11|[X]wayland|[x]fce4-session|[x]fwm4|[x]fce4-panel|[t]hunar' 2>/dev/null || true
+    rm -f "$SOCKET" "$TMPDIR/.X0-lock" "$PIDFILE" "$PGIDFILE" "$X_PIDFILE" /tmp/.X0-lock /tmp/.X11-unix/X0 2>/dev/null || true
+}
+
+case "${1:-start}" in
+stop)
+    stop
+    echo "stopped"
+    ;;
+status)
+    if [ -S "$SOCKET" ] && alive; then echo "running"; exit 0; fi
+    echo "stopped"; exit 2
+    ;;
+post-frame)
+    MARK="$STATE/audio.started"
+    [ -f "$MARK" ] && exit 0
+    touch "$MARK"
+    if command -v pulseaudio >/dev/null 2>&1; then
+        env -u PULSE_SERVER pulseaudio --start --exit-idle-time=-1 >/dev/null 2>&1 || true
+    fi
+    if command -v gnome-keyring-daemon >/dev/null 2>&1; then
+        mkdir -p "$RUNTIME/keyring" 2>/dev/null || true
+        chmod 700 "$RUNTIME/keyring" 2>/dev/null || true
+        pgrep -f '[g]nome-keyring-daemon' >/dev/null 2>&1 || eval "$(gnome-keyring-daemon --start --components=secrets 2>/dev/null)" || true
+    fi
+    command -v thunar >/dev/null 2>&1 && thunar --daemon >>"$LOG" 2>&1 &
+    ;;
+start)
+    alive && { echo "running"; exit 0; }
+    if [ -e "$SOCKET" ] || [ -e "$TMPDIR/.X0-lock" ] || [ -e /tmp/.X0-lock ]; then
+        if pgrep -f '[t]ermux-x11.*:0' >/dev/null 2>&1; then
+            pkill -f '[t]ermux-x11.*:0' 2>/dev/null || true
+            sleep 0.3
+        fi
+    fi
+    rm -f "$SOCKET" "$TMPDIR/.X0-lock" "$PIDFILE" "$PGIDFILE" "$X_PIDFILE" /tmp/.X0-lock /tmp/.X11-unix/X0 2>/dev/null || true
+    command -v termux-x11 >/dev/null 2>&1 || { echo "termux-x11 is missing" >&2; exit 1; }
+    command -v "$DE" >/dev/null 2>&1 || { echo "desktop $DE is missing" >&2; exit 1; }
+
+    set -m
+    (
+        termux-x11 "$DISPLAY" >>"$LOG" 2>&1 &
+        echo $! >"$X_PIDFILE"
+        for _ in $(seq 1 80); do [ -S "$SOCKET" ] && break; sleep 0.1; done
+        [ -S "$SOCKET" ] || exit 1
+        if ! pgrep -f '[d]bus-daemon.*nativedesk-runtime' >/dev/null 2>&1; then
+            dbus-daemon --session --fork --address="$DBUS_SESSION_BUS_ADDRESS" >/dev/null 2>&1 || true
+        fi
+        exec "$DE" >>"$LOG" 2>&1
+    ) &
+    echo $! >"$PGIDFILE"
+    echo $! >"$PIDFILE"
+    disown 2>/dev/null || true
+    echo "starting"
+    ;;
+*)
+    echo "usage: nd-session start|stop|status|post-frame" >&2
+    exit 2
+    ;;
+esac

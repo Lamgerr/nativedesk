@@ -70,7 +70,7 @@ class SetupEngineTest {
     fun failingZshStartupSwitchesTheLoginShellToBash() {
         val f = fixture(handler = { command, _ ->
             val script = command.lastOrNull().orEmpty()
-            if (script.contains("zsh -ic")) CommandResult(1, stderr = "zsh: bad rc") else CommandResult(0)
+            if (script.contains("zsh -i")) CommandResult(1, stderr = "zsh: bad rc") else CommandResult(0)
         })
         assertEquals(SetupResult.SUCCESS, f.engine.run(f.requests.read()!!))
         assertTrue(f.runner.scripts().any { it.contains("ln -s") && it.contains("/bash") })
@@ -82,8 +82,8 @@ class SetupEngineTest {
         val f = fixture(handler = { command, _ ->
             val script = command.lastOrNull().orEmpty()
             when {
-                script.contains("zsh -ic") -> CommandResult(1)
-                script.contains("bash -ic") -> CommandResult(1, stderr = "bash: bad rc")
+                script.contains("zsh -i") -> CommandResult(1)
+                script.contains("bash -i") -> CommandResult(1, stderr = "bash: bad rc")
                 else -> CommandResult(0)
             }
         })

@@ -15,7 +15,6 @@ public final class NativeDeskProvisioner {
     private static final String SETUP_SCRIPT_NAME = "setup-nativedesk.sh";
     private static final String CONFIG_WRITER_NAME = "nativedesk-write-conf.sh";
     private static final String PROFILE_NAME = "nativedesk-minimal.conf";
-    private static final String KITTY_PROFILE_NAME = "kitty.conf";
     private static final String MARKER_NAME = ".nativedesk-provisioned";
 
     private NativeDeskProvisioner() {}
@@ -32,13 +31,11 @@ public final class NativeDeskProvisioner {
 
         File setupScript = new File(nativeDeskDirectory, SETUP_SCRIPT_NAME);
         File profile = new File(nativeDeskDirectory, PROFILE_NAME);
-        File kittyProfile = new File(nativeDeskDirectory, KITTY_PROFILE_NAME);
         File configWriter = new File(nativeDeskDirectory, CONFIG_WRITER_NAME);
         File provisioningScript = new File(nativeDeskDirectory, "setup-termux-desktop-nativedesk");
         File packages = new File(nativeDeskDirectory, "packages.list");
         copyAsset(appContext, ASSET_DIRECTORY + "/" + SETUP_SCRIPT_NAME, setupScript);
         copyAsset(appContext, ASSET_DIRECTORY + "/" + CONFIG_WRITER_NAME, configWriter);
-        copyAsset(appContext, ASSET_DIRECTORY + "/kitty.conf", kittyProfile);
         copyAsset(appContext, ASSET_DIRECTORY + "/setup-termux-desktop-nativedesk", provisioningScript);
         copyAsset(appContext, ASSET_DIRECTORY + "/nativedesk-settings.py", new File(nativeDeskDirectory, "nativedesk-settings.py"));
         if (!ensureSupportScripts(appContext))
@@ -112,10 +109,7 @@ public final class NativeDeskProvisioner {
                 throw new IOException("Cannot create " + nativeDeskDirectory);
             writeAppEnv(appContext, nativeDeskDirectory);
 
-            for (String name : new String[]{
-                "tx11start", "nativedesk-x11", "nativedesk-session",
-                "nativedesk-mirror", "nativedesk-health.sh"
-            }) {
+            for (String name : new String[]{"nd-session", "nativedesk-mirror"}) {
                 copyAssetAtomic(appContext, ASSET_DIRECTORY + "/" + name, new File(prefixBin, name));
                 copyAssetAtomic(appContext, ASSET_DIRECTORY + "/" + name, new File(nativeDeskDirectory, name));
             }
@@ -156,6 +150,20 @@ public final class NativeDeskProvisioner {
         }
     }
 
+    /** Writes the single Kitty/Termux palette and font source of truth. */
+    public static boolean ensureTheme(Context context) {
+        if (context == null) return false;
+        try {
+            return TerminalTheme.INSTANCE.install(
+                context.getApplicationContext(),
+                com.termux.app.desktop.DesktopPaths.Companion.fromFilesDir(context.getFilesDir())
+            );
+        } catch (Exception exception) {
+            android.util.Log.e("NativeDesk", "Failed to install terminal theme", exception);
+            return false;
+        }
+    }
+
     private static String shellQuote(String value) {
         return value == null ? "" : value.replace("'", "'\\''");
     }
@@ -176,7 +184,7 @@ public final class NativeDeskProvisioner {
         }
     }
 
-    /** Replaces the launcher atomically so a running tx11start never reads a truncated script. */
+    /** Replaces the launcher atomically so a running session never reads a truncated script. */
     private static void copyAssetAtomic(Context context, String assetName, File destination) throws IOException {
         File temp = new File(destination.getParentFile(), destination.getName() + ".tmp");
         copyAsset(context, assetName, temp);

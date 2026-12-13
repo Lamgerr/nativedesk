@@ -46,15 +46,10 @@ jobs:
       - name: Check provisioning shell syntax
         run: |
           bash -n app/src/main/assets/nativedesk/setup-nativedesk.sh
+          bash -n app/src/main/assets/nativedesk/setup-termux-desktop-nativedesk
           bash -n provisioning/setup-termux-desktop-nativedesk
-          bash -n app/src/main/assets/nativedesk/tx11start
-          bash -n app/src/main/assets/nativedesk/nativedesk-x11
-          bash -n app/src/main/assets/nativedesk/nativedesk-session
-          bash -n app/src/main/assets/nativedesk/nativedesk-health.sh
-          shellcheck -S warning app/src/main/assets/nativedesk/tx11start \
-            app/src/main/assets/nativedesk/nativedesk-x11 \
-            app/src/main/assets/nativedesk/nativedesk-session \
-            app/src/main/assets/nativedesk/nativedesk-health.sh
+          bash -n app/src/main/assets/nativedesk/nd-session
+          shellcheck -S warning app/src/main/assets/nativedesk/nd-session
 
       - name: Resolve app version and release tag
         env:

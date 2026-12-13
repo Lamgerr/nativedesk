@@ -23,17 +23,6 @@ fun readConfigValue(file: File, key: String, fallback: String): String {
 fun sessionCommand(paths: DesktopPaths): String =
     readConfigValue(paths.profile, "de_startup", "xfce4-session")
 
-/** Remembers a software-rendering fallback chosen by the repair ladder. */
-class SoftwareRenderingStore(private val file: File) {
-    fun isSoftware(): Boolean =
-        file.isFile && runCatching { file.readText().trim() }.getOrDefault("") == "software"
-
-    fun setSoftware(enabled: Boolean) {
-        file.parentFile?.mkdirs()
-        file.writeText(if (enabled) "software\n" else "hardware\n")
-    }
-}
-
 /** User-visible log files. */
 object DesktopLog {
     fun append(file: File, line: String) {
@@ -45,15 +34,7 @@ object DesktopLog {
     }
 
     fun read(paths: DesktopPaths, maxChars: Int = 120_000): String {
-        val sections = listOf(
-            paths.setupLog,
-            paths.x11Log,
-            paths.sessionLog,
-            paths.terminalLog,
-            paths.anrLog,
-            paths.desktopLog,
-            paths.healthLog,
-        )
+        val sections = listOf(paths.setupLog, paths.desktopLogFile, paths.terminalLog, paths.kittyLog)
             .filter { it.isFile }
             .map { "===== ${it.name} =====\n" + runCatching { it.readText() }.getOrDefault("") }
         return sections.joinToString("\n\n").takeLast(maxChars)

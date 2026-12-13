@@ -16,7 +16,9 @@ object NativeDeskBoot {
         val state = StateStore(paths.stateFile).load()
         val request = SetupRequestStore(paths.setupRequestFile)
         when {
-            state.isComplete -> DesktopSessionService.fullCheck(context)
+            state.isComplete -> {
+                if (paths.autostartEnabled.isFile) DesktopSessionService.fullCheck(context, allowStart = true)
+            }
             request.exists() -> NativeDeskSetupService.start(context)
             else -> Unit
         }
@@ -27,7 +29,9 @@ object NativeDeskBoot {
         val state = StateStore(paths.stateFile).load()
         val request = SetupRequestStore(paths.setupRequestFile)
         when {
-            state.isComplete -> DesktopSessionService.fullCheck(context)
+            state.isComplete -> {
+                if (paths.autostartEnabled.isFile) DesktopSessionService.fullCheck(context, allowStart = true)
+            }
             request.exists() -> NativeDeskSetupService.start(context)
             else -> Unit
         }

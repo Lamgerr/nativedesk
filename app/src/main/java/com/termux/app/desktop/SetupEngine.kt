@@ -41,18 +41,6 @@ class SetupEngine(
         return runLocked(request, remaining.ifEmpty { SetupStep.entries })
     }
 
-    /** Used by the repair ladder after dpkg/apt repair. */
-    fun resumeMissingSteps(): Boolean {
-        val request = requestStore.read() ?: return false
-        val handle = lock.tryAcquire(now = clock()) ?: return false
-        return try {
-            val result = runSteps(request, SetupStep.repairSteps)
-            result == SetupResult.SUCCESS || result == SetupResult.ALREADY_COMPLETE
-        } finally {
-            handle.close()
-        }
-    }
-
     private fun runLocked(request: SetupRequest, steps: List<SetupStep>): SetupResult {
         val existing = stateStore.load()
         if (existing.isComplete) {
@@ -204,13 +192,16 @@ class SetupEngine(
     }
 
     private fun verifyInteractiveShell(shell: String): CommandResult {
-        val script = "if command -v $shell >/dev/null 2>&1; then " +
-            "timeout 10 $shell -ic exit </dev/null; else exit 0; fi"
+        val script = "command -v $shell >/dev/null 2>&1 || exit 127; " +
+            "$shell -fc 'echo ok' >/dev/null 2>&1 || exit 1; " +
+            "if command -v script >/dev/null 2>&1; then " +
+            "printf 'exit\\n' | timeout 6 script -qec \"$shell -i\" /dev/null 2>&1 | grep -q . || exit 1; " +
+            "fi"
         return runner.run(
             listOf(paths.bash.absolutePath, "-lc", script),
             paths.environment(),
             paths.home,
-            15_000,
+            20_000,
         )
     }
 
@@ -231,7 +222,7 @@ class SetupEngine(
 
     /** Removes desktop launch hooks so only the app's state machine can start X. */
     private fun removeDesktopHooks() {
-        val markers = listOf("tx11start", "termux-x11", "startxfce4", "de_on_startup")
+        val markers = listOf("tx11start", "termux-x11", "startxfce4", "xfce4-session", "nd-session", "de_on_startup")
         for (name in listOf(".bashrc", ".profile", ".bash_profile", ".zshrc")) {
             val file = File(paths.home, name)
             if (!file.isFile) continue
