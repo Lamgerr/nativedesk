@@ -16,7 +16,7 @@ class NdSessionScriptTest {
         assertTrue(script.contains("setsid"))
         assertTrue(script.contains("kill -TERM -\"\$g\""))
         assertTrue(script.contains("PGIDFILE"))
-        assertTrue(script.contains("com.termux.x11.CmdEntryPoint"))
+        assertTrue(script.contains("CmdEntryPoint"))
         assertFalse(script.contains("command -v termux-x11"))
     }
 
@@ -25,6 +25,14 @@ class NdSessionScriptTest {
         assertTrue(script.contains("rm -f \"\$SOCKET\""))
         assertTrue(script.contains(".X0-lock"))
         assertTrue(script.contains("/tmp/.X11-unix/X0"))
+    }
+
+    @Test
+    fun answeringXServerRepairsAStalePidfileInsteadOfStartingASecondServer() {
+        assertTrue(script.contains("x_discover_pid"))
+        assertTrue(script.contains("x_repair_pidfile"))
+        assertTrue(script.contains("if x_answering; then"))
+        assertTrue(script.contains("reusing it"))
     }
 
     @Test

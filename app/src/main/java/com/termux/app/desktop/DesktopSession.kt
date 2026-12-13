@@ -58,9 +58,30 @@ class DesktopSession(
     fun check(): String? {
         if (!paths.xSocket.exists()) return "The X server is not running."
         if (!socketCheck(paths.xSocket, 800)) return "The X server does not answer."
-        val pid = readPid(paths.sessionPidFile) ?: return "The desktop session pid is missing."
+        var pid = readPid(paths.sessionPidFile)
+        if (pid == null || !processAlive(pid)) {
+            // A dead setsid wrapper can leave the real desktop session running.
+            // Recover it before declaring the session down and starting another.
+            val discovered = discoverSessionPid()
+            if (discovered != null) {
+                pid = discovered
+                runCatching { paths.sessionPidFile.writeText("$discovered\n") }
+            }
+        }
+        if (pid == null) return "The desktop session pid is missing."
         if (!processAlive(pid)) return "The desktop session is not alive."
         return null
+    }
+
+    private fun discoverSessionPid(): Int? {
+        if (!paths.bash.isFile) return null
+        val result = runner.run(
+            listOf(paths.bash.absolutePath, "-lc", "pgrep -f '[x]fce4-session|[o]penbox-session' | head -n 1"),
+            paths.environment(),
+            paths.home,
+            3_000,
+        )
+        return result.stdout.trim().toIntOrNull()?.takeIf(processAlive)
     }
 
     private suspend fun startLocked(reason: String): DesktopState {
@@ -115,16 +136,20 @@ class DesktopSession(
     object UnixSocketProbe {
         fun canConnect(socket: File, timeoutMs: Long): Boolean {
             if (!socket.exists()) return false
+            val connected = java.util.concurrent.atomic.AtomicBoolean(false)
             val worker = Thread {
                 try {
-                    android.net.LocalSocket().use { it.connect(android.net.LocalSocketAddress(socket.absolutePath, android.net.LocalSocketAddress.Namespace.FILESYSTEM)) }
+                    android.net.LocalSocket().use {
+                        it.connect(android.net.LocalSocketAddress(socket.absolutePath, android.net.LocalSocketAddress.Namespace.FILESYSTEM))
+                        connected.set(true)
+                    }
                 } catch (_: Throwable) {
                 }
             }
             worker.isDaemon = true
             worker.start()
             worker.join(timeoutMs)
-            return !worker.isAlive
+            return connected.get()
         }
     }
 }

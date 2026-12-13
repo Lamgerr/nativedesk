@@ -37,6 +37,15 @@ x_alive() {
     [ -r "/proc/$p/comm" ] || return 1
     grep -Eq 'app_process|Xwayland|nd-x11' "/proc/$p/comm" 2>/dev/null
 }
+x_discover_pid() {
+    pgrep -f '[c]om.termux.x11.CmdEntryPoint :0' 2>/dev/null | head -n 1
+}
+x_repair_pidfile() {
+    local p; p=$(x_discover_pid)
+    [ -n "$p" ] || return 1
+    echo "$p" >"$X_PIDFILE"
+    log_reason "X pidfile repaired: pid=$p"
+}
 x_answering() {
     [ -S "$SOCKET" ] || return 1
     if command -v xdpyinfo >/dev/null 2>&1; then
@@ -62,7 +71,16 @@ stop_x() {
 
 start_x() {
     local reason="${1:-open desktop}"
-    if x_alive && x_answering; then
+    if x_answering; then
+        if ! x_alive; then
+            # The socket answers, so X is alive even if the pid file points at
+            # a dead setsid wrapper. Recover the real pid before deciding to
+            # start a second server on the same display.
+            if ! x_repair_pidfile; then
+                log_reason "X answers without a discoverable pid; reusing it"
+                return 0
+            fi
+        fi
         log_reason "X reuse: $reason pid=$(x_pid)"
         return 0
     fi

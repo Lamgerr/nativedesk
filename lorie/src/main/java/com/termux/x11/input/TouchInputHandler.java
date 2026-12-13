@@ -135,9 +135,6 @@ public class TouchInputHandler {
      */
     private boolean mSuppressCursorMovement;
 
-    /** Carries sub-pixel trackpad deltas between input events. */
-    private final TrackpadMotionAccumulator mTrackpadMotion = new TrackpadMotionAccumulator();
-
     /**
      * Set to true when 3-finger swipe gesture is complete, so that further movement doesn't
      * trigger more swipe actions.
@@ -389,7 +386,6 @@ public class TouchInputHandler {
                     mSuppressCursorMovement = false;
                     mSwipeCompleted = false;
                     mIsDragging = false;
-                    mTrackpadMotion.reset();
                     break;
 
                 case MotionEvent.ACTION_SCROLL:
@@ -398,11 +394,6 @@ public class TouchInputHandler {
 
                 case MotionEvent.ACTION_POINTER_DOWN:
                     mTotalMotionY = 0;
-                    break;
-
-                case MotionEvent.ACTION_UP:
-                case MotionEvent.ACTION_CANCEL:
-                    mTrackpadMotion.reset();
                     break;
 
                 default:
@@ -427,7 +418,6 @@ public class TouchInputHandler {
     }
 
     public void setInputMode(@InputMode int inputMode) {
-        mTrackpadMotion.reset();
         if (mTouchpadHandler == null)
             mInputStrategy = new InputStrategyInterface.TrackpadInputStrategy(mInjector);
         else if (inputMode == InputMode.TOUCH)
@@ -610,11 +600,8 @@ public class TouchInputHandler {
     }
 
     private void moveCursorByOffset(float deltaX, float deltaY) {
-        if (mInputStrategy instanceof InputStrategyInterface.TrackpadInputStrategy) {
-            mTrackpadMotion.add(-deltaX, -deltaY);
-            if (mTrackpadMotion.hasMotion())
-                mInjector.sendCursorMove(mTrackpadMotion.x, mTrackpadMotion.y, true);
-        }
+        if (mInputStrategy instanceof InputStrategyInterface.TrackpadInputStrategy)
+            mInjector.sendCursorMove(-deltaX, -deltaY, true);
         else if (mInputStrategy instanceof InputStrategyInterface.SimulatedTouchInputStrategy) {
             PointF cursorPos = mRenderData.getCursorPosition();
             cursorPos.offset(-deltaX, -deltaY);

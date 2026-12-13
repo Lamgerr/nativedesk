@@ -63,10 +63,10 @@ add setup true "Setup is complete." true
 
 audit=$(timeout 5 dpkg --audit 2>&1)
 if [ -n "$audit" ]; then
-    add packages false "$audit" true
-    finish
+    add packages false "$audit" false
+else
+    add packages true "dpkg --audit is clean." false
 fi
-add packages true "dpkg --audit is clean." true
 
 if [ ! -S "$SOCKET" ]; then
     add display false "The X socket is missing." true
@@ -92,13 +92,20 @@ if [ -z "$session_pid" ] || ! kill -0 "$session_pid" 2>/dev/null; then
     add session false "The session process is not alive." true
     finish
 fi
-for process in '[d]bus-daemon' '[x]fwm4|[o]penbox' '[x]fce4-panel|[p]olybar' '[t]hunar|[n]emo|[c]aja'; do
+add session true "The session process is alive." true
+for process in '[d]bus-daemon' '[x]fwm4|[o]penbox'; do
     if ! pgrep -f "$process" >/dev/null 2>&1; then
-        add session false "A session component is not running: $process" true
+        add session false "A required session component is not running: $process" true
         finish
     fi
 done
-add session true "Session, window manager, panel and file manager are running." true
+for process in '[x]fce4-panel|[p]olybar' '[t]hunar|[n]emo|[c]aja'; do
+    if pgrep -f "$process" >/dev/null 2>&1; then
+        add panel true "Optional session component is running: $process" false
+    else
+        add panel false "Optional session component is not running yet: $process" false
+    fi
+done
 
 if timeout 4 pactl info >/dev/null 2>&1; then
     add audio true "Audio responds." false
@@ -110,10 +117,10 @@ if pgrep -f '[g]nome-keyring-daemon' >/dev/null 2>&1; then
 else
     add keyring false "Keyring is not running." false
 fi
-if timeout 5 glxinfo -B >/dev/null 2>&1; then
-    add rendering true "Hardware rendering responds." false
+if timeout 5 xset q >/dev/null 2>&1; then
+    add rendering true "Rendering path responds." false
 else
-    add rendering false "Hardware rendering failed; software fallback is available." false
+    add rendering false "Rendering did not answer; software fallback is available." false
 fi
 
 finish

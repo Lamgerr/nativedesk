@@ -95,7 +95,10 @@ public class MainActivity extends AppCompatActivity {
     public static final String ACTION_CUSTOM = "com.termux.x11.ACTION_CUSTOM";
 
     public static Handler handler = new Handler(Looper.getMainLooper());
-    private static final int MAX_CONNECT_FAILURES = 3;
+    // The desktop service may still be starting X when the display opens.
+    // Three failures in under two seconds made the fallback page appear while
+    // the server was healthy but not ready yet.
+    private static final int MAX_CONNECT_FAILURES = 8;
     private final Runnable connectRetry = this::tryConnect;
     private int connectFailures = 0;
     private boolean connectStopped = false;

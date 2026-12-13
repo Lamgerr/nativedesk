@@ -23,6 +23,9 @@ class DesktopSupervisorTest {
     private fun fixture(
         displayOk: () -> Boolean = { true },
         renderOk: Boolean = true,
+        packagesOk: Boolean = true,
+        fileManagerOk: Boolean = true,
+        windowManagerOk: Boolean = true,
         free: Long = 10L * 1024 * 1024 * 1024,
     ): Fixture {
         val root = Files.createTempDirectory("nativedesk-health").toFile()
@@ -41,7 +44,10 @@ class DesktopSupervisorTest {
             val script = command.lastOrNull().orEmpty()
             when {
                 script.contains("xdpyinfo") && !displayOk() -> CommandResult(1, stderr = "display down")
-                script.contains("glxinfo") && !renderOk -> CommandResult(1, stderr = "no gl")
+                script == "timeout 5 xset q" && !renderOk -> CommandResult(1, stderr = "no render")
+                script.contains("dpkg --audit") && !packagesOk -> CommandResult(1, stderr = "packages need repair")
+                script.contains("[t]hunar") && !fileManagerOk -> CommandResult(1)
+                script.contains("[x]fwm4") && !windowManagerOk -> CommandResult(1)
                 else -> CommandResult(0)
             }
         })
@@ -96,12 +102,46 @@ class DesktopSupervisorTest {
     }
 
     @Test
+    fun packagesNeedingRepairAreDegradedNotDown() = runBlocking {
+        val f = fixture(packagesOk = false)
+        val report = f.supervisor.check()
+        assertEquals(HealthStatus.DEGRADED, report.status)
+        assertTrue(report.checks.any { it.name == "packages" && !it.ok })
+        assertFalse(report.checks.any { it.name == "display" && !it.ok })
+    }
+
+    @Test
+    fun lateFileManagerIsDegradedNotDown() = runBlocking {
+        val f = fixture(fileManagerOk = false)
+        val report = f.supervisor.check()
+        assertEquals(HealthStatus.DEGRADED, report.status)
+        assertTrue(report.checks.any { it.name == "file-manager" && !it.ok })
+    }
+
+    @Test
+    fun missingWindowManagerIsDown() = runBlocking {
+        val f = fixture(windowManagerOk = false)
+        val report = f.supervisor.check()
+        assertEquals(HealthStatus.DOWN, report.status)
+        assertEquals("window-manager", report.failingCheck)
+    }
+
+    @Test
     fun missingSurfaceFrameIsDownWhenSurfaceIsRequired() = runBlocking {
         val f = fixture()
         f.surface.detach()
         val report = f.supervisor.check(requireSurface = true)
         assertEquals(HealthStatus.DOWN, report.status)
         assertEquals("surface", report.failingCheck)
+    }
+
+    @Test
+    fun onlyDownTriggersAutomaticRepair() {
+        assertTrue(DesktopSupervisor.shouldAutoRepair(HealthStatus.DOWN))
+        assertFalse(DesktopSupervisor.shouldAutoRepair(HealthStatus.DEGRADED))
+        assertFalse(DesktopSupervisor.shouldAutoRepair(HealthStatus.HEALTHY))
+        assertFalse(DesktopSupervisor.shouldAutoRepair(HealthStatus.FAILED))
+        assertFalse(DesktopSupervisor.shouldAutoRepair(HealthStatus.REPAIRING))
     }
 
     @Test
