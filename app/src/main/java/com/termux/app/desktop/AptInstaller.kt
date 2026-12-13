@@ -12,9 +12,6 @@ data class AptPreflight(
     val ok: Boolean,
     val message: String,
     val freeBytes: Long = 0L,
-    val downloadBytes: Long = 0L,
-    val diskBytes: Long = 0L,
-    val requiredBytes: Long = 0L,
 )
 
 data class AptInstallResult(
@@ -57,9 +54,9 @@ object AptPlan {
 }
 
 /**
- * One owner for package installs. It preflights the whole plan from apt's
- * simulation, installs one batch at a time, repairs a failed dpkg state before
- * retrying, and always explains a failure with apt's own output and term.log.
+ * One owner for package installs. It checks free space, optionally runs apt's
+ * simulation for missing packages, installs one batch at a time, repairs a
+ * failed dpkg state before retrying, and explains failures with term.log.
  */
 class AptInstaller(
     private val paths: DesktopPaths,
@@ -67,41 +64,28 @@ class AptInstaller(
     private val log: (String) -> Unit = {},
     private val freeBytes: () -> Long = { paths.usableSpace() },
     private val termLog: File = paths.aptTermLog,
-    private val marginBytes: Long = 1024L * 1024L * 1024L,
 ) {
     fun preflight(batches: List<AptBatch>): AptPreflight {
+        val free = freeBytes()
+        if (free < StorageRequirements.SETUP_REQUIRED_BYTES) {
+            return AptPreflight(false, "Need 5 GB free, have ${gb(free)}.", free)
+        }
         val packages = batches.flatMap { it.packages }.distinct()
-        if (packages.isEmpty()) return AptPreflight(ok = true, message = "No packages to install.")
-        val result = runCommand(
-            "apt preflight",
+        if (packages.isEmpty()) return AptPreflight(ok = true, message = "No packages to install.", freeBytes = free)
+        val result = runner.run(
             listOf(paths.aptGet.absolutePath, "-s", "--no-install-recommends", "install") + packages,
-            timeoutMs = 30_000,
+            paths.environment(),
+            paths.home,
+            30_000,
         )
         if (!result.succeeded) {
             return AptPreflight(
-                ok = false,
-                message = "Could not calculate the package download size.\n${result.combined()}\n${termTail()}",
+                false,
+                "Package check failed (exit ${result.exitCode}).\n${result.combined()}\n${termTail()}",
+                free,
             )
         }
-        val text = result.combined()
-        val disk = parseSize(text, DISK_PATTERN)
-        val download = parseSize(text, DOWNLOAD_PATTERN) ?: 0L
-        if (disk == null) {
-            return AptPreflight(
-                ok = false,
-                message = "Could not read apt's disk-space estimate.\n$text\n${termTail()}",
-            )
-        }
-        val required = disk + download + marginBytes
-        val free = freeBytes()
-        val message = "Need ${gb(required)} GB free, have ${gb(free)} GB."
-        if (free < required) {
-            log(message)
-            log("apt needs ${gb(disk)} GB on disk plus ${gb(download)} GB to download and a 1 GB margin.")
-            return AptPreflight(false, message, free, download, disk, required)
-        }
-        log(message)
-        return AptPreflight(true, message, free, download, disk, required)
+        return AptPreflight(true, "Need 5 GB free, have ${gb(free)}.", free)
     }
 
     fun install(batches: List<AptBatch>): AptInstallResult {
@@ -158,16 +142,16 @@ class AptInstaller(
         return "Last $TERM_TAIL_LINES lines of ${termLog.absolutePath}:\n${lines.joinToString("\n")}"
     }
 
+    private fun installCommand(batch: AptBatch): List<String> = listOf(
+        paths.aptGet.absolutePath,
+        "install",
+        "-y",
+        "--no-install-recommends",
+    ) + batch.packages
+
     private fun aptInstall(batch: AptBatch): CommandResult = runCommand(
         "apt install ${batch.name}",
-        listOf(
-            paths.aptGet.absolutePath,
-            "-y",
-            "--no-install-recommends",
-            "-o",
-            "Dpkg::Options::=--force-confold",
-            "install",
-        ) + batch.packages,
+        installCommand(batch),
         timeoutMs = 0,
     )
 
@@ -177,13 +161,11 @@ class AptInstaller(
     }
 
     private fun failure(batch: AptBatch, result: CommandResult, reason: String): AptInstallResult {
-        val output = result.combined().ifBlank { "apt produced no output." }
         val message = buildString {
+            appendLine("Failing command: ${installCommand(batch).joinToString(" ")}")
             appendLine("Package batch '${batch.name}' failed (exit ${result.exitCode}); $reason")
-            appendLine(output.takeLast(8_000))
             append(termTail())
         }
-        log(message)
         return AptInstallResult(ok = false, batch = batch.name, exitCode = result.exitCode, message = message)
     }
 
@@ -205,37 +187,10 @@ class AptInstaller(
         return result
     }
 
-    private fun parseSize(text: String, pattern: Regex): Long? {
-        val match = pattern.find(text) ?: return null
-        val value = match.groupValues[1].replace(",", "").toDoubleOrNull() ?: return null
-        val unit = match.groupValues[2].uppercase(Locale.US)
-        val multiplier = when (unit) {
-            "B" -> 1L
-            "KB" -> 1_000L
-            "MB" -> 1_000_000L
-            "GB" -> 1_000_000_000L
-            "TB" -> 1_000_000_000_000L
-            "KIB" -> 1_024L
-            "MIB" -> 1_048_576L
-            "GIB" -> 1_073_741_824L
-            "TIB" -> 1_099_511_627_776L
-            else -> return null
-        }
-        return (value * multiplier).toLong()
-    }
-
-    private fun gb(bytes: Long): String = String.format(Locale.US, "%.1f", bytes.toDouble() / GIB)
+    private fun gb(bytes: Long): String =
+        String.format(Locale.US, "%.1f GB", bytes.toDouble() / (1024.0 * 1024.0 * 1024.0))
 
     private companion object {
         const val TERM_TAIL_LINES = 30
-        const val GIB = 1024.0 * 1024.0 * 1024.0
-        val DISK_PATTERN = Regex(
-            """After this operation,\s*([0-9][0-9.,]*)\s*([kKmMgGtT]?i?[bB])""",
-            RegexOption.IGNORE_CASE,
-        )
-        val DOWNLOAD_PATTERN = Regex(
-            """Need to get\s+([0-9][0-9.,]*)\s*([kKmMgGtT]?i?[bB])""",
-            RegexOption.IGNORE_CASE,
-        )
     }
 }
