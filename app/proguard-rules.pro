@@ -10,3 +10,7 @@
 -dontobfuscate
 #-renamesourcefileattribute SourceFile
 #-keepattributes SourceFile,LineNumberTable
+
+# libXlorie registers these by name/signature from JNI_OnLoad.
+-keep class com.termux.x11.** { *; }
+-keepclasseswithmembernames class * { native <methods>; }
