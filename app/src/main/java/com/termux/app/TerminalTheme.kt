@@ -42,6 +42,8 @@ data class NativeDeskTheme(
         appendLine("text_composition_strategy platform")
         appendLine("env LANG=C.UTF-8")
         appendLine("env LC_ALL=C.UTF-8")
+        // tlstore binaries in ~/.local/bin must win over APT copies.
+        appendLine("env PATH=/data/data/com.termux/files/home/.local/bin:/data/data/com.termux/files/usr/bin:/system/bin:/system/xbin")
         appendLine("symbol_map U+1F300-U+1FAFF,U+1F1E6-U+1F1FF,U+2600-U+27BF,U+FE0F Noto Color Emoji")
     }
 

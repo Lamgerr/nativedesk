@@ -23,10 +23,21 @@ data class Diagnostics(
     val inputToCursorP95Ms: Double = 0.0,
     val latencySamples: Int = 0,
     val cursorPath: String = "unknown",
+    val failingCheck: String? = null,
+    val repairRung: Int = 0,
+    val safeMode: Boolean = false,
+    val sessionLogTail: String = "",
 )
 
 object DiagnosticsReader {
-    fun read(context: Context, state: DesktopState, pid: Int? = null): Diagnostics {
+    fun read(
+        context: Context,
+        state: DesktopState,
+        pid: Int? = null,
+        repairRung: Int = 0,
+        safeMode: Boolean = false,
+        sessionLogTail: String = "",
+    ): Diagnostics {
         val battery = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
         val temp = battery?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0)?.div(10f) ?: 0f
         val thermal = if (Build.VERSION.SDK_INT >= 29) {
@@ -47,6 +58,10 @@ object DiagnosticsReader {
             inputToCursorP95Ms = latency.inputToCursorP95Ms,
             latencySamples = latency.frameSamples,
             cursorPath = latency.cursorPath(),
+            failingCheck = state.failingCheck,
+            repairRung = repairRung,
+            safeMode = safeMode,
+            sessionLogTail = sessionLogTail,
         )
     }
 

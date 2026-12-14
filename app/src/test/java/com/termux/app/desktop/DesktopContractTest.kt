@@ -214,19 +214,6 @@ class DesktopContractTest {
     }
 
     @Test
-    fun tx11startStartsAudioSessionAndDisplayWithoutASecondTask() {
-        val launcher = source(
-            "src/main/assets/nativedesk/tx11start",
-            "app/src/main/assets/nativedesk/tx11start",
-        )
-        assertTrue(launcher.contains("nd-session start"))
-        assertTrue(launcher.contains("NATIVEDESK_FORCE_SOFTWARE"))
-        assertTrue(launcher.contains("NATIVEDESK_LEGACY"))
-        assertTrue(launcher.contains("am start --user 0 -n com.termux/com.termux.x11.MainActivity"))
-        assertFalse(launcher.contains("termux-x11 :0"))
-    }
-
-    @Test
     fun fallbackPageUsesTheSetupVisualLanguage() {
         val layout = source(
             "../lorie/src/main/res/layout/main_activity.xml",

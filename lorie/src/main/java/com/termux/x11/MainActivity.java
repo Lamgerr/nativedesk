@@ -124,6 +124,8 @@ public class MainActivity extends AppCompatActivity {
     private boolean surfacePending;
     private long lastRenderedFrames = -1;
     private long lastNativeCursorNanos = -1;
+    private long lastFrameRateAt = 0;
+    private long lastFrameRateCount = 0;
     private NativeDeskKeyboardOverlay keyboardOverlay;
     private OnBackInvokedCallback backCallback;
     private long lastServerWatchdogRun;
@@ -943,6 +945,7 @@ public class MainActivity extends AppCompatActivity {
 
         mInputHandler.reloadPreferences(prefs);
         lorieView.reloadPreferences(prefs);
+        CmdEntryPoint.setCursorOverlayEnabled(prefs.cursorOverlay.get());
 
         if (mExtraKeys != null)
             mExtraKeys.reload();
@@ -1019,6 +1022,8 @@ public class MainActivity extends AppCompatActivity {
         getLorieView().requestFocus();
 
         lastServerHeartbeat = lastServerWatchdogRun = SystemClock.uptimeMillis();
+        lastFrameRateAt = 0;
+        lastFrameRateCount = 0;
         handler.postDelayed(serverWatchdog, SERVER_WATCHDOG_INTERVAL_MS);
         if (!getLorieView().connected()) tryConnect();
     }
@@ -1031,6 +1036,18 @@ public class MainActivity extends AppCompatActivity {
         SurfaceLifecycleBridge.Listener listener = SurfaceLifecycleBridge.listener();
         long[] latency = new long[4];
         if (getLorieView().getLatencyStats(latency)) {
+            long frameNow = SystemClock.uptimeMillis();
+            if (lastFrameRateAt == 0) {
+                lastFrameRateAt = frameNow;
+                lastFrameRateCount = latency[0];
+            } else if (frameNow - lastFrameRateAt >= 1000) {
+                long elapsed = frameNow - lastFrameRateAt;
+                long frames = latency[0] - lastFrameRateCount;
+                if (frames >= 0 && elapsed > 0 && listener != null)
+                    listener.onFrameRate((int) Math.min(240, frames * 1000 / elapsed));
+                lastFrameRateAt = frameNow;
+                lastFrameRateCount = latency[0];
+            }
             if (latency[0] != lastRenderedFrames) {
                 lastRenderedFrames = latency[0];
                 LatencyTracker.onFrameCommit(latency[1]);

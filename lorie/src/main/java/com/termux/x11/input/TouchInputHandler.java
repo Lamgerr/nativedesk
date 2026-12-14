@@ -106,6 +106,7 @@ public class TouchInputHandler {
     private final DisplayMetrics mMetrics = new DisplayMetrics();
     private final float[] mappedPoint = new float[2];
     private final float[] matrixValues = new float[9];
+    private final TrackpadMotion mTrackpadMotion = new TrackpadMotion();
 
     private final BiConsumer<Integer, Boolean> noAction = (key, down) -> {};
     private BiConsumer<Integer, Boolean> swipeUpAction = noAction, swipeDownAction = noAction,
@@ -358,6 +359,8 @@ public class TouchInputHandler {
             return mHMListener.onTouch(view, event);
 
         if (event.getToolType(event.getActionIndex()) == MotionEvent.TOOL_TYPE_FINGER) {
+            if (mInputStrategy instanceof InputStrategyInterface.TrackpadInputStrategy)
+                mTrackpadMotion.onPointerCount(event.getPointerCount());
             // Dex touchpad (in non-captured mode) sends events as finger, but it should be considered as a mouse.
             if (isDexEvent(event) && mDexListener.onTouch(view, event))
                 return true;
@@ -393,6 +396,7 @@ public class TouchInputHandler {
                     mSuppressCursorMovement = false;
                     mSwipeCompleted = false;
                     mIsDragging = false;
+                    mTrackpadMotion.reset();
                     break;
 
                 case MotionEvent.ACTION_SCROLL:
@@ -401,6 +405,13 @@ public class TouchInputHandler {
 
                 case MotionEvent.ACTION_POINTER_DOWN:
                     mTotalMotionY = 0;
+                    mTrackpadMotion.reset();
+                    break;
+
+                case MotionEvent.ACTION_POINTER_UP:
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    mTrackpadMotion.reset();
                     break;
 
                 default:
@@ -480,6 +491,7 @@ public class TouchInputHandler {
                 "1".equals(p.touchMode.get()) &&
                 !"native".equals(p.displayResolutionMode.get());
         mInjector.capturedPointerSpeedFactor = ((float) p.capturedPointerSpeedFactor.get())/100;
+        mInjector.trackpadPointerSpeed = p.trackpadPointerSpeed.get();
         mInjector.dexMetaKeyCapture = p.dexMetaKeyCapture.get();
         mInjector.stylusIsMouse = p.stylusIsMouse.get();
         mInjector.stylusButtonContactModifierMode = p.stylusButtonContactModifierMode.get();
@@ -633,9 +645,12 @@ public class TouchInputHandler {
         return !mInjector.pauseKeyInterceptingWithEsc || keyIntercepting;
     }
 
-    private void moveCursorByOffset(float deltaX, float deltaY) {
-        if (mInputStrategy instanceof InputStrategyInterface.TrackpadInputStrategy)
-            mInjector.sendCursorMove(-deltaX, -deltaY, true);
+    private void moveCursorByOffset(float deltaX, float deltaY, long eventTimeMs) {
+        if (mInputStrategy instanceof InputStrategyInterface.TrackpadInputStrategy) {
+            float[] delta = mTrackpadMotion.apply(-deltaX, -deltaY, eventTimeMs, mInjector.trackpadPointerSpeed);
+            if (delta[0] != 0f || delta[1] != 0f)
+                mInjector.sendCursorMove(delta[0], delta[1], true);
+        }
         else if (mInputStrategy instanceof InputStrategyInterface.SimulatedTouchInputStrategy) {
             PointF cursorPos = mRenderData.getCursorPosition();
             cursorPos.offset(-deltaX, -deltaY);
@@ -753,7 +768,7 @@ public class TouchInputHandler {
                     distanceX *= mRenderData.scale.x;
                     distanceY *= mRenderData.scale.y;
                 }
-                moveCursorByOffset(distanceX, distanceY);
+                moveCursorByOffset(distanceX, distanceY, e2.getEventTime());
             }
             if (!(mInputStrategy instanceof InputStrategyInterface.TrackpadInputStrategy) && mIsDragging) {
                 // Ensure the cursor follows the user's finger when the user is dragging under

@@ -10,6 +10,10 @@ public final class SurfaceLifecycleBridge {
         void onSurfaceAttached();
         void onSurfaceDetached();
         void onFrame();
+
+        /** Rendered frames per second, published once per heartbeat. */
+        default void onFrameRate(int framesPerSecond) {
+        }
     }
 
     private static volatile Listener listener;

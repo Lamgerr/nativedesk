@@ -77,6 +77,7 @@ public class TermuxApplication extends com.termux.x11.LorieApp {
                 DesktopSessionService.surfaceDetached(context);
             }
             @Override public void onFrame() { DesktopRuntime.INSTANCE.onFrame(); }
+            @Override public void onFrameRate(int framesPerSecond) { DesktopRuntime.INSTANCE.publishFrameRate(framesPerSecond); }
         });
 
         // Set crash handler for the app

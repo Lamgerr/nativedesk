@@ -74,3 +74,60 @@ class SurfaceStateStore(private val file: File) {
         file.writeText("{\"attached\":$attached,\"frameAt\":$frameAt}")
     }
 }
+
+
+/** Durable repair ladder position, so a process death resumes at the next rung. */
+data class RepairState(
+    val schema: Int = 1,
+    val rungIndex: Int = 0,
+    val failingCheck: String? = null,
+    val attempts: Int = 0,
+    val timestamp: Long = 0L,
+) {
+    fun toMap(): Map<String, Any?> = linkedMapOf(
+        "schema" to schema,
+        "rungIndex" to rungIndex,
+        "failingCheck" to failingCheck,
+        "attempts" to attempts,
+        "timestamp" to timestamp,
+    )
+
+    companion object {
+        fun fromMap(raw: Map<String, Any?>): RepairState = RepairState(
+            schema = MiniJson.int(raw["schema"], 1),
+            rungIndex = MiniJson.int(raw["rungIndex"]).coerceAtLeast(0),
+            failingCheck = MiniJson.string(raw["failingCheck"]).ifBlank { null },
+            attempts = MiniJson.int(raw["attempts"]).coerceAtLeast(0),
+            timestamp = MiniJson.long(raw["timestamp"]),
+        )
+    }
+}
+
+class RepairStateStore(private val file: File) {
+    @Synchronized
+    fun load(): RepairState {
+        if (!file.isFile) return RepairState()
+        return runCatching { RepairState.fromMap(MiniJson.objectOrEmpty(MiniJson.parse(file.readText()))) }
+            .getOrDefault(RepairState())
+    }
+
+    @Synchronized
+    fun save(state: RepairState) {
+        val parent = file.parentFile ?: return
+        if (!parent.isDirectory && !parent.mkdirs()) return
+        val payload = MiniJson.stringify(state.toMap())
+        val temp = runCatching { File.createTempFile("repair-", ".tmp", parent) }.getOrNull() ?: return
+        try {
+            temp.writeText(payload)
+            if (!temp.renameTo(file)) file.writeText(payload)
+        } catch (_: Throwable) {
+        } finally {
+            temp.delete()
+        }
+    }
+
+    @Synchronized
+    fun clear() {
+        runCatching { file.delete() }
+    }
+}

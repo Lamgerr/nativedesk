@@ -83,36 +83,18 @@ class DesktopSupervisor(
     val health: StateFlow<HealthReport> = _health.asStateFlow()
 
     private val repairLock = InstallLock(paths.repairLockFile)
+    private val repairStateStore = RepairStateStore(paths.repairStateFile)
     private val repairTimes = ArrayDeque<Long>()
-    private val healthFailureTimes = ArrayDeque<Long>()
     private var repairing = false
-    private var healthBackoff = false
     private var consecutiveFailures = 0
-    private var nextRepairAt = 0L
+    @Volatile private var nextRepairAt = 0L
 
     suspend fun check(requireSurface: Boolean = false, recordFailures: Boolean = true): HealthReport {
-        val report = checkInternal(requireSurface)
-        if (!recordFailures) return report
-        if (report.status == HealthStatus.DOWN || report.status == HealthStatus.FAILED) {
-            val now = clock()
-            healthFailureTimes.removeAll { it < now - 60_000L }
-            healthFailureTimes.addLast(now)
-            if (healthFailureTimes.size >= 3) {
-                healthBackoff = true
-                log("health check failed three times in 60 seconds; automatic repair paused")
-                val paused = report.copy(
-                    status = HealthStatus.DEGRADED,
-                    message = "Desktop needs attention. Automatic repair is paused.",
-                )
-                _health.value = paused
-                store.write(paused)
-                return paused
-            }
-        } else {
-            healthFailureTimes.clear()
-            healthBackoff = false
-        }
-        return report
+        // Failures are published as DOWN. Repair policy (cooldown, one rung per
+        // invocation and the 3-in-5-minutes breaker) lives in repair(), not in
+        // the check itself. Pausing checks here made the UI look degraded while
+        // a hard failure was still present and removed the manual action path.
+        return checkInternal(requireSurface)
     }
 
     private suspend fun checkInternal(requireSurface: Boolean): HealthReport = withContext(Dispatchers.IO) {
@@ -171,8 +153,9 @@ class DesktopSupervisor(
             return@withContext publish(checks, "session", "The desktop session is not running.", degraded)
         }
         val dbus = run("pgrep -f '[d]bus-daemon'", 3_000)
-        // A live session with a momentarily missing daemon is still usable.
-        add("dbus", dbus.succeeded, if (dbus.succeeded) "D-Bus is running." else "D-Bus is not running.", hard = false)
+        if (!add("dbus", dbus.succeeded, if (dbus.succeeded) "D-Bus is running." else "D-Bus is not running.")) {
+            return@withContext publish(checks, "dbus", "The desktop session bus is not running.", degraded)
+        }
         val desktop = readConfigValue(paths.profile, "de_name", "xfce")
         if (desktop == "xfce") {
             // Only the session process itself is authoritative. XFCE starts the
@@ -181,8 +164,8 @@ class DesktopSupervisor(
             // server. They now lower the result to DEGRADED.
             val coreOk = coreComponents.all(::isProcessRunning)
             add("core-components", coreOk,
-                if (coreOk) "Core desktop components are running." else "Desktop components are still starting.",
-                hard = false)
+                if (coreOk) "Core desktop components are running." else "The window manager or panel is not running.",
+                hard = true)
             val optionalOk = optionalComponents.all(::isProcessRunning)
             add("optional-components", optionalOk,
                 if (optionalOk) "Optional desktop components are running." else "Optional desktop components are not running.", hard = false)
@@ -203,9 +186,10 @@ class DesktopSupervisor(
                 else -> "[x]fwm4"
             }
             val wm = run("pgrep -f '$wmPattern'", 3_000)
-            add("window-manager", wm.succeeded,
-                if (wm.succeeded) "Window manager is running." else "Window manager is still starting.",
-                hard = false)
+            if (!add("window-manager", wm.succeeded,
+                    if (wm.succeeded) "Window manager is running." else "Window manager is not running.")) {
+                return@withContext publish(checks, "window-manager", "The window manager is not running.", degraded)
+            }
             val panelPattern = when (desktop) {
                 "lxqt" -> "[l]xqt-panel"
                 "mate" -> "[m]ate-panel"
@@ -214,7 +198,9 @@ class DesktopSupervisor(
                 else -> "[x]fce4-panel|[p]olybar"
             }
             val panel = run("pgrep -f '$panelPattern'", 3_000)
-            add("panel", panel.succeeded, if (panel.succeeded) "Panel is running." else "Panel is not running yet.", hard = false)
+            if (!add("panel", panel.succeeded, if (panel.succeeded) "Panel is running." else "Panel is not running.")) {
+                return@withContext publish(checks, "panel", "The desktop panel is not running.", degraded)
+            }
             val fileManagerPattern = when (desktop) {
                 "lxqt" -> "[p]cmanfm-qt"
                 "mate" -> "[c]aja"
@@ -251,7 +237,7 @@ class DesktopSupervisor(
         // which looked like the desktop dying a few seconds after it started.
         // Surface frames are the real rendering signal; this is only a cheap
         // protocol liveness probe.
-        val render = run("timeout 5 xset q", 6_000)
+        val render = run("timeout 5 xset q", 5_000)
         if (!render.succeeded) {
             degraded = true
             checks += HealthCheck("rendering", false, "Rendering did not answer; software fallback is available.", hard = false)
@@ -265,9 +251,11 @@ class DesktopSupervisor(
             // A freshly attached surface has no frame yet. Missing one frame is
             // not a dead desktop; keep it informational so opening the display
             // does not immediately show a failure or restart a healthy session.
-            add("surface", attached && age <= 5_000,
-                if (attached) "No frame arrived in the last 5 seconds." else "Display surface is not attached yet.",
-                hard = false)
+            if (!add("surface", attached && age <= 5_000,
+                    if (attached) "No frame arrived in the last 5 seconds." else "Display surface is not attached yet.",
+                    hard = requireSurface && attached)) {
+                return@withContext publish(checks, "surface", "The display is not receiving frames.", degraded)
+            }
         }
 
         return@withContext publish(checks, null, if (degraded) "Desktop is running with reduced performance." else "Desktop is healthy.", degraded)
@@ -277,17 +265,13 @@ class DesktopSupervisor(
      * Runs one rung at a time and re-checks after each. Never runs two repairs
      * at once and never touches a running setup.
      */
-    suspend fun repair(report: HealthReport? = null): HealthReport {
+    suspend fun repair(report: HealthReport? = null, force: Boolean = false): HealthReport {
         val state = stateStore.load()
         if (!state.isComplete || state.status == InstallStatus.RUNNING) {
             log("repair refused: setup is not complete")
             return publish(listOf(HealthCheck("setup", false, "Setup is still running.")), "setup", "Finish setup first.", false)
         }
         if (repairing) return _health.value
-        if (healthBackoff) {
-            log("repair skipped: health checks failed three times in 60 seconds")
-            return _health.value
-        }
         val handle = repairLock.tryAcquire(now = clock()) ?: run {
             log("repair skipped: another repair owns the lock")
             return _health.value
@@ -295,8 +279,14 @@ class DesktopSupervisor(
         repairing = true
         try {
             val now = clock()
-            if (now < nextRepairAt) {
-                log("repair backed off until ${nextRepairAt - now} ms from now")
+            // Manual "Fix desktop" always bypasses the cooldown, but never the
+            // lock or the crash-loop breaker.
+            if (!force && now < nextRepairAt) {
+                log("repair cooldown: ${nextRepairAt - now} ms remaining")
+                return _health.value
+            }
+            if (!force && paths.safeModeFile.isFile) {
+                log("repair skipped: safe mode is active")
                 return _health.value
             }
             repairTimes.removeAll { it < now - 5 * 60_000L }
@@ -304,40 +294,93 @@ class DesktopSupervisor(
                 enterSafeMode()
                 return publish(listOf(HealthCheck("crash-loop", false, "Three repairs in five minutes.")), "crash-loop", "Safe mode: automatic repair paused.", false, HealthStatus.FAILED)
             }
-            repairTimes.addLast(now)
             val before = report ?: check(recordFailures = false)
+            if (before.status == HealthStatus.HEALTHY || before.status == HealthStatus.DEGRADED) {
+                clearRepairCounters()
+                return before
+            }
             val failing = before.failingCheck ?: "session"
+            var repairState = repairStateStore.load()
+            if (repairState.failingCheck != failing) {
+                repairState = RepairState(failingCheck = failing)
+                repairStateStore.save(repairState)
+            }
+            val rungs = repairRungs(failing)
+            if (force && repairState.rungIndex >= rungs.size) {
+                // A manual retry gets a fresh ladder after a previous run was
+                // exhausted; automatic repairs still stop and ask the user.
+                repairState = RepairState(failingCheck = failing)
+                repairStateStore.save(repairState)
+            }
+            if (repairState.rungIndex >= rungs.size) {
+                log("repair exhausted: failing=$failing rungs=${rungs.size}")
+                return publish(before.checks, failing, "The desktop needs attention.", false, HealthStatus.FAILED)
+            }
+            repairTimes.addLast(now)
+            val rung = rungs[repairState.rungIndex]
             _health.value = HealthReport(HealthStatus.REPAIRING, failing, "Repairing the desktop…", before.checks, now)
-            log("repair start: failing=$failing")
-
-            val rungs: List<Pair<String, suspend () -> Unit>> = listOf(
-                "component" to { restartComponent(failing) },
-                "session" to { session.restartOnce() },
-                "x-session" to { clearAndRestart() },
-                "software" to { useSoftwareRendering() },
-                "packages" to { repairPackages() },
-                "config" to { resetDesktopConfig() },
-            )
-            for ((name, action) in rungs) {
-                log("repair rung: $name")
-                action()
-                val after = check(recordFailures = false)
-                if (after.status == HealthStatus.HEALTHY || after.status == HealthStatus.DEGRADED) {
-                    consecutiveFailures = 0
-                    nextRepairAt = 0L
-                    log("repair succeeded at rung $name")
-                    return after
-                }
+            log("repair start: failing=$failing rung=${rung.name} (${repairState.rungIndex + 1}/${rungs.size})")
+            rung.action()
+            repairStateStore.save(repairState.copy(rungIndex = repairState.rungIndex + 1, attempts = repairState.attempts + 1, timestamp = clock()))
+            val after = check(recordFailures = false)
+            if (after.status == HealthStatus.HEALTHY || after.status == HealthStatus.DEGRADED) {
+                clearRepairCounters()
+                log("repair succeeded at rung ${rung.name}")
+                return after
+            }
+            // A different failing check is a new episode: start at rung one.
+            if (after.failingCheck != failing) {
+                repairStateStore.save(RepairState(failingCheck = after.failingCheck, timestamp = clock()))
+                nextRepairAt = clock() + 60_000L
+                log("repair moved to a new failing check: ${after.failingCheck}")
+                return after
             }
             consecutiveFailures++
-            nextRepairAt = clock() + minOf(30_000L, 1_000L shl minOf(consecutiveFailures, 5))
-            log("repair failed: $failing")
-            return publish(before.checks, failing, "The desktop needs attention.", false, HealthStatus.FAILED)
+            nextRepairAt = clock() + backoffMs(repairState.attempts + 1)
+            if (repairState.rungIndex + 1 >= rungs.size) {
+                log("repair exhausted after rung ${rung.name}: failing=$failing")
+                return publish(after.checks, failing, "The desktop needs attention.", false, HealthStatus.FAILED)
+            }
+            log("repair rung ${rung.name} did not fix $failing; next rung is persisted")
+            return after
         } finally {
             repairing = false
             handle.close()
         }
     }
+
+    private data class RepairRung(val name: String, val action: suspend () -> Unit)
+
+    private fun repairRungs(failing: String): List<RepairRung> = listOf(
+        RepairRung("component") { restartComponent(failing) },
+        RepairRung("session") { session.restartOnce() },
+        RepairRung("x-session") { clearAndRestart() },
+        RepairRung("software") { useSoftwareRendering() },
+        RepairRung("packages") { repairPackages() },
+        RepairRung("config") { resetDesktopConfig() },
+    )
+
+    private fun backoffMs(attempts: Int): Long {
+        val exponent = (attempts - 1).coerceIn(0, 4)
+        return (60_000L shl exponent).coerceAtMost(15 * 60_000L)
+    }
+
+    private fun clearRepairCounters() {
+        repairTimes.clear()
+        consecutiveFailures = 0
+        nextRepairAt = 0L
+        repairStateStore.clear()
+        runCatching { paths.safeModeFile.delete() }
+    }
+
+    /** Called by the UI after the user leaves safe mode; the next repair starts at rung one. */
+    fun clearSafeMode() {
+        runCatching { paths.safeModeFile.delete() }
+        runCatching { paths.renderingMode.delete() }
+        clearRepairCounters()
+    }
+
+    fun repairState(): RepairState = repairStateStore.load()
 
     private fun publish(
         checks: List<HealthCheck>,
@@ -396,7 +439,13 @@ class DesktopSupervisor(
             "keyring" -> run("gnome-keyring-daemon --start --components=secrets", 5_000)
             "rendering" -> useSoftwareRendering()
             "packages" -> repairPackages()
-            "display", "session", "dbus", "window-manager", "surface" -> session.restartOnce()
+            "display" -> {
+                // Reuse a live server. Only restart when the X socket is truly
+                // gone, otherwise every transient probe would kill the session.
+                session.ensureRunning(allowStart = true)
+                if (!checkDisplay().first) session.restartOnce()
+            }
+            "session", "dbus", "window-manager", "core-components", "surface" -> session.restartOnce()
             else -> Unit
         }
     }
@@ -455,9 +504,9 @@ class DesktopSupervisor(
         val optionalComponents = listOf("xfdesktop", "polkit-gnome-authentication-agent-1", "thunar")
 
         /**
-         * DEGRADED is still usable and DOWN is a failed check awaiting the
-         * user. Only a FAILED report may trigger an automatic repair.
+         * DOWN is a hard failure and gets one automatic rung. FAILED means the
+         * ladder is exhausted and needs the user; DEGRADED is still usable.
          */
-        fun shouldAutoRepair(status: HealthStatus): Boolean = status == HealthStatus.FAILED
+        fun shouldAutoRepair(status: HealthStatus): Boolean = status == HealthStatus.DOWN
     }
 }

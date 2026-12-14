@@ -370,6 +370,10 @@ tasks.register("checkLaunchPolicy") {
                 throw new GradleException("documentLaunchMode is not allowed: ${manifest}")
             if (text.contains("android:process"))
                 throw new GradleException("A second Android process is not allowed: ${manifest}")
+            (text =~ /android:launchMode="([^"]+)"/).findAll().each { match ->
+                if (match[1] != "singleTask")
+                    throw new GradleException("launchMode must be singleTask in ${manifest}: ${match[1]}")
+            }
         }
         [file("src/main/java"), file("../lorie/src/main/java")].each { root ->
             if (!root.exists()) return

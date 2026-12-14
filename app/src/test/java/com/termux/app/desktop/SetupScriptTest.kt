@@ -105,6 +105,50 @@ class SetupScriptTest {
     }
 
     @Test
+    fun setupDoesNotInstallTheOldMultiInstanceLaunchers() {
+        assertFalse(script.contains("tx11start"))
+        assertFalse(script.contains("tx11stop"))
+    }
+
+    @Test
+    fun largeDownloadsAreResumableAndChecksumVerified() {
+        assertTrue(script.contains("download_verified()"))
+        assertTrue(script.contains("curl -fL --retry 3 --retry-delay 5 -C -"))
+        assertTrue(script.contains("\$2.part"))
+        assertTrue(script.contains("checksum mismatch"))
+        assertTrue(script.contains("YAPFAST_ROOTFS_SHA256"))
+    }
+
+    @Test
+    fun yapfastLauncherIsSelfContainedAndExplainsFailures() {
+        assertTrue(script.contains("--kill-on-exit"))
+        assertTrue(script.contains("XAUTHORITY=/root/.Xauthority"))
+        assertTrue(script.contains("LIBGL_ALWAYS_SOFTWARE=1"))
+        assertTrue(script.contains("LP_NUM_THREADS=2"))
+        assertTrue(script.contains("zenity --error"))
+        assertTrue(script.contains("tail -n 12"))
+        assertTrue(script.contains("MimeType=x-scheme-handler/yapfast"))
+    }
+
+    @Test
+    fun yapfastRuntimeGetsDnsAndABindMountedShm() {
+        assertTrue(script.contains("nameserver 1.1.1.1"))
+        assertTrue(script.contains("-b /dev/shm:/dev/shm"))
+        assertTrue(script.contains("apt-get install -y -qq --no-install-recommends"))
+        assertTrue(script.contains("ldd /usr/local/bin/yapfast"))
+    }
+
+    @Test
+    fun tlstoreToolsArePreinstalledAndVerified() {
+        assertTrue(script.contains("install_tlstore"))
+        assertTrue(script.contains("minisign -Q -V"))
+        assertTrue(script.contains("tlstore") && script.contains("install kitten sigye"))
+        assertTrue(script.contains("fastfetch-aarch64"))
+        assertTrue(script.contains("d41b24b40a3bab62ec4cb3e8bd662d20facfa3d6dbb41dd7937523874b407801"))
+        assertTrue(script.contains("imagemagick chafa"))
+    }
+
+    @Test
     fun zedWrapperSourcesTheRenderEnvironment() {
         assertTrue(script.contains("zed.real"))
         assertTrue(script.contains("NativeDesk zed wrapper"))

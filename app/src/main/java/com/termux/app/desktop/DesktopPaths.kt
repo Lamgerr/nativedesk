@@ -35,6 +35,7 @@ data class DesktopPaths(val home: File, val prefix: File) {
     val healthFile: File get() = File(stateDir, "health.json")
     val displayMismatchFile: File get() = File(stateDir, "display-mismatch")
     val repairLockFile: File get() = File(stateDir, "repair.lock")
+    val repairStateFile: File get() = File(stateDir, "repair-state.json")
     val setupScript: File get() = File(stateDir, "setup-nativedesk.sh")
     val aptPlanFile: File get() = File(stateDir, "apt-plan.txt")
     val profile: File get() = File(stateDir, "nativedesk-minimal.conf")
