@@ -97,6 +97,16 @@ jobs:
           find app/build/outputs/apk/release -maxdepth 1 -name '*.apk' -type f -print0 | xargs -0 sha256sum
           test -n "$(find app/build/outputs/apk/release -maxdepth 1 -name '*.apk' -type f -print -quit)"
 
+      - name: Verify release APK is installable
+        run: |
+          apk="$(find app/build/outputs/apk/release -maxdepth 1 -name '*.apk' -type f -print -quit)"
+          build_tools="$ANDROID_SDK_ROOT/build-tools/36.0.0"
+          "$build_tools/zipalign" -c -p 4 "$apk"
+          "$build_tools/apksigner" verify --verbose --print-certs \
+            --min-sdk-version 26 --max-sdk-version 36 "$apk" | tee /tmp/apksigner.txt
+          grep -q "Verified using v2 scheme (APK Signature Scheme v2): true" /tmp/apksigner.txt
+          grep -q "Verified using v3 scheme (APK Signature Scheme v3): true" /tmp/apksigner.txt
+
       - name: Test release version guard
         run: python3 -m unittest discover -s tools -p 'test_*.py'
 
