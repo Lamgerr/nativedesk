@@ -18,6 +18,14 @@ export APT_LISTCHANGES_FRONTEND=none
 export NEEDRESTART_MODE=a
 export TERM="${TERM:-dumb}"
 export GIT_TERMINAL_PROMPT=0
+# The app writes HOME/PREFIX here. Source it so a setup launched from a
+# desktop shell and the foreground setup service use the same prefix.
+if [ -f "$HOME/.nativedesk/app.env" ]; then
+    # shellcheck disable=SC1090
+    source "$HOME/.nativedesk/app.env"
+    export HOME PREFIX
+    export PATH="$PREFIX/bin:$PATH" TMPDIR="${TMPDIR:-$PREFIX/tmp}"
+fi
 # Keep pkg from testing every mirror (needs curl) and overwriting the sources
 # below with a random mirror. The mirror is pinned through chosen_mirrors.
 export TERMUX_PKG_NO_MIRROR_SELECT=1
@@ -322,13 +330,15 @@ fi
 install_desktop_settings() {
     local src="$NATIVEDESK_ASSET_DIR/nativedesk-settings.py"
     if [ ! -s "$src" ]; then
-        log "WARNING: NativeDesk Settings app source missing in $NATIVEDESK_ASSET_DIR; skipping."
-        return 0
+        fail "NativeDesk Settings source missing in $NATIVEDESK_ASSET_DIR."
     fi
+    mkdir -p "$PREFIX/bin"
     cp "$src" "$PREFIX/bin/nativedesk-settings"
     chmod +x "$PREFIX/bin/nativedesk-settings"
     cp "$src" "$PREFIX/bin/nativedesk-secret"
     chmod +x "$PREFIX/bin/nativedesk-secret"
+    [ -x "$PREFIX/bin/nativedesk-settings" ] || fail "nativedesk-settings is not executable in $PREFIX/bin."
+    command -v nativedesk-settings >/dev/null 2>&1 || fail "nativedesk-settings is not in PATH ($PREFIX/bin)."
     mkdir -p "$PREFIX/share/applications"
     cat >"$PREFIX/share/applications/nativedesk-settings.desktop" <<'SETTINGSOF'
 [Desktop Entry]

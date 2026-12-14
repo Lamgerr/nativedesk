@@ -114,6 +114,44 @@ class DesktopContractTest {
     }
 
     @Test
+    fun desktopHealthKeepsOptionalXfceComponentsInformational() {
+        val text = source(
+            "src/main/java/com/termux/app/desktop/DesktopSupervisor.kt",
+            "app/src/main/java/com/termux/app/desktop/DesktopSupervisor.kt",
+        )
+        assertTrue(text.contains("val coreComponents = listOf(\"xfce4-session\", \"xfwm4\", \"xfce4-panel\")"))
+        assertTrue(text.contains("val optionalComponents = listOf(\"xfdesktop\", \"polkit-gnome-authentication-agent-1\", \"thunar\")"))
+        assertTrue(text.contains("HealthStatus.FAILED"))
+        assertTrue(text.contains("healthFailureTimes.size >= 3"))
+        assertTrue(text.contains("Automatic repair is paused."))
+    }
+
+    @Test
+    fun settingsCommandIsInstalledInPrefixBin() {
+        val provisioner = source(
+            "src/main/java/com/termux/app/NativeDeskProvisioner.java",
+            "app/src/main/java/com/termux/app/NativeDeskProvisioner.java",
+        )
+        assertTrue(provisioner.contains("new File(prefixBin, \"nativedesk-settings\")"))
+        assertTrue(provisioner.contains("nativedesk-settings.py"))
+
+        val setup = source(
+            "src/main/assets/nativedesk/setup-termux-desktop-nativedesk",
+            "app/src/main/assets/nativedesk/setup-termux-desktop-nativedesk",
+        )
+        assertTrue(setup.contains("source \"\$HOME/.nativedesk/app.env\""))
+        assertTrue(setup.contains("cp \"\$src\" \"\$PREFIX/bin/nativedesk-settings\""))
+        assertTrue(setup.contains("chmod +x \"\$PREFIX/bin/nativedesk-settings\""))
+        assertTrue(setup.contains("command -v nativedesk-settings"))
+
+        val settingsApp = source(
+            "src/main/assets/nativedesk/nativedesk-settings.py",
+            "app/src/main/assets/nativedesk/nativedesk-settings.py",
+        )
+        assertTrue(settingsApp.contains("usage: nativedesk-settings [--help]"))
+    }
+
+    @Test
     fun bundledX11LoaderHasNoStandalonePackageLookup() {
         val loader = File("src/main/assets/nativedesk/termux-x11-loader").takeIf(File::isFile)
             ?: File("app/src/main/assets/nativedesk/termux-x11-loader")
