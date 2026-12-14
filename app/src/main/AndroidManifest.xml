@@ -96,6 +96,8 @@
             android:exported="true"
             android:configChanges="orientation|screenSize|smallestScreenSize|density|screenLayout|keyboard|keyboardHidden|navigation"
             android:label="@string/lorie_pref_main"
+            android:launchMode="singleTask"
+            android:taskAffinity="${TERMUX_PACKAGE_NAME}"
             android:resizeableActivity="true"
             android:theme="@style/Theme.TermuxActivity.DayNight.NoActionBar"
             tools:targetApi="n">
@@ -109,6 +111,8 @@
             android:name=".app.activities.HelpActivity"
             android:exported="false"
             android:label="@string/application_name"
+            android:launchMode="singleTask"
+            android:taskAffinity="${TERMUX_PACKAGE_NAME}"
             android:parentActivityName=".app.TermuxActivity"
             android:resizeableActivity="true"
             tools:targetApi="n" />
@@ -117,6 +121,8 @@
             android:name=".app.activities.SettingsActivity"
             android:exported="true"
             android:label="@string/title_activity_termux_settings"
+            android:launchMode="singleTask"
+            android:taskAffinity="${TERMUX_PACKAGE_NAME}"
             android:theme="@style/Theme.TermuxApp.NativeDeskSettings" />
 
         <activity

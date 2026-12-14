@@ -26,6 +26,7 @@ import com.termux.app.desktop.DesktopStateMachine
 import com.termux.app.desktop.DesktopSupervisor
 import com.termux.app.desktop.HealthReport
 import com.termux.app.desktop.HealthStatus
+import com.termux.app.desktop.InstallGate
 import com.termux.app.desktop.DiagnosticsReader
 import com.termux.app.desktop.ProcessCommandRunner
 import com.termux.app.desktop.StateStore
@@ -51,6 +52,7 @@ class DesktopSessionService : Service() {
     private lateinit var session: DesktopSession
     private lateinit var machine: DesktopStateMachine
     private lateinit var supervisor: DesktopSupervisor
+    private lateinit var stateStore: StateStore
     private lateinit var provisioning: Job
     @Volatile private var visible = false
     @Volatile private var displayVisible = false
@@ -65,6 +67,7 @@ class DesktopSessionService : Service() {
         super.onCreate()
         paths = DesktopPaths.fromFilesDir(filesDir)
         machine = DesktopStateMachine()
+        stateStore = StateStore(paths.stateFile)
         val runner = ProcessCommandRunner()
         session = DesktopSession(
             paths = paths,
@@ -155,14 +158,15 @@ class DesktopSessionService : Service() {
         scope.launch {
             try {
                 provisioning.join()
-                if (allowStart && !StateStore(paths.stateFile).load().isComplete) {
-                    val state = machine.transition(DesktopPhase.STOPPED, "Finish setup before opening the desktop.")
+                val canStart = allowStart && gateOpen()
+                if (allowStart && !canStart) {
+                    val state = machine.transition(DesktopPhase.STOPPED, "Setup in progress. The desktop opens when setup finishes.")
                     publishDiagnostics(state)
                     return@launch
                 }
-                if (allowStart) paths.desktopRequested.writeText("1\n")
-                var state = session.ensureRunning(allowStart)
-                if (allowStart && state.status == DesktopPhase.RUNNING) {
+                if (canStart) paths.desktopRequested.writeText("1\n")
+                var state = session.ensureRunning(canStart)
+                if (canStart && state.status == DesktopPhase.RUNNING) {
                     // DEGRADED means optional components are still coming up.
                     // DOWN waits for the user. Only FAILED triggers a repair.
                     var report = supervisor.check(requireSurface = false)
@@ -172,7 +176,7 @@ class DesktopSessionService : Service() {
                             state = session.ensureRunning(allowStart = true)
                     }
                     publishHealth(report)
-                } else if (allowStart && state.status == DesktopPhase.FAILED) {
+                } else if (canStart && state.status == DesktopPhase.FAILED) {
                     // The session or display process is actually gone. One
                     // repair attempt is allowed, under the supervisor lock.
                     val report = supervisor.repair()
@@ -194,6 +198,11 @@ class DesktopSessionService : Service() {
         scope.launch {
             try {
                 provisioning.join()
+                if (!gateOpen()) {
+                    machine.transition(DesktopPhase.STOPPED, "Setup in progress. Repair is available when setup finishes.")
+                    publishDiagnostics()
+                    return@launch
+                }
                 val report = supervisor.repair()
                 publishHealth(report)
                 if (report.status == HealthStatus.HEALTHY || report.status == HealthStatus.DEGRADED)
@@ -209,6 +218,11 @@ class DesktopSessionService : Service() {
     private fun runHealthCheck() {
         scope.launch {
             try {
+                if (!gateOpen()) {
+                    machine.transition(DesktopPhase.STOPPED, "Setup in progress. The desktop opens when setup finishes.")
+                    scheduleHealth(if (visible) 30_000L else 15 * 60_000L)
+                    return@launch
+                }
                 if (!paths.desktopRequested.isFile && session.check() != null) {
                     scheduleHealth(if (visible) 30_000L else 15 * 60_000L)
                     return@launch
@@ -231,6 +245,8 @@ class DesktopSessionService : Service() {
         }
         scheduleHealth(if (visible) 30_000L else 15 * 60_000L)
     }
+
+    private fun gateOpen(): Boolean = InstallGate.isOpen(stateStore.load(), paths.installComplete)
 
     private fun scheduleHealth(delayMs: Long) {
         handler.removeCallbacks(healthCheck)

@@ -1,4 +1,6 @@
 # NativeDesk zsh startup: no downloads, no git, no compile, no blocking exec.
+# shellcheck disable=SC2148,SC2034
+[ -f "$HOME/.nativedesk/install-complete" ] || return 0
 autoload -Uz colors 2>/dev/null && colors 2>/dev/null || true
 setopt PROMPT_SUBST 2>/dev/null || true
 if [ -n "${ZSH_VERSION:-}" ]; then

@@ -151,6 +151,7 @@ import com.termux.app.desktop.DesktopRuntime
 import com.termux.app.desktop.DesktopPhase
 import com.termux.app.desktop.Diagnostics
 import com.termux.app.desktop.ProcessCommandRunner
+import com.termux.app.desktop.InstallGate
 import com.termux.app.desktop.InstallStatus
 import com.termux.app.desktop.SetupRequest
 import com.termux.app.desktop.SetupRequestStore
@@ -296,6 +297,8 @@ class NativeDeskSetupActivity : ComponentActivity() {
     private val paths by lazy { DesktopPaths.fromFilesDir(filesDir) }
     private val stateStore by lazy { StateStore(paths.stateFile) }
 
+    private fun gateOpen(): Boolean = InstallGate.isOpen(stateStore.load(), paths.installComplete)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -334,7 +337,15 @@ class NativeDeskSetupActivity : ComponentActivity() {
                         onQuickShell = ::openQuickShell,
                         onDiagnostics = { DesktopSessionService.diagnostics(applicationContext); screen = "diagnostics" },
                         onOpenSettings = ::openSettings,
-                        onFixDesktop = { DesktopSessionService.repair(applicationContext); openDesktop() },
+                        onFixDesktop = {
+                            if (gateOpen()) {
+                                DesktopSessionService.repair(applicationContext)
+                                openDesktop()
+                            } else {
+                                screen = "setup"
+                                NativeDeskSetupService.start(applicationContext)
+                            }
+                        },
                         onCopyLog = ::copyLog,
                     )
                     else -> NativeDeskLoadingScreen()
@@ -392,12 +403,12 @@ class NativeDeskSetupActivity : ComponentActivity() {
             if (!storage.ok && !showStorageDialog) showStorageDialog = true
             // The desktop health service must not run (or load its native display
             // dependencies) before setup has completed. Setup has its own service.
-            if (stateStore.peek().isComplete) DesktopSessionService.setVisible(applicationContext, true)
+            if (gateOpen()) DesktopSessionService.setVisible(applicationContext, true)
         }
     }
 
     override fun onPause() {
-        if (stateStore.peek().isComplete) DesktopSessionService.setVisible(applicationContext, false)
+        if (gateOpen()) DesktopSessionService.setVisible(applicationContext, false)
         super.onPause()
     }
 
@@ -412,21 +423,22 @@ class NativeDeskSetupActivity : ComponentActivity() {
         setIntent(intent)
         // A launcher tap on an existing task must resume the single session,
         // never recreate the activity or stop/start the desktop.
-        if (stateStore.peek().isComplete) openDesktop() else routeInitial()
+        if (gateOpen()) openDesktop() else routeInitial()
     }
 
     private fun routeInitial() {
         lifecycleScope.launch {
             val state = withContext(Dispatchers.IO) { stateStore.load() }
-            val provisioned = state.isComplete && withContext(Dispatchers.IO) { paths.provisionedMarker.isFile }
+            val gate = InstallGate.isOpen(state, paths.installComplete)
+            val finalizeDone = withContext(Dispatchers.IO) { paths.finalizeDone.isFile }
             val startOnApp = getSharedPreferences("nativedesk-preflight", Context.MODE_PRIVATE)
                 .getBoolean("startOnApp", false)
             withContext(Dispatchers.Main) {
                 when {
-                    !provisioned -> {
-                        resumeInstall = state.status == InstallStatus.RUNNING
+                    !gate || !finalizeDone -> {
+                        resumeInstall = state.status == InstallStatus.RUNNING || state.isComplete
                         screen = "setup"
-                        if (resumeInstall) NativeDeskSetupService.start(applicationContext)
+                        NativeDeskSetupService.start(applicationContext)
                     }
                     startOnApp || paths.desktopRequested.isFile -> openDesktop()
                     else -> screen = "home"
@@ -436,6 +448,12 @@ class NativeDeskSetupActivity : ComponentActivity() {
     }
 
     fun openDesktop() {
+        if (!gateOpen()) {
+            resumeInstall = true
+            screen = "setup"
+            NativeDeskSetupService.start(applicationContext)
+            return
+        }
         if (desktopOpening) return
         desktopOpening = true
         screen = "preparing"
@@ -497,6 +515,11 @@ class NativeDeskSetupActivity : ComponentActivity() {
 
     /** Primary: Kitty inside the existing X11 session. Fallback: the native view. */
     private fun openTerminalRecovery() {
+        if (!gateOpen()) {
+            screen = "setup"
+            NativeDeskSetupService.start(applicationContext)
+            return
+        }
         lifecycleScope.launch {
             val result = withContext(Dispatchers.IO) {
                 terminalLauncher.open(

@@ -39,6 +39,10 @@ data class DesktopPaths(val home: File, val prefix: File) {
     val aptPlanFile: File get() = File(stateDir, "apt-plan.txt")
     val profile: File get() = File(stateDir, "nativedesk-minimal.conf")
     val packages: File get() = File(stateDir, "packages.list")
+    /** Written only by setup finalize; the desktop gate requires it. */
+    val installComplete: File get() = File(stateDir, "install-complete")
+    /** Side effects after the gate marker (shell startup, autostart) ran once. */
+    val finalizeDone: File get() = File(stateDir, "finalize-complete")
     val provisionedMarker: File get() = File(home, ".nativedesk-provisioned")
 
     val prefixBin: File get() = File(prefix, "bin")

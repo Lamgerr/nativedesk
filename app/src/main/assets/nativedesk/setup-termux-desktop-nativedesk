@@ -51,12 +51,9 @@ enable_hw_acc="${enable_hw_acc:-y}"
 GPU_NAME="${GPU_NAME:-others}"
 exp_termux_vulkan_hw_answer="${exp_termux_vulkan_hw_answer:-skip}"
 termux_hw_answer="${termux_hw_answer:-virgl_angle}"
-de_on_startup="${de_on_startup:-y}"
-# The app owns startup. Never write a shell/session autostart hook while the
-# state machine is installing, even if the generated profile asked for one.
-if [ -n "${NATIVEDESK_STAGE:-}" ]; then
-    de_on_startup=n
-fi
+# The app owns startup: never write a shell/session autostart hook during
+# install, even if the generated profile asked for one.
+export de_on_startup=n
 enable_mic="${enable_mic:-n}"
 enable_vsouchi="${enable_vsouchi:-n}"
 de_name="${de_name:-xfce}"
@@ -99,24 +96,6 @@ require_setup_storage() {
     fi
 }
 require_setup_storage
-
-# Old termux-tools chsh versions always prepend $PREFIX/bin/, so passing an
-# absolute path creates $PREFIX/bin//data/.../zsh. Write the symlink directly
-# and only use chsh with a relative name for compatibility.
-set_login_shell() {
-    shell_name="$1"
-    shell_path="$(command -v "$shell_name" 2>/dev/null || true)"
-    case "$shell_path" in
-        /*) ;;
-        *) shell_path="$PREFIX/bin/$shell_name" ;;
-    esac
-    if [ -x "$shell_path" ]; then
-        mkdir -p "$HOME/.termux"
-        rm -f "$HOME/.termux/shell"
-        ln -s "$shell_path" "$HOME/.termux/shell" 2>/dev/null || true
-    fi
-    chsh -s "$shell_name" >/dev/null 2>&1 || true
-}
 
 run_quiet() {
     local label="$1"
@@ -226,7 +205,8 @@ base_packages=(
     util-linux
     xdg-utils wmctrl
     xorg-xrdb xorg-xdpyinfo xorg-xauth zenity mesa-demos
-    zed desktop-file-utils proot-distro
+    gsettings-desktop-schemas
+    zed desktop-file-utils proot
 )
 case "$chosen_shell_name" in
 zsh) base_packages+=(zsh) ;;
@@ -264,6 +244,54 @@ install_rendering_packages() {
     esac
 }
 
+# Explicit style map: style number -> concrete theme names and packages.
+# The style numbers come from the questionnaire catalogs. Every mapped theme is
+# available from the Termux x11 repository; vendor_style_assets() still supports
+# copying a bundled theme directory when a future style is not packaged.
+style_profile() {
+    local style="${style_answer:-1}"
+    STYLE_ID="stock"
+    STYLE_GTK="Adwaita"
+    STYLE_ICONS="Adwaita"
+    STYLE_WM=""
+    STYLE_PACKAGES=(gnome-themes-extra adwaita-icon-theme)
+    case "${de_name}:${style}" in
+    xfce:0) ;;
+    xfce:1) STYLE_ID="basic"; STYLE_GTK="Arc"; STYLE_ICONS="Papirus"; STYLE_WM="Arc"; STYLE_PACKAGES=(arc-gtk-theme papirus-icon-theme) ;;
+    xfce:2) STYLE_ID="tokyo-night"; STYLE_GTK="Arc-Dark"; STYLE_ICONS="Papirus-Dark"; STYLE_WM="Arc-Dark"; STYLE_PACKAGES=(arc-gtk-theme papirus-icon-theme) ;;
+    xfce:3) STYLE_ID="windows10"; STYLE_GTK="Fluent"; STYLE_ICONS="Fluent"; STYLE_WM="Fluent"; STYLE_PACKAGES=(fluent-gtk-theme fluent-icon-theme) ;;
+    xfce:4) STYLE_ID="windows95"; STYLE_GTK="Mint-X"; STYLE_ICONS="Mint-X"; STYLE_WM="Mint-X"; STYLE_PACKAGES=(mint-themes mint-x-icon-theme) ;;
+    lxqt:1) STYLE_ID="nordic"; STYLE_GTK="Arc-Dark"; STYLE_ICONS="Papirus-Dark"; STYLE_WM="Mint-Y-Dark-Grey"; STYLE_PACKAGES=(arc-gtk-theme papirus-icon-theme mint-themes) ;;
+    lxqt:2) STYLE_ID="windows-like"; STYLE_GTK="Fluent"; STYLE_ICONS="Fluent"; STYLE_WM="Mint-Y"; STYLE_PACKAGES=(fluent-gtk-theme fluent-icon-theme mint-themes) ;;
+    openbox:1) STYLE_ID="nordic"; STYLE_GTK="Mint-Y-Dark-Grey"; STYLE_ICONS="Papirus-Dark"; STYLE_WM="Mint-Y-Dark-Grey"; STYLE_PACKAGES=(mint-themes papirus-icon-theme) ;;
+    openbox:2) STYLE_ID="dracula"; STYLE_GTK="Mint-Y-Dark"; STYLE_ICONS="Papirus-Dark"; STYLE_WM="Mint-Y-Dark"; STYLE_PACKAGES=(mint-themes papirus-icon-theme) ;;
+    i3wm:1) STYLE_ID="gruvbox"; STYLE_GTK="Mint-Y-Grey"; STYLE_ICONS="Papirus"; STYLE_WM=""; STYLE_PACKAGES=(mint-themes papirus-icon-theme) ;;
+    mate:1) STYLE_ID="menta"; STYLE_GTK="Menta"; STYLE_ICONS="mate"; STYLE_WM="Menta"; STYLE_PACKAGES=(mate-themes mate-icon-theme) ;;
+    mate:2) STYLE_ID="black-mate"; STYLE_GTK="BlackMATE"; STYLE_ICONS="mate"; STYLE_WM="BlackMATE"; STYLE_PACKAGES=(mate-themes mate-icon-theme) ;;
+    cinnamon:1) STYLE_ID="mint-y"; STYLE_GTK="Mint-Y"; STYLE_ICONS="Mint-Y"; STYLE_WM="Mint-Y"; STYLE_PACKAGES=(mint-themes mint-y-icon-theme) ;;
+    plasma:0) STYLE_ID="breeze"; STYLE_GTK="Breeze"; STYLE_ICONS="breeze"; STYLE_WM="Breeze"; STYLE_PACKAGES=(breeze-gtk kf6-breeze-icons) ;;
+    esac
+    mkdir -p "$HOME/.nativedesk"
+    {
+        printf 'ND_STYLE_ID=%s\n' "$STYLE_ID"
+        printf 'ND_STYLE_GTK=%s\n' "$STYLE_GTK"
+        printf 'ND_STYLE_ICONS=%s\n' "$STYLE_ICONS"
+        printf 'ND_STYLE_WM=%s\n' "$STYLE_WM"
+        printf 'ND_STYLE_PACKAGES=%s\n' "${STYLE_PACKAGES[*]}"
+    } >"$HOME/.nativedesk/theme.env"
+}
+
+vendor_style_assets() {
+    local kind="$1" name="$2" src
+    [ -n "$name" ] || return 0
+    src="$NATIVEDESK_ASSET_DIR/$kind/$name"
+    [ -d "$src" ] || return 0
+    mkdir -p "$PREFIX/share/$kind"
+    rm -rf "$PREFIX/share/$kind/$name"
+    cp -a "$src" "$PREFIX/share/$kind/$name"
+    log "Vendored $kind theme: $name"
+}
+
 install_desktop_packages() {
     local selected_packages=()
     case "$de_name" in
@@ -283,6 +311,8 @@ install_desktop_packages() {
     *) fail "Unsupported desktop environment: $de_name" ;;
     esac
     desktop_packages+=("${selected_packages[@]}")
+    style_profile
+    desktop_packages+=("${STYLE_PACKAGES[@]}")
 }
 
 install_desktop_packages
@@ -432,9 +462,28 @@ SETTINGSOF
 }
 install_desktop_settings
 
+# Zed needs the render environment that nd-session sources before the DE.
+# Keep the packaged binary as zed.real and put a small wrapper in its place.
+install_zed_wrapper() {
+    [ -x "$PREFIX/bin/zed" ] || fail "Zed is missing after installation."
+    if grep -q 'NativeDesk zed wrapper' "$PREFIX/bin/zed" 2>/dev/null && [ -x "$PREFIX/bin/zed.real" ]; then
+        return 0
+    fi
+    rm -f "$PREFIX/bin/zed.real"
+    mv "$PREFIX/bin/zed" "$PREFIX/bin/zed.real"
+    cat >"$PREFIX/bin/zed" <<'ZEDWRAPPER'
+#!/data/data/com.termux/files/usr/bin/bash
+# NativeDesk zed wrapper: source the selected GPU environment, then exec Zed.
+[ -f "$HOME/.nativedesk/render.env" ] && . "$HOME/.nativedesk/render.env"
+exec "$PREFIX/bin/zed.real" "$@"
+ZEDWRAPPER
+    chmod 755 "$PREFIX/bin/zed"
+}
+
 # Zed is always installed above. Give every DE an absolute-path menu entry so
 # launchers do not depend on the session PATH.
 install_zed_menu_entry() {
+    install_zed_wrapper
     [ -x "$PREFIX/bin/zed" ] || fail "Zed is missing after installation."
     cat >"$PREFIX/share/applications/dev.zed.Zed.desktop" <<EOF
 [Desktop Entry]
@@ -454,48 +503,46 @@ EOF
 }
 
 # Yapfast is a glibc binary. Keep the X11 display native and run only the app
-# in a minimal Debian proot container, as documented in README/CONCEPT.
-# The download is non-fatal: the launcher and menu entry always exist and
-# explain how to finish the install if the network fails.
+# in a minimal Debian proot rootfs. The rootfs and binary downloads are
+# non-fatal: the launcher and menu entry always exist and explain how to finish.
 install_yapfast() {
-    local rootfs="$PREFIX/var/lib/proot-distro/containers/debian/rootfs"
+    local rootfs="$HOME/.nativedesk/yapfast-rootfs"
+    local tarball="$HOME/.nativedesk/yapfast-rootfs.tar.xz"
     local dest="$rootfs/usr/local/bin/yapfast"
     local icon_dir="$PREFIX/share/icons/hicolor/scalable/apps"
-    mkdir -p "$PREFIX/share/applications" "$icon_dir"
+    mkdir -p "$PREFIX/share/applications" "$icon_dir" "$HOME/.nativedesk/logs"
     if [ -s "$NATIVEDESK_ASSET_DIR/yapfast.svg" ]; then
         cp "$NATIVEDESK_ASSET_DIR/yapfast.svg" "$icon_dir/yapfast.svg"
     fi
     cat >"$PREFIX/bin/yapfast" <<'YAPLAUNCHER'
 #!/data/data/com.termux/files/usr/bin/bash
-# Yapfast launcher: minimal Debian proot used only as an app container.
-# The X11 display and PulseAudio stay in Termux; only the app runs inside proot.
+# Yapfast launcher: the glibc app runs in a Debian proot rootfs, while X11 and
+# PulseAudio stay in Termux. Shared sockets are bind-mounted into the rootfs.
 set -e
-BIN="$PREFIX/var/lib/proot-distro/containers/debian/rootfs/usr/local/bin/yapfast"
+ROOTFS="${YAPFAST_ROOTFS:-$HOME/.nativedesk/yapfast-rootfs}"
+BIN="$ROOTFS/usr/local/bin/yapfast"
+LOG="$HOME/.nativedesk/logs/yapfast.log"
+mkdir -p "$(dirname "$LOG")"
 if [ ! -x "$BIN" ]; then
     echo "Yapfast is not installed yet: its binary download during NativeDesk setup did not complete." >&2
     echo "Re-run NativeDesk setup with network access, or set YAPFAST_BINARY_URL to a direct aarch64 yapfast binary URL and re-run setup." >&2
     exit 127
 fi
-DISPLAY_NUM="${DISPLAY:-:0}"
-export DISPLAY="$DISPLAY_NUM"
-export XDG_RUNTIME_DIR="$PREFIX/tmp"
-exec proot-distro login debian --shared-x11 --shared-tmp \
-    --env "DISPLAY=$DISPLAY_NUM" \
-    --env "PULSE_SERVER=tcp:127.0.0.1:4712" \
-    --env "XDG_RUNTIME_DIR=/run/user/0" \
-    -- bash -c '
-        export XDG_RUNTIME_DIR=/run/user/0
-        mkdir -m 700 -p "$XDG_RUNTIME_DIR/keyring"
-        dbus-daemon --session --fork --address=unix:path=$XDG_RUNTIME_DIR/bus 2>&1 &
-        sleep 2
-        export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
-        gnome-keyring-daemon --start --components=secrets --foreground 2>&1 &
-        sleep 3
-        export GNOME_KEYRING_CONTROL="$XDG_RUNTIME_DIR/keyring"
-        export SSH_AUTH_SOCK="$XDG_RUNTIME_DIR/keyring/ssh"
-        export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
-        exec /usr/local/bin/yapfast "$@"
-    ' -- "$@"
+if ! command -v proot >/dev/null 2>&1; then
+    echo "proot is missing; re-run NativeDesk setup." >&2
+    exit 127
+fi
+export DISPLAY=":0"
+export PULSE_SERVER="127.0.0.1:4712"
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-$PREFIX/tmp}"
+TMP="${TMPDIR:-$PREFIX/tmp}"
+BINDS=(-b /dev -b /proc -b /sys -b "$TMP:/tmp" -b "$TMP/.X11-unix:/tmp/.X11-unix")
+[ -f "$HOME/.Xauthority" ] && BINDS+=(-b "$HOME/.Xauthority:/root/.Xauthority")
+exec proot -0 -r "$ROOTFS" "${BINDS[@]}" -w /root \
+    /usr/bin/env -i HOME=/root USER=root \
+    PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+    DISPLAY="$DISPLAY" PULSE_SERVER="$PULSE_SERVER" XDG_RUNTIME_DIR=/tmp \
+    /bin/bash -c 'exec /usr/local/bin/yapfast "$@"' -- "$@" >>"$LOG" 2>&1
 YAPLAUNCHER
     chmod +x "$PREFIX/bin/yapfast"
     cat >"$PREFIX/share/applications/yapfast.desktop" <<EOF
@@ -514,23 +561,45 @@ MimeType=x-scheme-handler/yapfast;
 StartupWMClass=io.github.yapfast.Yapfast
 EOF
     update-desktop-database "$PREFIX/share/applications" 2>/dev/null || true
-    if [ -x "$dest" ]; then
+    if [ -x "$dest" ] && [ -x "$rootfs/bin/sh" ]; then
         log "Yapfast already installed."
         return 0
     fi
-    if ! command -v proot-distro >/dev/null 2>&1; then
-        log "WARNING: proot-distro is unavailable; the Yapfast launcher is installed without the app."
+    if ! command -v proot >/dev/null 2>&1; then
+        log "WARNING: proot is unavailable; the Yapfast launcher is installed without the app."
         return 0
     fi
-    if [ ! -f "$rootfs/usr/bin/bash" ]; then
-        log "Installing minimal Debian container for Yapfast..."
-        if ! proot-distro install debian >>"$NATIVEDESK_LOG" 2>&1; then
-            log "WARNING: Debian container install failed; see $NATIVEDESK_LOG. The Yapfast launcher is installed without the app."
-            return 0
+    if [ ! -x "$rootfs/bin/sh" ]; then
+        mkdir -p "$rootfs"
+        if [ ! -s "$tarball" ]; then
+            local rootfs_url="${YAPFAST_ROOTFS_URL:-https://github.com/termux/proot-distro/releases/download/v4.17.3/debian-bookworm-aarch64-pd-v4.17.3.tar.xz}"
+            log "Downloading Yapfast Debian rootfs..."
+            curl -fLsS -o "$tarball.tmp" "$rootfs_url" >>"$NATIVEDESK_LOG" 2>&1 || true
+            if [ -s "$tarball.tmp" ]; then
+                mv "$tarball.tmp" "$tarball"
+            else
+                rm -f "$tarball.tmp"
+            fi
+        fi
+        if [ -s "$tarball" ]; then
+            rm -rf "$rootfs"
+            mkdir -p "$rootfs"
+            if ! tar -xf "$tarball" -C "$rootfs" --strip-components=1 --exclude='dev/*' --exclude='proc/*' --exclude='sys/*' >>"$NATIVEDESK_LOG" 2>&1; then
+                xz -dc "$tarball" | tar -xf - -C "$rootfs" --strip-components=1 --exclude='dev/*' --exclude='proc/*' --exclude='sys/*' >>"$NATIVEDESK_LOG" 2>&1 || true
+            fi
         fi
     fi
+    if [ ! -x "$rootfs/bin/sh" ]; then
+        log "WARNING: Yapfast Debian rootfs is missing /bin/sh; the launcher explains how to finish."
+        return 0
+    fi
+    log "Yapfast rootfs ready: $rootfs/bin/sh"
     mkdir -p "$(dirname "$dest")"
-    proot-distro login debian --shared-tmp -- bash -c 'export DEBIAN_FRONTEND=noninteractive; apt-get update -qq && apt-get install -y -qq --no-install-recommends ca-certificates dbus gnome-keyring libx11-6 libxcb1 libxkbcommon0 libwayland-client0 libwayland-cursor0 libegl1 libgl1 libasound2 libpulse0 libglib2.0-0 libstdc++6 libdbus-1-3 libsndfile1' >>"$NATIVEDESK_LOG" 2>&1 || \
+    local proot_binds=(-b /dev -b /proc -b /sys)
+    [ -f "$PREFIX/etc/resolv.conf" ] && proot_binds+=(-b "$PREFIX/etc/resolv.conf:/etc/resolv.conf")
+    proot -0 -r "$rootfs" "${proot_binds[@]}" -w /root \
+        /usr/bin/env -i HOME=/root USER=root PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+        /bin/bash -c 'export DEBIAN_FRONTEND=noninteractive; apt-get update -qq && apt-get install -y -qq --no-install-recommends ca-certificates dbus gnome-keyring libx11-6 libxcb1 libxkbcommon0 libwayland-client0 libwayland-cursor0 libegl1 libgl1 libasound2 libpulse0 libglib2.0-0 libstdc++6 libdbus-1-3 libsndfile1' >>"$NATIVEDESK_LOG" 2>&1 || \
         log "WARNING: some Yapfast runtime libraries could not be installed; see $NATIVEDESK_LOG."
     local zip="$TMPDIR/yapfast-aarch64.zip"
     rm -f "$zip"
@@ -554,7 +623,6 @@ EOF
     fi
     rm -f "$zip"
 }
-
 XFCE_CONFIG="$HOME/.config/xfce4"
 mkdir -p "$XFCE_CONFIG"
 HELPERS="$XFCE_CONFIG/helpers.rc"
@@ -570,61 +638,40 @@ else
 fi
 
 # --------------------------------------------------------------------------
-progress "Configuring shell + theme + ${de_name} + rendering + session"
+progress "Configuring theme + ${de_name} + rendering + session"
 log "Installing mandatory Zed and Yapfast menu entries."
 install_zed_menu_entry
 install_yapfast
 # Startup files must never download, install or block. Plugin clones happen
 # here, during setup, and the rc files only source files that already exist.
-remove_nativedesk_shell_block() {
-    local file="$1"
-    [ -f "$file" ] || return 0
-    local tmp="$file.nativedesk.tmp"
-    grep -v -F \
-        -e '# NativeDesk zinit' \
-        -e 'source "$HOME/.local/share/zinit/zinit.git/zinit.zsh"' \
-        -e 'zinit ice depth=1; zinit light romkatv/powerlevel10k' \
-        -e 'zinit ice pick"async.zsh" src"pure.zsh"' \
-        -e 'zinit light sindresorhus/pure' \
-        -e 'source "$HOME/.zsh-themes/td.zsh-theme"' \
-        -e '# NativeDesk ble.sh' \
-        -e 'source "$HOME/.local/share/blesh/ble.sh" 2>/dev/null || true' \
-        "$file" >"$tmp" 2>/dev/null || true
-    awk '
-        /^# >>> NativeDesk shell startup >>>$/ { skip=1; next }
-        /^# <<< NativeDesk shell startup <<<$/ { skip=0; next }
-        skip { next }
-        { print }
-    ' "$tmp" >"$tmp.clean" 2>/dev/null || true
-    mv "$tmp.clean" "$file"
-    rm -f "$tmp"
-}
+# Startup hooks and the login shell are installed by setup finalize, after the
+# install-complete marker exists. No rc file may start the desktop during install.
 
-append_nativedesk_startup() {
-    local file="$1"
-    local asset="$2"
-    [ -r "$asset" ] || fail "startup template $asset is missing"
-    remove_nativedesk_shell_block "$file"
-    {
-        printf '\n# >>> NativeDesk shell startup >>>\n'
-        cat "$asset"
-        printf '# <<< NativeDesk shell startup <<<\n'
-    } >>"$file"
-}
-
-if [ "$chosen_shell_name" = zsh ]; then
-    [ -f "$HOME/.zshrc" ] && cp "$HOME/.zshrc" "$HOME/.zshrc.nativedesk.bak" 2>/dev/null || true
-    append_nativedesk_startup "$HOME/.zshrc" "$NATIVEDESK_ASSET_DIR/startup-zshrc"
-    set_login_shell zsh
-else
-    [ -f "$HOME/.bashrc" ] && cp "$HOME/.bashrc" "$HOME/.bashrc.nativedesk.bak" 2>/dev/null || true
-    append_nativedesk_startup "$HOME/.bashrc" "$NATIVEDESK_ASSET_DIR/startup-bashrc"
-    set_login_shell bash
-fi
-
-# Minimal XFCE session; no style or wallpaper repository is fetched.
+# Apply the selected style at first session start. This is a fallback XML for
+# XFCE; nativedesk-apply-theme sets the live values after dbus starts.
+vendor_style_assets themes "$STYLE_GTK"
+vendor_style_assets icons "$STYLE_ICONS"
 XFCE_CONF_DIR="$XFCE_CONFIG/xfconf/xfce-perchannel-xml"
 mkdir -p "$XFCE_CONF_DIR"
+if [ "$de_name" = xfce ]; then
+    cat >"$XFCE_CONF_DIR/xsettings.xml" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<channel name="xsettings" version="1.0">
+  <property name="Net" type="empty">
+    <property name="ThemeName" type="string" value="$STYLE_GTK"/>
+    <property name="IconThemeName" type="string" value="$STYLE_ICONS"/>
+  </property>
+</channel>
+EOF
+    cat >"$XFCE_CONF_DIR/xfwm4.xml" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<channel name="xfwm4" version="1.0">
+  <property name="general" type="empty">
+    <property name="theme" type="string" value="$STYLE_WM"/>
+  </property>
+</channel>
+EOF
+fi
 
 # The launcher is shipped as an asset and refreshed by the app on every
 # launch. It sources the generated profile at runtime, so it is not tied to
@@ -635,6 +682,10 @@ if [ ! -f "$NATIVEDESK_ASSET_DIR/nd-session" ]; then
 fi
 cp "$NATIVEDESK_ASSET_DIR/nd-session" "$ND_SESSION"
 chmod 755 "$ND_SESSION"
+if [ -f "$NATIVEDESK_ASSET_DIR/nativedesk-apply-theme" ]; then
+    cp "$NATIVEDESK_ASSET_DIR/nativedesk-apply-theme" "$PREFIX/bin/nativedesk-apply-theme"
+    chmod 755 "$PREFIX/bin/nativedesk-apply-theme"
+fi
 
 for launcher in tx11start tx11stop; do
     src="$NATIVEDESK_ASSET_DIR/$launcher"
@@ -675,7 +726,7 @@ progress "Verifying session"
 command -v kitty >/dev/null 2>&1 || fail "Kitty missing after installation."
 command -v zed >/dev/null 2>&1 || fail "Zed missing after installation."
 command -v yapfast >/dev/null 2>&1 || fail "Yapfast launcher missing after installation."
-if [ ! -x "$PREFIX/var/lib/proot-distro/containers/debian/rootfs/usr/local/bin/yapfast" ]; then
+if [ ! -x "$HOME/.nativedesk/yapfast-rootfs/usr/local/bin/yapfast" ]; then
     log "WARNING: Yapfast binary was not downloaded during setup (see warning above); its launcher is installed and explains how to finish."
 fi
 command -v python3 >/dev/null 2>&1 || fail "python3 is missing after installation."
@@ -684,6 +735,7 @@ command -v nativedesk-mirror >/dev/null 2>&1 || fail "nativedesk-mirror command 
 command -v nativedesk-secret >/dev/null 2>&1 || fail "nativedesk-secret CLI missing after installation."
 command -v "${de_startup:-xfce4-session}" >/dev/null 2>&1 || fail "Selected desktop startup ${de_startup:-xfce4-session} missing after installation."
 command -v nd-session >/dev/null 2>&1 || fail "Desktop session launcher missing after installation."
+command -v nativedesk-apply-theme >/dev/null 2>&1 || fail "Theme applier missing after installation."
 command -v tx11start >/dev/null 2>&1 || fail "tx11start compatibility launcher missing after installation."
 command -v dbus-launch >/dev/null 2>&1 || fail "dbus-launch is missing after installing dbus."
 verify_de_commands() {

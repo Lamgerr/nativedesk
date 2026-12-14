@@ -47,6 +47,7 @@ class SetupEngineTest {
         assertEquals(SetupResult.SUCCESS, f.engine.run(f.requests.read()!!))
         assertTrue(f.state.load().isComplete)
         assertTrue(f.paths.provisionedMarker.isFile)
+        assertTrue(f.paths.installComplete.isFile)
         assertTrue(f.paths.autostartEnabled.isFile)
         assertEquals(SetupStep.FINALIZE, f.state.load().step)
         val stages = f.runner.environments().mapNotNull { it["NATIVEDESK_STAGE"] }
@@ -132,6 +133,7 @@ class SetupEngineTest {
         assertEquals(SetupResult.ALREADY_COMPLETE, f.engine.run(f.requests.read()!!))
         assertTrue(f.paths.autostartEnabled.isFile)
         assertTrue(f.paths.provisionedMarker.isFile)
+        assertTrue(f.paths.installComplete.isFile)
     }
 
     @Test
@@ -147,6 +149,36 @@ class SetupEngineTest {
         f.requests.clear()
         assertEquals(SetupResult.ALREADY_COMPLETE, f.engine.resume())
         assertTrue(f.paths.autostartEnabled.isFile)
+        assertTrue(f.paths.installComplete.isFile)
+    }
+
+    @Test
+    fun setupDeletesAStaleGateMarkerAtStartAndKeepsItClosedOnFailure() {
+        val f = fixture(free = 1L * 1024 * 1024 * 1024)
+        f.paths.installComplete.writeText("stale\n")
+        assertEquals(SetupResult.FAILED, f.engine.run(f.requests.read()!!))
+        assertTrue(!f.paths.installComplete.exists())
+    }
+
+    @Test
+    fun shellStartupHookIsInstalledOnlyDuringFinalize() {
+        val f = fixture()
+        f.paths.stateDir.resolve("startup-bashrc").writeText("# NativeDesk bash startup\nexport NATIVEDESK=1\n")
+        f.requests.write(SetupRequest(f.requests.read()!!.scriptPath, mapOf("chosen_shell_name" to "bash")))
+        assertEquals(SetupResult.SUCCESS, f.engine.run(f.requests.read()!!))
+        val bashrc = f.paths.home.resolve(".bashrc").readText()
+        assertTrue(bashrc.contains("# >>> NativeDesk shell startup >>>"))
+        assertTrue(bashrc.contains("export NATIVEDESK=1"))
+        assertTrue(f.paths.installComplete.isFile)
+    }
+
+    @Test
+    fun validationAndTheShellFallbackUseNonLoginShells() {
+        val f = fixture()
+        assertEquals(SetupResult.SUCCESS, f.engine.run(f.requests.read()!!))
+        val commands = f.runner.calls.map { it.command.joinToString(" ") }
+        assertTrue(commands.any { it.contains(" -c ") && it.contains("command -v bash") })
+        assertTrue(commands.none { it.contains(" -lc ") })
     }
 
     @Test

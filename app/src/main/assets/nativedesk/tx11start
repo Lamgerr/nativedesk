@@ -56,7 +56,7 @@ nd-session stop "tx11start restart" >/dev/null 2>&1 || true
 nd-session start "tx11start" || exit $?
 
 # The activity only attaches a surface; the service and script own X/session.
-am start --user 0 -n com.termux/com.termux.x11.MainActivity >/dev/null 2>&1 ||
+am start --user 0 -n com.termux/com.termux.x11.MainActivity -f 0x34000000 >/dev/null 2>&1 ||
     echo "tx11start: display activity could not be opened; open NativeDesk manually." >&2
 
 if [ "$use_debug" = 1 ]; then
