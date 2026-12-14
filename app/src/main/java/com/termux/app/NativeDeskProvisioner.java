@@ -44,7 +44,7 @@ public final class NativeDeskProvisioner {
         // still reading. Bash reads scripts lazily, so an in-place copy can
         // splice two versions and fail with a random syntax error.
         DesktopPaths paths = DesktopPaths.Companion.fromFilesDir(appContext.getFilesDir());
-        InstallLock.Handle installLock = new InstallLock(paths.getInstallLockFile()).tryAcquire();
+        InstallLock.Handle installLock = new InstallLock(paths.getInstallLockFile()).tryAcquire("setup-prepare", System.currentTimeMillis());
         if (installLock == null)
             throw new IOException("Setup is already running. Wait for it to finish, then try again.");
         try {

@@ -20,7 +20,7 @@ class SetupProvisioningPolicyTest {
 
     @Test
     fun preparationIsSerializedWithTheInstallLock() {
-        assertTrue(source.contains("new InstallLock(paths.getInstallLockFile()).tryAcquire()"))
+        assertTrue(source.contains("new InstallLock(paths.getInstallLockFile()).tryAcquire("))
         assertTrue(source.contains("Setup is already running"))
     }
 
