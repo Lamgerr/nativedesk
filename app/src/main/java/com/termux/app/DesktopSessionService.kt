@@ -153,18 +153,22 @@ class DesktopSessionService : Service() {
                 if (allowStart) paths.desktopRequested.writeText("1\n")
                 var state = session.ensureRunning(allowStart)
                 if (allowStart && state.status == DesktopPhase.RUNNING) {
+                    // DEGRADED means optional components are still coming up.
+                    // DOWN waits for the user. Only FAILED triggers a repair.
                     var report = supervisor.check(requireSurface = false)
-                    // Only a real hard failure may trigger an automatic repair.
-                    // DEGRADED means optional components (panel, file manager,
-                    // audio, keyring, packages) are still coming up; restarting X
-                    // for that killed a working desktop a few seconds after it
-                    // appeared. FAILED means safe mode: wait for the user.
                     if (DesktopSupervisor.shouldAutoRepair(report.status)) {
                         report = supervisor.repair(report)
                         if (report.status == HealthStatus.HEALTHY || report.status == HealthStatus.DEGRADED)
                             state = session.ensureRunning(allowStart = true)
                     }
                     publishHealth(report)
+                } else if (allowStart && state.status == DesktopPhase.FAILED) {
+                    // The session or display process is actually gone. One
+                    // repair attempt is allowed, under the supervisor lock.
+                    val report = supervisor.repair()
+                    publishHealth(report)
+                    if (report.status == HealthStatus.HEALTHY || report.status == HealthStatus.DEGRADED)
+                        state = session.ensureRunning(allowStart = true)
                 }
                 warnIfStorageLow()
                 publishDiagnostics(state)

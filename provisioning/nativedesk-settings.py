@@ -35,6 +35,8 @@ from gi.repository import GLib, Gtk  # noqa: E402
 HOME = Path.home()
 PREFIX = Path(os.environ.get("PREFIX", "/data/data/com.termux/files/usr"))
 BRIDGE_DIR = HOME / ".nativedesk" / "bridge"
+STATE_DIR = HOME / ".nativedesk"
+PROFILE = STATE_DIR / "nativedesk-minimal.conf"
 PROPS_FILE = HOME / ".termux" / "termux.properties"
 APT_SOURCES = [
     PREFIX / "etc/apt/sources.list",
@@ -94,6 +96,48 @@ def pin_mirror(mirror):
         CHOSEN_MIRROR.symlink_to(mirror_file)
     except OSError:
         pass
+
+def read_profile_value(key, fallback=""):
+    """Read a shell-style KEY=value line without executing the profile."""
+    try:
+        for line in PROFILE.read_text(errors="ignore").splitlines():
+            line = line.strip()
+            if line.startswith(f"{key}="):
+                value = line.split("=", 1)[1].strip()
+                return value.strip('"').strip("'") or fallback
+    except OSError:
+        pass
+    return fallback
+
+
+def write_profile_value(key, value):
+    try:
+        STATE_DIR.mkdir(parents=True, exist_ok=True)
+        lines = PROFILE.read_text(errors="ignore").splitlines() if PROFILE.is_file() else []
+    except OSError:
+        lines = []
+    replaced = False
+    for index, line in enumerate(lines):
+        if line.strip().startswith(f"{key}="):
+            lines[index] = f"{key}={value}"
+            replaced = True
+            break
+    if not replaced:
+        lines.append(f"{key}={value}")
+    PROFILE.write_text("\n".join(lines) + "\n")
+
+
+def recommended_graphics_backend():
+    """Use Android GPU properties when the user leaves the backend on Auto."""
+    for prop in ("ro.hardware.vulkan", "ro.hardware"):
+        rc, output = run_cmd(["getprop", prop], timeout=2)
+        hint = output.lower() if rc == 0 else ""
+        if "adreno" in hint or "freedreno" in hint:
+            return "adreno"
+        if "mali" in hint or "powervr" in hint:
+            return "virgl"
+    return "virgl"
+
 
 CSS = b"""
 .nativedesk-window { }
@@ -472,6 +516,24 @@ class SettingsWindow(Gtk.Window):
         row.pack_end(switch, False, False, 0)
         parent.pack_start(row, False, False, 0)
         return row
+
+    def choice_row(self, parent, title, subtitle, options, current, callback):
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        texts = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        texts.pack_start(self.label(title), False, False, 0)
+        if subtitle:
+            texts.pack_start(self.label(subtitle, dim=True), False, False, 0)
+        texts.set_hexpand(True)
+        combo = Gtk.ComboBoxText()
+        for label, value in options:
+            combo.append(value, label)
+        if not combo.set_active_id(current):
+            combo.set_active(0)
+        combo.connect("changed", lambda widget: callback(widget.get_active_id()))
+        row.pack_start(texts, True, True, 0)
+        row.pack_end(combo, False, False, 0)
+        parent.pack_start(row, False, False, 0)
+        return combo
 
     def button_row(self, parent, title, button_text, callback):
         row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
@@ -1356,6 +1418,21 @@ class SettingsWindow(Gtk.Window):
         self.button_row(actions, "Terminal (Kitty, inside the desktop)", "Open", lambda: subprocess.Popen(["kitty"]))
         self.button_row(actions, "Files", "Open", lambda: run_cmd(["xdg-open", str(HOME)]))
 
+        graphics = self.card(page, "Graphics backend")
+        current = read_profile_value("graphics_backend", "auto")
+        recommended = recommended_graphics_backend()
+        graphics.pack_start(
+            self.label(f"Auto recommends {recommended} for this device. The same backend is used by the desktop and the X server.", dim=True),
+            False, False, 0,
+        )
+        self.choice_row(
+            graphics, "Rendering backend", "Restart the desktop to apply.",
+            [("Auto (recommended)", "auto"), ("Adreno / Zink", "adreno"),
+             ("Mali, PowerVR / VirGL", "virgl"), ("Software (llvmpipe)", "software")],
+            current, self._set_graphics_backend,
+        )
+        self.button_row(graphics, "Apply the backend and restart the desktop", "Apply & restart", self._restart_desktop)
+
         perm_card = self.card(page, "Android permissions")
         perm_card.pack_start(self.label("Grant device permissions NativeDesk needs for audio, camera and Wi-Fi features.", dim=True), False, False, 0)
         self.perm_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
@@ -1365,6 +1442,13 @@ class SettingsWindow(Gtk.Window):
         about.pack_start(self.label("NativeDesk Settings 1.0 — desktop control panel for NativeDesk (native Termux + embedded X11)."), False, False, 0)
         about.pack_start(self.label("Device bridge status is shown on the Overview page.", dim=True), False, False, 0)
         return page.get_parent()
+
+    def _set_graphics_backend(self, value):
+        if not value:
+            return
+        write_profile_value("graphics_backend", value)
+        backend = recommended_graphics_backend() if value == "auto" else value
+        self.show_message(f"Graphics backend set to {backend}. Restart the desktop to apply it.")
 
     def _restart_desktop(self):
         run_cmd(["bash", "-lc", "nd-session stop; sleep 1; nd-session start"])

@@ -64,6 +64,20 @@ progress() {
 log() { printf '[NativeDesk] %s\n' "$*"; }
 fail() { printf '[NativeDesk::ERROR] %s\n' "$*" >&2; exit 1; }
 
+# The desktop is several GB, and a failed apt transaction is hard to undo.
+# Keep the same 5 GiB contract as the Kotlin preflight, even when this script
+# is run directly from a Termux shell.
+require_setup_storage() {
+    local available_kb
+    command -v df >/dev/null 2>&1 || return 0
+    available_kb=$(df -Pk "$HOME" 2>/dev/null | awk 'NR == 2 { print $4 }')
+    [ -n "$available_kb" ] || return 0
+    if [ "$available_kb" -lt 5242880 ]; then
+        fail "NativeDesk needs at least 5 GB free storage; only $((available_kb / 1024 / 1024)) GB is available. Free space and try again."
+    fi
+}
+require_setup_storage
+
 # Old termux-tools chsh versions always prepend $PREFIX/bin/, so passing an
 # absolute path creates $PREFIX/bin//data/.../zsh. Write the symlink directly
 # and only use chsh with a relative name for compatibility.
@@ -233,20 +247,20 @@ install_rendering_packages() {
 install_desktop_packages() {
     local selected_packages=()
     case "$de_name" in
-    xfce) selected_packages=(xfce4 xfce4-pulseaudio-plugin xfce4-notifyd-static) ;;
-    lxqt) selected_packages=(lxqt openbox gtk3 papirus-icon-theme xorg-xsetroot gvfs) ;;
-    openbox) selected_packages=(openbox polybar xorg-xsetroot xorg-xprop lxappearance wmctrl feh rofi bmon xcompmgr gtk3 gedit libxml2-utils) ;;
-    mate) selected_packages=(mate mate-calc mate-netbook mate-terminal mate-tweak mate-utils mate-system-monitor mate-applet-brisk-menu mate-media engrampa eom mozo pluma caja-actions caja-extensions) ;;
-    i3wm) selected_packages=(i3 rofi mpv polybar xcompmgr feh) ;;
-    dwm) selected_packages=(dwm) ;;
-    bspwm) selected_packages=(bspwm lxappearance xorg-xsetroot rofi feh st nemo) ;;
-    wmaker) selected_packages=(wmaker lxappearance xterm nemo) ;;
-    awesome) selected_packages=(awesome) ;;
-    fluxbox) selected_packages=(fluxbox xorg-xsetroot xorg-xprop lxappearance wmctrl feh firefox rofi bmon xcompmgr gtk3 gedit libxml2-utils) ;;
-    icewm) selected_packages=(icewm xdg-menu) ;;
-    gnome) selected_packages=(gnome-terminal eog libgtop) ;;
-    cinnamon) selected_packages=(cinnamon nemo gnome-terminal gnome-screenshot eog) ;;
-    plasma) selected_packages=(plasma) ;;
+    xfce) selected_packages=(xfce4 xfce4-session xfwm4 xfce4-panel xfce4-settings xfdesktop thunar xfce4-notifyd-static xfce4-pulseaudio-plugin gvfs polkit-gnome pulseaudio-utils dbus xorg-xdpyinfo procps polkit) ;;
+    lxqt) selected_packages=(lxqt lxqt-session openbox lxqt-panel pcmanfm-qt lxqt-settings gtk3 papirus-icon-theme xorg-xsetroot gvfs polkit-gnome pulseaudio-utils dbus xorg-xdpyinfo procps polkit) ;;
+    openbox) selected_packages=(openbox openbox-session polybar xorg-xsetroot xorg-xprop lxappearance wmctrl feh rofi bmon xcompmgr gtk3 gedit libxml2-utils gvfs polkit-gnome pulseaudio-utils dbus xorg-xdpyinfo procps polkit) ;;
+    mate) selected_packages=(mate mate-session marco mate-panel caja mate-settings-daemon mate-notification-daemon mate-calc mate-netbook mate-terminal mate-tweak mate-utils mate-system-monitor mate-applet-brisk-menu mate-media engrampa eom mozo pluma caja-actions caja-extensions gvfs polkit-gnome pulseaudio-utils dbus xorg-xdpyinfo procps polkit) ;;
+    i3wm) selected_packages=(i3 rofi mpv polybar xcompmgr feh gvfs polkit-gnome pulseaudio-utils dbus xorg-xdpyinfo procps polkit) ;;
+    dwm) selected_packages=(dwm gvfs polkit-gnome pulseaudio-utils dbus xorg-xdpyinfo procps polkit) ;;
+    bspwm) selected_packages=(bspwm lxappearance xorg-xsetroot rofi feh st nemo gvfs polkit-gnome pulseaudio-utils dbus xorg-xdpyinfo procps polkit) ;;
+    wmaker) selected_packages=(wmaker lxappearance xterm nemo gvfs polkit-gnome pulseaudio-utils dbus xorg-xdpyinfo procps polkit) ;;
+    awesome) selected_packages=(awesome gvfs polkit-gnome pulseaudio-utils dbus xorg-xdpyinfo procps polkit) ;;
+    fluxbox) selected_packages=(fluxbox xorg-xsetroot xorg-xprop lxappearance wmctrl feh firefox rofi bmon xcompmgr gtk3 gedit libxml2-utils gvfs polkit-gnome pulseaudio-utils dbus xorg-xdpyinfo procps polkit) ;;
+    icewm) selected_packages=(icewm xdg-menu gvfs polkit-gnome pulseaudio-utils dbus xorg-xdpyinfo procps polkit) ;;
+    gnome) selected_packages=(gnome-session gnome-shell gnome-control-center nautilus gvfs polkit-gnome pulseaudio-utils dbus xorg-xdpyinfo procps polkit gnome-terminal eog libgtop) ;;
+    cinnamon) selected_packages=(cinnamon cinnamon-session cinnamon-settings-daemon nemo gnome-terminal gnome-screenshot eog gvfs polkit-gnome pulseaudio-utils dbus xorg-xdpyinfo procps polkit) ;;
+    plasma) selected_packages=(plasma plasma-workspace kwin polkit-kde-agent gvfs pulseaudio-utils dbus xorg-xdpyinfo procps polkit) ;;
     *) fail "Unsupported desktop environment: $de_name" ;;
     esac
     desktop_packages+=("${selected_packages[@]}")
@@ -445,6 +459,26 @@ command -v nativedesk-mirror >/dev/null 2>&1 || fail "nativedesk-mirror command 
 command -v nativedesk-secret >/dev/null 2>&1 || fail "nativedesk-secret CLI missing after installation."
 command -v "${de_startup:-xfce4-session}" >/dev/null 2>&1 || fail "Selected desktop startup ${de_startup:-xfce4-session} missing after installation."
 command -v nd-session >/dev/null 2>&1 || fail "Desktop session launcher missing after installation."
+command -v dbus-launch >/dev/null 2>&1 || fail "dbus-launch is missing after installing dbus."
+verify_de_commands() {
+    case "$de_name" in
+    xfce) for program in xfce4-session xfwm4 xfce4-panel xfdesktop xfsettingsd xfce4-notifyd polkit-gnome-authentication-agent-1; do command -v "$program" >/dev/null 2>&1 || fail "$program is missing after installing XFCE."; done ;;
+    lxqt) for program in lxqt-session lxqt-panel pcmanfm-qt polkit-gnome-authentication-agent-1; do command -v "$program" >/dev/null 2>&1 || fail "$program is missing after installing LXQt."; done ;;
+    mate) for program in mate-session marco mate-panel caja mate-settings-daemon mate-notification-daemon polkit-gnome-authentication-agent-1; do command -v "$program" >/dev/null 2>&1 || fail "$program is missing after installing MATE."; done ;;
+    cinnamon) for program in cinnamon-session cinnamon nemo cinnamon-settings-daemon cinnamon-notification-daemon polkit-gnome-authentication-agent-1; do command -v "$program" >/dev/null 2>&1 || fail "$program is missing after installing Cinnamon."; done ;;
+    plasma) for program in startplasma-x11 plasmashell polkit-kde-authentication-agent-1; do command -v "$program" >/dev/null 2>&1 || fail "$program is missing after installing Plasma."; done ;;
+    gnome) for program in gnome-session gnome-shell nautilus gnome-settings-daemon polkit-gnome-authentication-agent-1; do command -v "$program" >/dev/null 2>&1 || fail "$program is missing after installing GNOME."; done ;;
+    openbox) for program in openbox-session openbox; do command -v "$program" >/dev/null 2>&1 || fail "$program is missing after installing Openbox."; done ;;
+    i3wm) command -v i3 >/dev/null 2>&1 || fail "i3 is missing after installation." ;;
+    dwm) command -v dwm >/dev/null 2>&1 || fail "dwm is missing after installation." ;;
+    bspwm) command -v bspwm >/dev/null 2>&1 || fail "bspwm is missing after installation." ;;
+    awesome) command -v awesome >/dev/null 2>&1 || fail "awesome is missing after installation." ;;
+    fluxbox) command -v fluxbox >/dev/null 2>&1 || fail "fluxbox is missing after installation." ;;
+    icewm) command -v icewm >/dev/null 2>&1 || fail "icewm is missing after installation." ;;
+    wmaker) command -v wmaker >/dev/null 2>&1 || fail "wmaker is missing after installation." ;;
+    esac
+}
+verify_de_commands
 
 touch "$HOME/.nativedesk-provisioned"
 log "Provisioning complete; no further questions will be asked."

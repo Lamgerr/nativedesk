@@ -52,8 +52,8 @@ data class DesktopPaths(val home: File, val prefix: File) {
     val healthScript: File get() = File(prefixBin, "nativedesk-health.sh")
 
     val tmpDir: File get() = File(prefix, "tmp")
-    /** Private XDG runtime dir; dbus refuses a world-writable directory. */
-    val runtimeDir: File get() = File(home, ".cache/nativedesk-runtime")
+    /** The desktop session uses the Termux prefix tmp dir, mode 0700. */
+    val runtimeDir: File get() = tmpDir
     val xSocket: File get() = File(tmpDir, ".X11-unix/X$NATIVEDESK_DISPLAY_NUMBER")
     val xLock: File get() = File(tmpDir, ".X$NATIVEDESK_DISPLAY_NUMBER-lock")
     val sessionPidFile: File get() = File(tmpDir, "nativedesk-session.pid")
@@ -93,8 +93,7 @@ data class DesktopPaths(val home: File, val prefix: File) {
         put("LC_ALL", "C.UTF-8")
         put("XAUTHORITY", File(home, ".Xauthority").absolutePath)
         put("XDG_RUNTIME_DIR", runtimeDir.absolutePath)
-        put("DBUS_SESSION_BUS_ADDRESS", "unix:path=${runtimeDir.absolutePath}/bus")
-        put("PULSE_SERVER", "unix:${runtimeDir.absolutePath}/pulse/native")
+        put("PULSE_SERVER", "auto")
         putAll(extra)
     }
 }

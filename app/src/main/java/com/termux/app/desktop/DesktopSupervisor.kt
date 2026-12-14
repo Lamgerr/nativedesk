@@ -147,13 +147,44 @@ class DesktopSupervisor(
         if (!add("dbus", dbus.succeeded, if (dbus.succeeded) "D-Bus is running." else "D-Bus is not running.")) {
             return@withContext publish(checks, "dbus", "The desktop session is not running.", degraded)
         }
-        val wm = run("pgrep -f '[x]fwm4|[o]penbox'", 3_000)
+        val desktop = readConfigValue(paths.profile, "de_name", "xfce")
+        val wmPattern = when (desktop) {
+            "lxqt", "plasma" -> "[o]penbox|[k]win_x11"
+            "mate" -> "[m]arco"
+            "cinnamon" -> "[c]innamon"
+            "gnome" -> "[g]nome-shell"
+            "openbox" -> "[o]penbox"
+            "i3wm" -> "[i]3"
+            "awesome" -> "[a]wesome"
+            "bspwm" -> "[b]spwm"
+            "dwm" -> "[d]wm"
+            "fluxbox" -> "[f]luxbox"
+            "icewm" -> "[i]cewm"
+            "wmaker" -> "[w]maker"
+            else -> "[x]fwm4"
+        }
+        val wm = run("pgrep -f '$wmPattern'", 3_000)
         if (!add("window-manager", wm.succeeded, if (wm.succeeded) "Window manager is running." else "Window manager is not running.")) {
             return@withContext publish(checks, "window-manager", "The desktop session is not running.", degraded)
         }
-        val panel = run("pgrep -f '[x]fce4-panel|[p]olybar'", 3_000)
+        val panelPattern = when (desktop) {
+            "lxqt" -> "[l]xqt-panel"
+            "mate" -> "[m]ate-panel"
+            "plasma" -> "[p]lasmashell"
+            "cinnamon" -> "[c]innamon"
+            else -> "[x]fce4-panel|[p]olybar"
+        }
+        val panel = run("pgrep -f '$panelPattern'", 3_000)
         add("panel", panel.succeeded, if (panel.succeeded) "Panel is running." else "Panel is not running yet.", hard = false)
-        val fileManager = run("pgrep -f '[t]hunar|[n]emo|[c]aja'", 3_000)
+        val fileManagerPattern = when (desktop) {
+            "lxqt" -> "[p]cmanfm-qt"
+            "mate" -> "[c]aja"
+            "plasma" -> "[d]olphin|[n]autilus"
+            "cinnamon" -> "[n]emo"
+            "gnome" -> "[n]autilus"
+            else -> "[t]hunar|[n]emo|[c]aja"
+        }
+        val fileManager = run("pgrep -f '$fileManagerPattern'", 3_000)
         add("file-manager", fileManager.succeeded, if (fileManager.succeeded) "File manager is running." else "File manager is not running yet.", hard = false)
 
         val audio = run("pactl info", 4_000)
@@ -295,7 +326,7 @@ class DesktopSupervisor(
     }
 
     private fun discoverSessionPid(): Int? {
-        val result = run("pgrep -f '[x]fce4-session|[o]penbox-session' | head -n 1", 3_000)
+        val result = run("pgrep -f '[x]fce4-session|[o]penbox-session|[d]bus-launch --exit-with-session' | head -n 1", 3_000)
         return result.stdout.trim().toIntOrNull()
     }
 
@@ -351,7 +382,10 @@ class DesktopSupervisor(
     }
 
     companion object {
-        /** DEGRADED is still usable; only DOWN may trigger an automatic repair. */
-        fun shouldAutoRepair(status: HealthStatus): Boolean = status == HealthStatus.DOWN
+        /**
+         * DEGRADED is still usable and DOWN is a failed check awaiting the
+         * user. Only a FAILED report may trigger an automatic repair.
+         */
+        fun shouldAutoRepair(status: HealthStatus): Boolean = status == HealthStatus.FAILED
     }
 }

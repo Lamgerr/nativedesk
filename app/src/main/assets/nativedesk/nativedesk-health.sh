@@ -8,8 +8,10 @@ export TMPDIR="${TMPDIR:-$PREFIX/tmp}"
 export PATH="$PREFIX/bin:$PATH"
 # shellcheck source=/dev/null
 [ -f "$HOME/.nativedesk/app.env" ] && . "$HOME/.nativedesk/app.env"
+[ -f "$HOME/.nativedesk/nativedesk-minimal.conf" ] && . "$HOME/.nativedesk/nativedesk-minimal.conf"
 
 STATE="$HOME/.nativedesk"
+DE="${de_startup:-xfce4-session}"
 SOCKET="$TMPDIR/.X11-unix/X0"
 X_PID="$TMPDIR/nativedesk-x11.pid"
 SESSION_PID="$TMPDIR/nativedesk-session.pid"
@@ -90,21 +92,44 @@ add display true "The X server answers on :0." true
 
 session_pid=$(cat "$SESSION_PID" 2>/dev/null || true)
 if [ -z "$session_pid" ] || ! kill -0 "$session_pid" 2>/dev/null; then
+    discovered=$(pgrep -f '[d]bus-launch --exit-with-session|[x]fce4-session|[o]penbox-session|[l]xqt-session|[m]ate-session|[c]innamon-session|[g]nome-session' 2>/dev/null | head -n 1)
+    if [ -n "$discovered" ]; then
+        session_pid="$discovered"
+        echo "$session_pid" >"$SESSION_PID" 2>/dev/null || true
+    fi
+fi
+if [ -z "$session_pid" ] || ! kill -0 "$session_pid" 2>/dev/null; then
     add session false "The session process is not alive." true
     finish
 fi
 add session true "The session process is alive." true
-for process in '[d]bus-daemon' '[x]fwm4|[o]penbox'; do
+case "$DE" in
+*lxqt*) wm_pattern='[o]penbox|[k]win_x11'; panel_pattern='[l]xqt-panel'; fm_pattern='[p]cmanfm-qt' ;;
+*mate*) wm_pattern='[m]arco'; panel_pattern='[m]ate-panel'; fm_pattern='[c]aja' ;;
+*cinnamon*) wm_pattern='[c]innamon'; panel_pattern='[c]innamon'; fm_pattern='[n]emo' ;;
+*plasma*) wm_pattern='[k]win_x11'; panel_pattern='[p]lasmashell'; fm_pattern='[d]olphin|[n]autilus' ;;
+*gnome*) wm_pattern='[g]nome-shell'; panel_pattern='[g]nome-shell'; fm_pattern='[n]autilus' ;;
+*openbox*) wm_pattern='[o]penbox'; panel_pattern='[p]olybar|[t]int2'; fm_pattern='[t]hunar|[n]emo|[c]aja' ;;
+*i3*) wm_pattern='[i]3'; panel_pattern='[p]olybar'; fm_pattern='[t]hunar|[n]emo|[c]aja' ;;
+*awesome*) wm_pattern='[a]wesome'; panel_pattern='[p]olybar'; fm_pattern='[t]hunar|[n]emo|[c]aja' ;;
+*bspwm*) wm_pattern='[b]spwm'; panel_pattern='[p]olybar'; fm_pattern='[n]emo' ;;
+*dwm*) wm_pattern='[d]wm'; panel_pattern='[p]olybar'; fm_pattern='[t]hunar|[n]emo|[c]aja' ;;
+*fluxbox*) wm_pattern='[f]luxbox'; panel_pattern='[p]olybar'; fm_pattern='[t]hunar|[n]emo|[c]aja' ;;
+*icewm*) wm_pattern='[i]cewm'; panel_pattern='[p]olybar'; fm_pattern='[t]hunar|[n]emo|[c]aja' ;;
+*wmaker*) wm_pattern='[w]maker'; panel_pattern='[p]olybar'; fm_pattern='[t]hunar|[n]emo|[c]aja' ;;
+*) wm_pattern='[x]fwm4'; panel_pattern='[x]fce4-panel'; fm_pattern='[t]hunar' ;;
+esac
+for process in '[d]bus-daemon' "$wm_pattern"; do
     if ! pgrep -f "$process" >/dev/null 2>&1; then
         add session false "A required session component is not running: $process" true
         finish
     fi
 done
-for process in '[x]fce4-panel|[p]olybar' '[t]hunar|[n]emo|[c]aja'; do
+for process in "$panel_pattern" "$fm_pattern" '[x]fsettingsd|[l]xqt-settings|[m]ate-settings-daemon|[c]innamon-settings-daemon|[g]nome-settings-daemon' '[x]fce4-notifyd|[c]innamon-notification-daemon|[m]ate-notification-daemon|[d]unst' '[p]olkit-gnome-authentication-agent-1|[p]olkit-kde-authentication-agent-1'; do
     if pgrep -f "$process" >/dev/null 2>&1; then
-        add panel true "Optional session component is running: $process" false
+        add panel true "Session component is running: $process" false
     else
-        add panel false "Optional session component is not running yet: $process" false
+        add panel false "Session component is not running yet: $process" false
     fi
 done
 
@@ -122,6 +147,13 @@ if timeout 5 xset q >/dev/null 2>&1; then
     add rendering true "Rendering path responds." false
 else
     add rendering false "Rendering did not answer; software fallback is available." false
+fi
+if command -v glxinfo >/dev/null 2>&1; then
+    if timeout 5 glxinfo -B 2>/dev/null | grep -qi 'renderer'; then
+        add renderer true "GLX renderer answered." false
+    else
+        add renderer false "GLX renderer did not answer; software fallback is available." false
+    fi
 fi
 
 finish
