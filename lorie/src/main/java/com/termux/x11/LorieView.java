@@ -119,6 +119,7 @@ public class LorieView extends FrameLayout implements InputStub {
 
     private final HoleSurfaceView pictureView = new HoleSurfaceView(getContext());
     private final HoleSurfaceView cursorView = new HoleSurfaceView(getContext());
+    private final boolean cursorOverlay;
     private final int[] cursorState = new int[6];
     private final Choreographer.FrameCallback cursorPlacer = new Choreographer.FrameCallback() {
         @Override public void doFrame(long frameTimeNanos) {
@@ -159,11 +160,22 @@ public class LorieView extends FrameLayout implements InputStub {
 
     {
         pictureView.getHolder().addCallback(mSurfaceCallback);
-        cursorView.getHolder().addCallback(mCursorSurfaceCallback);
-        cursorView.getHolder().setFormat(PixelFormat.TRANSLUCENT);
-        cursorView.setZOrderMediaOverlay(true);
+        X11NativeLibrary.load();
+        boolean overlay;
+        try {
+            overlay = CmdEntryPoint.isCursorOverlayEnabled();
+        } catch (Throwable ignored) {
+            overlay = false;
+        }
+        cursorOverlay = overlay;
+        if (cursorOverlay) {
+            cursorView.getHolder().addCallback(mCursorSurfaceCallback);
+            cursorView.getHolder().setFormat(PixelFormat.TRANSLUCENT);
+            cursorView.setZOrderMediaOverlay(true);
+        }
         addView(pictureView, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
-        addView(cursorView, new LayoutParams(32, 32));
+        if (cursorOverlay)
+            addView(cursorView, new LayoutParams(32, 32));
         clipboard = (ClipboardManager) getContext().getSystemService(Context.CLIPBOARD_SERVICE);
         mNativeContext = nativeInit();
 
@@ -183,7 +195,8 @@ public class LorieView extends FrameLayout implements InputStub {
     @Override
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
-        Choreographer.getInstance().postFrameCallback(cursorPlacer);
+        if (cursorOverlay)
+            Choreographer.getInstance().postFrameCallback(cursorPlacer);
     }
 
     @Override
@@ -202,14 +215,16 @@ public class LorieView extends FrameLayout implements InputStub {
     /** Hands the surface over to the X server that has missed it. */
     void sendSurface() {
         Surface surface = pictureView.getHolder().getSurface();
-        Surface cursorSurface = cursorView.getHolder().getSurface();
         activity.windowChanged(surface != null && surface.isValid() ? surface : null);
-        activity.cursorWindowChanged(cursorSurface != null && cursorSurface.isValid() ? cursorSurface : null);
+        if (cursorOverlay) {
+            Surface cursorSurface = cursorView.getHolder().getSurface();
+            activity.cursorWindowChanged(cursorSurface != null && cursorSurface.isValid() ? cursorSurface : null);
+        }
         updateViewport();
     }
 
     private void placeCursor() {
-        if (mNativeContext == 0 || inputSourceWidth <= 0.f || inputSourceHeight <= 0.f || !getCursorState(mNativeContext, cursorState))
+        if (!cursorOverlay || mNativeContext == 0 || inputSourceWidth <= 0.f || inputSourceHeight <= 0.f || !getCursorState(mNativeContext, cursorState))
             return;
 
         float scaleX = inputViewport.width() / inputSourceWidth, scaleY = inputViewport.height() / inputSourceHeight;

@@ -733,6 +733,8 @@ void registerCmdEntryPointNatives(JNIEnv *env) {
             {"getXConnection", "()Landroid/os/ParcelFileDescriptor;", (void *) &getXConnection},
             {"windowChanged", "(Landroid/view/Surface;)V", (void *) &windowChanged},
             {"cursorWindowChanged", "(Landroid/view/Surface;)V", (void *) &cursorWindowChanged},
+            {"isCursorOverlayEnabled", "()Z", (void *) +[]() -> jboolean { return lorieCursorOverlayEnabled(); }},
+            {"setCursorOverlayEnabled", "(Z)V", (void *) +[](JNIEnv*, jclass, jboolean enabled) { lorieSetCursorOverlayEnabled(enabled); }},
             {"getLogcatOutput", "()Landroid/os/ParcelFileDescriptor;", (void *) &getLogcatOutput},
             {"reportFatalError", "(Ljava/lang/String;)V", (void *) &reportFatalError},
             {"connected", "()Z", (void *) +[]() -> jboolean { return conn_fd != -1; }}, // @CriticalNative

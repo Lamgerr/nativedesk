@@ -108,14 +108,14 @@ class DesktopSession(
         if (!result.succeeded) {
             return machine.transition(DesktopPhase.FAILED, cleanError(result), "session", mapOf("start" to clock() - started), isSoftware(), thermal)
         }
-        if (!xAnswers(8_000)) {
-            run("stop", 8_000, "start retry")
-            val retry = run("start", 20_000, "start retry")
-            if (!retry.succeeded || !xAnswers(8_000)) {
-                return machine.transition(DesktopPhase.FAILED, "The desktop could not start. Open diagnostics for details.", "display", mapOf("start" to clock() - started), isSoftware(), thermal)
-            }
-        }
-        return machine.transition(DesktopPhase.RUNNING, "Desktop is ready.", null, mapOf("start" to clock() - started), isSoftware(), thermal)
+        // nd-session start already waits for xdpyinfo. Do not stop a server it
+        // just reported healthy because a secondary probe failed; that turned
+        // one bad probe into an open/close loop. The supervisor still checks
+        // the display on its own schedule and can repair a real failure.
+        if (!xAnswers(8_000))
+            log("nd-session start succeeded but the secondary display probe did not answer; leaving the server running")
+        return machine.transition(DesktopPhase.RUNNING, "Desktop is ready.", null,
+            mapOf("start" to clock() - started), isSoftware(), thermal)
     }
 
     private suspend fun publishRunning(): DesktopState {

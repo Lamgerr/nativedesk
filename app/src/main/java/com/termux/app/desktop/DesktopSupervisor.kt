@@ -127,8 +127,19 @@ class DesktopSupervisor(
         // D-Bus and the window manager are required for an interactive desktop.
         // The panel and file manager are useful but may start after the first
         // frame, so their absence is degraded, not a reason to restart X.
-        val sessionPid = runCatching { paths.sessionPidFile.readText().trim().toInt() }.getOrNull()
-        if (!add("session", sessionPid != null && processName(sessionPid) != null,
+        var sessionPid = runCatching { paths.sessionPidFile.readText().trim().toInt() }.getOrNull()
+        var sessionName = sessionPid?.let(processName)
+        if (sessionName == null) {
+            // setsid may leave a dead wrapper pid behind while the real desktop
+            // session is still running. Recover it instead of restarting X.
+            val discovered = discoverSessionPid()
+            if (discovered != null) {
+                sessionPid = discovered
+                sessionName = processName(discovered)
+                runCatching { paths.sessionPidFile.writeText("$discovered\n") }
+            }
+        }
+        if (!add("session", sessionName != null,
                 if (sessionPid == null) "The session pid is missing." else "The session process is not alive.")) {
             return@withContext publish(checks, "session", "The desktop session is not running.", degraded)
         }
@@ -280,6 +291,11 @@ class DesktopSupervisor(
 
     private fun discoverXpid(): Int? {
         val result = run("pgrep -f '[c]om.termux.x11.CmdEntryPoint :0' | head -n 1", 3_000)
+        return result.stdout.trim().toIntOrNull()
+    }
+
+    private fun discoverSessionPid(): Int? {
+        val result = run("pgrep -f '[x]fce4-session|[o]penbox-session' | head -n 1", 3_000)
         return result.stdout.trim().toIntOrNull()
     }
 
