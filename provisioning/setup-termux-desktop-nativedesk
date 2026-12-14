@@ -538,7 +538,7 @@ export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-$PREFIX/tmp}"
 TMP="${TMPDIR:-$PREFIX/tmp}"
 BINDS=(-b /dev -b /proc -b /sys -b "$TMP:/tmp" -b "$TMP/.X11-unix:/tmp/.X11-unix")
 [ -f "$HOME/.Xauthority" ] && BINDS+=(-b "$HOME/.Xauthority:/root/.Xauthority")
-exec proot -0 -r "$ROOTFS" "${BINDS[@]}" -w /root \
+exec proot -0 -r "$ROOTFS" --link2symlink "${BINDS[@]}" -w /root \
     /usr/bin/env -i HOME=/root USER=root \
     PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
     DISPLAY="$DISPLAY" PULSE_SERVER="$PULSE_SERVER" XDG_RUNTIME_DIR=/tmp \
@@ -561,7 +561,8 @@ MimeType=x-scheme-handler/yapfast;
 StartupWMClass=io.github.yapfast.Yapfast
 EOF
     update-desktop-database "$PREFIX/share/applications" 2>/dev/null || true
-    if [ -x "$dest" ] && [ -x "$rootfs/bin/sh" ]; then
+    local runtime_ok="$rootfs/.nativedesk-runtime-ok"
+    if [ -x "$dest" ] && [ -x "$rootfs/bin/sh" ] && [ -f "$runtime_ok" ]; then
         log "Yapfast already installed."
         return 0
     fi
@@ -597,10 +598,14 @@ EOF
     mkdir -p "$(dirname "$dest")"
     local proot_binds=(-b /dev -b /proc -b /sys)
     [ -f "$PREFIX/etc/resolv.conf" ] && proot_binds+=(-b "$PREFIX/etc/resolv.conf:/etc/resolv.conf")
-    proot -0 -r "$rootfs" "${proot_binds[@]}" -w /root \
+    if proot -0 -r "$rootfs" --link2symlink "${proot_binds[@]}" -w /root \
         /usr/bin/env -i HOME=/root USER=root PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
-        /bin/bash -c 'export DEBIAN_FRONTEND=noninteractive; apt-get update -qq && apt-get install -y -qq --no-install-recommends ca-certificates dbus gnome-keyring libx11-6 libxcb1 libxkbcommon0 libwayland-client0 libwayland-cursor0 libegl1 libgl1 libasound2 libpulse0 libglib2.0-0 libstdc++6 libdbus-1-3 libsndfile1' >>"$NATIVEDESK_LOG" 2>&1 || \
+        /bin/bash -c 'export DEBIAN_FRONTEND=noninteractive; apt-get update -qq && apt-get install -y -qq --no-install-recommends ca-certificates dbus gnome-keyring libx11-6 libxcb1 libxkbcommon0 libwayland-client0 libwayland-cursor0 libegl1 libgl1 libasound2 libpulse0 libglib2.0-0 libstdc++6 libdbus-1-3 libsndfile1' >>"$NATIVEDESK_LOG" 2>&1; then
+        : >"$runtime_ok"
+    else
+        rm -f "$runtime_ok"
         log "WARNING: some Yapfast runtime libraries could not be installed; see $NATIVEDESK_LOG."
+    fi
     local zip="$TMPDIR/yapfast-aarch64.zip"
     rm -f "$zip"
     if [ -n "${YAPFAST_BINARY_URL:-}" ]; then
@@ -834,7 +839,12 @@ if [ "${enable_mic:-n}" = y ]; then
         pactl list short sources | awk '$2 !~ /\.monitor$/ { found=1 } END { exit !found }' && break
         sleep 0.5
     done
-    pactl list short sources | awk '$2 !~ /\.monitor$/ { found=1 } END { exit !found }' || fail "no microphone source after permission request"
+    if ! pactl list short sources | awk '$2 !~ /\.monitor$/ { found=1 } END { exit !found }'; then
+        # Permission prompts cannot be answered with the screen off. Audio is
+        # optional for setup; the desktop can load the source after the user
+        # grants microphone permission in NativeDesk Settings.
+        log "WARNING: microphone source is not available yet; setup will continue. Grant microphone permission in NativeDesk Settings and reopen the desktop."
+    fi
 fi
 log "PulseAudio ready: ${PULSE_SERVER:-no server string}, tcp=127.0.0.1:4712, mic=${enable_mic:-n}"
 
