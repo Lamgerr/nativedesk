@@ -210,9 +210,6 @@ private fun NativeDeskX11SettingsScreen(prefs: Prefs, onBack: () -> Unit) {
                 SwitchRow(stringResource(LorieR.string.lorie_pref_scaleTouchpad), stringResource(LorieR.string.lorie_pref_summary_requiresTrackpadAndNative), prefs.scaleTouchpad.get(), touchMode == "1" && resMode != "native") {
                     prefs.scaleTouchpad.put(it); changed("scaleTouchpad")
                 }
-                SwitchRow(stringResource(LorieR.string.lorie_pref_tapToMove), "Tap moves the cursor; press-and-hold then move drags (hold-to-move).", prefs.tapToMove.get()) {
-                    prefs.tapToMove.put(it); changed("tapToMove")
-                }
                 SwitchRow(stringResource(LorieR.string.lorie_pref_zoomFollowsCursor), null, prefs.zoomFollowsCursor.get()) {
                     prefs.zoomFollowsCursor.put(it); changed("zoomFollowsCursor")
                 }

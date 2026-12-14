@@ -258,11 +258,9 @@ public interface InputStrategyInterface {
 
         @Override
         public boolean onPressAndHold(int button, boolean force) {
-            // NativeDesk legacy hold-to-move: pressing and holding (then
-            // moving) always starts a drag, even with tap-to-move enabled.
-            // Upstream suppressed this when tapToMove was on, so a hold in
-            // trackpad mode never grabbed anything; the double-tap-hold
-            // (force) path is kept working by the same unconditional down.
+            // Press and hold always grabs the cursor at its current location.
+            // The trackpad never warps to the finger, so drags start where the
+            // cursor already is, like a laptop trackpad.
             mInjector.sendMouseDown(button, true);
             mHeldButton = button;
             return true;

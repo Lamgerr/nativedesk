@@ -466,7 +466,6 @@ public class TouchInputHandler {
         // direct-touch or simulated-touchscreen behaviour.
         p.touchMode.put("1");
         setInputMode(InputMode.TRACKPAD);
-        mInjector.tapToMove = p.tapToMove.get();
         mInjector.invertScrolling = p.invertScrolling.get();
         mInjector.preferScancodes = p.preferScancodes.get();
         mInjector.pointerCapture = p.pointerCapture.get();
@@ -835,8 +834,8 @@ public class TouchInputHandler {
         @Override
         public void onTap(int pointerCount, float x, float y) {
             if (mIsDragging) {
-                // A double-tap-hold already sent the button press/release as a
-                // drag. Do not append a second click on the same gesture.
+                // A long-press drag already sent the button press/release.
+                // Do not append a second click on the same gesture.
                 mIsDragging = false;
                 return;
             }
@@ -845,8 +844,7 @@ public class TouchInputHandler {
             if (button == InputStub.BUTTON_UNDEFINED)
                 return;
 
-            if (!(mInputStrategy instanceof InputStrategyInterface.TrackpadInputStrategy)
-                    || (mInjector.tapToMove && button == InputStub.BUTTON_LEFT)) {
+            if (!(mInputStrategy instanceof InputStrategyInterface.TrackpadInputStrategy)) {
                 if (screenPointLiesOutsideImageBoundary(x, y))
                     return;
 
@@ -864,12 +862,6 @@ public class TouchInputHandler {
         public boolean onDoubleTapEvent(MotionEvent e) {
             if (e.getPointerCount() == 1) {
                 switch(e.getActionMasked()) {
-                    case MotionEvent.ACTION_DOWN:
-                        if (mInjector.tapToMove && mInputStrategy instanceof InputStrategyInterface.TrackpadInputStrategy) {
-                            if (mInputStrategy.onPressAndHold(InputStub.BUTTON_LEFT, true))
-                                mIsDragging = true;
-                        }
-                        break;
                     case MotionEvent.ACTION_MOVE:
                         onScroll(null, e, mLastFocusX - e.getX(), mLastFocusY - e.getY());
                         break;
@@ -891,13 +883,6 @@ public class TouchInputHandler {
             }
 
             if (!(mInputStrategy instanceof InputStrategyInterface.TrackpadInputStrategy)) {
-                if (screenPointLiesOutsideImageBoundary(x, y))
-                    return;
-                moveCursorToScreenPoint(x, y);
-            } else if (mInjector.tapToMove) {
-                // Legacy hold-to-move: with tap-to-move, a hold first places
-                // the cursor at the finger, then the press-and-hold below
-                // grabs at that point and onScroll drags from there.
                 if (screenPointLiesOutsideImageBoundary(x, y))
                     return;
                 moveCursorToScreenPoint(x, y);

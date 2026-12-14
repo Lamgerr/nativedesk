@@ -43,7 +43,7 @@ No Linux VM or managed rootfs is required. (Yapfast, a glibc binary, runs in a m
 | Camera | Android camera still capture to `~/Pictures/NativeDesk` |
 | Passkeys | CTAP2 authenticator on a Unix socket, backed by Android Credential Manager |
 | Secrets | AndroidKeyStore-backed vault, `nativedesk-secret` CLI, GNOME keyring integration |
-| Input | Trackpad / simulated-touch / direct-touch modes, hold-to-move drag, pinch zoom, cursor pan above the soft keyboard |
+| Input | Trackpad / simulated-touch / direct-touch modes, press-and-hold drag from the cursor, pinch zoom, cursor pan above the soft keyboard |
 | Notifications | One unified notification (sessions, wake-lock toggle, exit, X11 actions) |
 
 ## Requirements
@@ -123,8 +123,8 @@ Writes mirror to the session keyring via `secret-tool` when installed. The same 
 
 | Gesture | Trackpad mode (default) | Simulated touch |
 |---|---|---|
-| Tap | Move + click (tap-to-move) | Click |
-| Press & hold, then move | **Drag** (hold-to-move) | Drag |
+| Tap | Click at the current cursor position | Click |
+| Press & hold, then move | **Drag** from the current cursor position | Drag |
 | 1 / 2 / 3 fingers | Left / right / middle click | Left / right / middle click |
 | Pinch | Zoom (view follows cursor) | Zoom |
 | 3-finger swipe | Configurable user actions (keyboard, extra-keys bar, …) | Same |
