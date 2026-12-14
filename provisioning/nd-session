@@ -1,5 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/bash
-# NativeDesk: one process group for X, D-Bus and the desktop.
+# NativeDesk: one process group, one X server, one full DE session.
 set -u
 
 export HOME="${HOME:-/data/data/com.termux/files/home}"
@@ -10,44 +10,336 @@ export PATH="$PREFIX/bin:$HOME/.local/bin:$PATH"
 [ -f "$HOME/.nativedesk/nativedesk-minimal.conf" ] && . "$HOME/.nativedesk/nativedesk-minimal.conf"
 
 STATE="$HOME/.nativedesk"
-RUNTIME="${XDG_RUNTIME_DIR:-$HOME/.cache/nativedesk-runtime}"
+RUNTIME="$PREFIX/tmp"
 DISPLAY=":0"
 SOCKET="$TMPDIR/.X11-unix/X0"
 PIDFILE="$TMPDIR/nativedesk-session.pid"
 PGIDFILE="$TMPDIR/nativedesk-session.pgid"
 X_PIDFILE="$TMPDIR/nativedesk-x11.pid"
 LOG="$STATE/logs/session.log"
+ERRORLOG="$STATE/xsession-errors.log"
 DE="${de_startup:-xfce4-session}"
 [ "$DE" = startxfce4 ] && DE=xfce4-session
-mkdir -p "$STATE/logs" "$TMPDIR/.X11-unix" "$RUNTIME" "$RUNTIME/pulse" "$HOME/.ssh/agent" 2>/dev/null || true
-chmod 700 "$RUNTIME" "$HOME/.ssh/agent" 2>/dev/null || true
-export DISPLAY XDG_RUNTIME_DIR="$RUNTIME" XDG_SESSION_TYPE=x11 XDG_CURRENT_DESKTOP=XFCE
-export DBUS_SESSION_BUS_ADDRESS="unix:path=$RUNTIME/bus"
-export PULSE_SERVER="unix:$RUNTIME/pulse/native"
+mkdir -p "$STATE/logs" "$TMPDIR/.X11-unix" "$RUNTIME" 2>/dev/null || true
+chmod 700 "$RUNTIME" 2>/dev/null || true
+export DISPLAY XDG_RUNTIME_DIR="$RUNTIME" XDG_SESSION_TYPE=x11
+export PULSE_SERVER=auto
+export XAUTHORITY="${XAUTHORITY:-$HOME/.Xauthority}"
 export GDK_BACKEND=x11 QT_QPA_PLATFORM=xcb CLUTTER_BACKEND=x11 SDL_VIDEODRIVER=x11 NO_AT_BRIDGE=1
 unset WAYLAND_DISPLAY
+unset DBUS_SESSION_BUS_ADDRESS
 
+log_reason() { printf '[%s] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >>"$LOG"; }
 pgid() { cat "$PGIDFILE" 2>/dev/null || true; }
-alive() { local g; g=$(pgid); [ -n "$g" ] && kill -0 "$g" 2>/dev/null; }
+alive() {
+    local g
+    g=$(pgid)
+    [ -n "$g" ] && kill -0 "$g" 2>/dev/null || return 1
+    [ -r "/proc/$g/cmdline" ] || return 1
+    tr '\0' ' ' <"/proc/$g/cmdline" 2>/dev/null |
+        grep -Eq 'dbus-launch|xfce4-session|lxqt-session|mate-session|cinnamon-session|startplasma|gnome-session|openbox-session|i3|awesome|bspwm|dwm|fluxbox|icewm|wmaker'
+}
+discover_session() {
+    local p
+    p=$(pgrep -f '[d]bus-launch --exit-with-session|[x]fce4-session|[o]penbox-session|[l]xqt-session|[m]ate-session|[c]innamon-session|[g]nome-session' 2>/dev/null | head -n 1)
+    [ -n "$p" ] || return 1
+    echo "$p" >"$PGIDFILE"
+    echo "$p" >"$PIDFILE"
+    log_reason "session pidfile repaired: pid=$p"
+}
+x_pid() { cat "$X_PIDFILE" 2>/dev/null || true; }
+x_alive() {
+    local p
+    p=$(x_pid)
+    [ -n "$p" ] && kill -0 "$p" 2>/dev/null || return 1
+    [ -r "/proc/$p/comm" ] || return 1
+    grep -Eq 'app_process|Xwayland|nd-x11' "/proc/$p/comm" 2>/dev/null
+}
+x_discover_pid() {
+    pgrep -f '[c]om.termux.x11.CmdEntryPoint :0' 2>/dev/null | head -n 1
+}
+x_repair_pidfile() {
+    local p
+    p=$(x_discover_pid)
+    [ -n "$p" ] || return 1
+    echo "$p" >"$X_PIDFILE"
+    log_reason "X pidfile repaired: pid=$p"
+}
+x_answering() {
+    [ -S "$SOCKET" ] || return 1
+    if command -v xdpyinfo >/dev/null 2>&1; then
+        timeout 3 xdpyinfo >/dev/null 2>&1
+    elif command -v xset >/dev/null 2>&1; then
+        timeout 3 xset q >/dev/null 2>&1
+    else
+        return 1
+    fi
+}
+
+# Official DE session commands, always wrapped by dbus-launch:
+# dbus-launch --exit-with-session xfce4-session
+# dbus-launch --exit-with-session lxqt-session
+# dbus-launch --exit-with-session mate-session
+# dbus-launch --exit-with-session cinnamon-session
+# dbus-launch --exit-with-session startplasma-x11
+# dbus-launch --exit-with-session gnome-session
+# dbus-launch --exit-with-session openbox-session
+# dbus-launch --exit-with-session i3
+# dbus-launch --exit-with-session awesome
+# dbus-launch --exit-with-session bspwm
+# dbus-launch --exit-with-session dwm
+# dbus-launch --exit-with-session fluxbox
+# dbus-launch --exit-with-session icewm
+# dbus-launch --exit-with-session wmaker
+desktop_session() {
+    case "$DE" in
+    xfce4-session|startxfce4) echo xfce4-session ;;
+    startlxqt|lxqt-session) echo lxqt-session ;;
+    mate-session) echo mate-session ;;
+    cinnamon-session) echo cinnamon-session ;;
+    startplasma-x11|plasma) echo startplasma-x11 ;;
+    gnome-session) echo gnome-session ;;
+    openbox-session|openbox) echo openbox-session ;;
+    icewm-session|icewm) echo icewm ;;
+    i3|awesome|bspwm|dwm|fluxbox|wmaker) echo "$DE" ;;
+    *) echo "$DE" ;;
+    esac
+}
+
+desktop_current() {
+    case "$(desktop_session)" in
+    xfce4-session) echo XFCE ;;
+    lxqt-session) echo LXQt ;;
+    mate-session) echo MATE ;;
+    cinnamon-session) echo X-Cinnamon ;;
+    startplasma-x11) echo KDE ;;
+    gnome-session) echo GNOME ;;
+    *) echo "$(desktop_session)" ;;
+    esac
+}
+
+desktop_required() {
+    case "$(desktop_session)" in
+    xfce4-session)
+        printf '%s\n' '[x]fce4-session' '[x]fwm4' '[x]fce4-panel' '[x]fdesktop' '[x]fsettingsd' '[x]fce4-notifyd' '[p]olkit-gnome-authentication-agent-1'
+        ;;
+    lxqt-session)
+        printf '%s\n' '[l]xqt-session' '[o]penbox|[k]win_x11' '[l]xqt-panel' '[p]cmanfm-qt' '[l]xqt-settings' '[p]olkit-gnome-authentication-agent-1'
+        ;;
+    mate-session)
+        printf '%s\n' '[m]ate-session' '[m]arco' '[m]ate-panel' '[c]aja' '[m]ate-settings-daemon' '[m]ate-notification-daemon' '[p]olkit-gnome-authentication-agent-1'
+        ;;
+    cinnamon-session)
+        printf '%s\n' '[c]innamon-session' '[c]innamon' '[n]emo' '[c]innamon-settings-daemon' '[c]innamon-notification-daemon' '[p]olkit-gnome-authentication-agent-1'
+        ;;
+    startplasma-x11)
+        printf '%s\n' '[s]tartplasma-x11|[k]win_x11' '[p]lasmashell' '[p]olkit-kde-authentication-agent-1'
+        ;;
+    gnome-session)
+        printf '%s\n' '[g]nome-session' '[g]nome-shell' '[n]autilus' '[g]nome-settings-daemon' '[p]olkit-gnome-authentication-agent-1'
+        ;;
+    openbox-session)
+        printf '%s\n' '[o]penbox-session|[o]penbox' '[p]olybar|[t]int2'
+        ;;
+    *)
+        printf '%s\n' "$(desktop_session)"
+        ;;
+    esac
+}
+
+session_ready() {
+    alive || return 1
+    pgrep -f '[d]bus-daemon' >/dev/null 2>&1 || return 1
+    case "$(desktop_session)" in
+    xfce4-session)
+        pgrep -f '[x]fce4-session' >/dev/null 2>&1 &&
+            pgrep -f '[x]fwm4' >/dev/null 2>&1 &&
+            pgrep -f '[x]fce4-panel' >/dev/null 2>&1
+        ;;
+    lxqt-session)
+        pgrep -f '[l]xqt-session' >/dev/null 2>&1 &&
+            pgrep -f '[l]xqt-panel' >/dev/null 2>&1
+        ;;
+    mate-session)
+        pgrep -f '[m]ate-session' >/dev/null 2>&1 &&
+            pgrep -f '[m]arco' >/dev/null 2>&1 &&
+            pgrep -f '[m]ate-panel' >/dev/null 2>&1
+        ;;
+    cinnamon-session)
+        pgrep -f '[c]innamon-session' >/dev/null 2>&1 &&
+            pgrep -f '[c]innamon' >/dev/null 2>&1
+        ;;
+    startplasma-x11)
+        pgrep -f '[s]tartplasma-x11|[k]win_x11' >/dev/null 2>&1 &&
+            pgrep -f '[p]lasmashell' >/dev/null 2>&1
+        ;;
+    gnome-session)
+        pgrep -f '[g]nome-session' >/dev/null 2>&1 &&
+            pgrep -f '[g]nome-shell' >/dev/null 2>&1
+        ;;
+    openbox-session)
+        pgrep -f '[o]penbox' >/dev/null 2>&1
+        ;;
+    *)
+        pgrep -f "[${DE:0:1}]${DE:1}" >/dev/null 2>&1
+        ;;
+    esac
+}
+
+recommended_gpu() {
+    local hint vulkan hardware
+    hint="${GPU_NAME:-} ${termux_hw_answer:-} ${exp_termux_vulkan_hw_answer:-}"
+    case "$hint" in
+    *adreno*|*freedreno*|*zink*) echo adreno; return ;;
+    *mali*|*powervr*|*virgl*|*virpipe*) echo virgl; return ;;
+    esac
+    vulkan=$(getprop ro.hardware.vulkan 2>/dev/null || true)
+    hardware=$(getprop ro.hardware 2>/dev/null || true)
+    case "$vulkan $hardware" in
+    *adreno*|*freedreno*) echo adreno ;;
+    *mali*|*powervr*) echo virgl ;;
+    *) echo virgl ;;
+    esac
+}
+
+gpu_backend() {
+    if [ -f "$STATE/rendering.mode" ] && [ "$(cat "$STATE/rendering.mode" 2>/dev/null)" = software ]; then
+        echo software
+        return
+    fi
+    case "${graphics_backend:-auto}" in
+    adreno|virgl|software) echo "${graphics_backend}" ;;
+    *) recommended_gpu ;;
+    esac
+}
+
+apply_gpu_environment() {
+    GPU_BACKEND=$(gpu_backend)
+    export NATIVEDESK_GPU_BACKEND="$GPU_BACKEND"
+    case "$GPU_BACKEND" in
+    adreno)
+        export GALLIUM_DRIVER=zink
+        export VK_ICD_FILENAMES="$PREFIX/share/vulkan/icd.d/freedreno_icd.aarch64.json"
+        export MESA_LOADER_DRIVER_OVERRIDE=zink
+        ;;
+    virgl)
+        export GALLIUM_DRIVER=virpipe
+        export VIRGL_RENDERER_THREAD_SAFETY=0
+        export ANGLE_DEFAULT_PLATFORM=vulkan
+        if command -v virgl_test_server_android >/dev/null 2>&1 &&
+            ! pgrep -f '[v]irgl_test_server_android' >/dev/null 2>&1; then
+            virgl_test_server_android --use-egl-surfaceless --use-gles >>"$LOG" 2>&1 &
+        fi
+        ;;
+    software)
+        export GALLIUM_DRIVER=llvmpipe
+        ;;
+    esac
+    log_reason "graphics backend: $GPU_BACKEND"
+}
+
+stop_x() {
+    local reason="${1:-stop}" p
+    p=$(x_pid)
+    if [ -n "$p" ]; then
+        log_reason "X stop: $reason pid=$p"
+        kill -TERM "$p" 2>/dev/null || true
+        for _ in 1 2 3 4 5 6 7 8 9 10; do kill -0 "$p" 2>/dev/null || break; sleep 0.2; done
+        kill -KILL "$p" 2>/dev/null || true
+    fi
+    rm -f "$X_PIDFILE" "$SOCKET" "$TMPDIR/.X0-lock" /tmp/.X0-lock /tmp/.X11-unix/X0 2>/dev/null || true
+}
+
+start_x() {
+    local reason="${1:-open desktop}"
+    if x_answering; then
+        if ! x_alive; then
+            # The socket answers, so X is alive even if the pid file points at
+            # a dead setsid wrapper. Recover the real pid before deciding to
+            # start a second server on the same display.
+            if ! x_repair_pidfile; then
+                log_reason "X answers without a discoverable pid; reusing it"
+                return 0
+            fi
+        fi
+        log_reason "X reuse: $reason pid=$(x_pid)"
+        return 0
+    fi
+    if x_alive; then
+        log_reason "X pid is alive but not answering: $reason"
+        stop_x "unresponsive X"
+    fi
+    # No matching live process: the socket and lock are leftovers from a
+    # killed server. Remove them before the fixed display :0 is started.
+    rm -f "$SOCKET" "$TMPDIR/.X0-lock" /tmp/.X0-lock /tmp/.X11-unix/X0 "$X_PIDFILE" 2>/dev/null || true
+    if [ -z "${NATIVEDESK_APK_PATH:-}" ] || [ -z "${NATIVEDESK_NATIVE_LIB_DIR:-}" ]; then
+        log_reason "X start refused: NATIVEDESK_APK_PATH or NATIVEDESK_NATIVE_LIB_DIR is missing"
+        echo "NativeDesk display environment is incomplete; run setup again." >&2
+        return 1
+    fi
+    log_reason "X start: $reason"
+    setsid env -u LD_PRELOAD \
+        ND_X11_NATIVE_DIR="$NATIVEDESK_NATIVE_LIB_DIR" \
+        NATIVEDESK_GPU_BACKEND="${NATIVEDESK_GPU_BACKEND:-virgl}" \
+        CLASSPATH="$NATIVEDESK_APK_PATH" \
+        /system/bin/app_process -Xnoimage-dex2oat / com.termux.x11.CmdEntryPoint "$DISPLAY" \
+        </dev/null >>"$LOG" 2>&1 &
+    echo $! >"$X_PIDFILE"
+    for _ in $(seq 1 100); do
+        if x_answering; then
+            log_reason "X ready: $reason pid=$(x_pid)"
+            return 0
+        fi
+        sleep 0.1
+    done
+    log_reason "X failed to answer within 10s: $reason"
+    return 1
+}
 
 stop() {
-    local g; g=$(pgid)
+    local reason="${1:-stop}" g
+    log_reason "session stop: $reason"
+    g=$(pgid)
     if [ -n "$g" ]; then
         kill -TERM -"$g" 2>/dev/null || true
         for _ in 1 2 3 4 5 6 7 8 9 10; do alive || break; sleep 0.2; done
         kill -KILL -"$g" 2>/dev/null || true
     fi
-    pkill -f '[n]d-x11|[C]mdEntryPoint|[t]ermux-x11|[X]wayland|[x]fce4-session|[x]fwm4|[x]fce4-panel|[t]hunar' 2>/dev/null || true
-    rm -f "$SOCKET" "$TMPDIR/.X0-lock" "$PIDFILE" "$PGIDFILE" "$X_PIDFILE" /tmp/.X0-lock /tmp/.X11-unix/X0 2>/dev/null || true
+    pkill -f '[x]fce4-session|[x]fwm4|[x]fce4-panel|[x]fdesktop|[x]fsettingsd|[x]fce4-notifyd|[l]xqt-session|[l]xqt-panel|[m]ate-session|[m]arco|[m]ate-panel|[c]innamon-session|[c]innamon|[s]tartplasma-x11|[k]win_x11|[p]lasmashell|[g]nome-session|[g]nome-shell|[o]penbox|[i]3|[a]wesome|[b]spwm|[d]wm|[f]luxbox|[i]cewm|[w]maker|[t]hunar|[n]emo|[c]aja' 2>/dev/null || true
+    rm -f "$PIDFILE" "$PGIDFILE" 2>/dev/null || true
+    stop_x "$reason"
+}
+
+verify_session() {
+    local reason="${1:-start}" settle missing process
+    settle="${NATIVEDESK_SESSION_SETTLE_SECONDS:-30}"
+    log_reason "session settle: ${settle}s reason=$reason"
+    sleep "$settle"
+    missing=""
+    while IFS= read -r process; do
+        [ -n "$process" ] || continue
+        pgrep -f "$process" >/dev/null 2>&1 || missing="$missing $process"
+    done < <(desktop_required)
+    if [ -n "$missing" ]; then
+        log_reason "session verification failed:$missing"
+        echo "desktop session components missing:$missing" >&2
+        return 1
+    fi
+    if command -v glxinfo >/dev/null 2>&1; then
+        if ! timeout 5 glxinfo -B 2>/dev/null | grep -qi 'renderer'; then
+            log_reason "glxinfo did not report a renderer"
+        fi
+    fi
+    log_reason "session verified: $reason backend=${NATIVEDESK_GPU_BACKEND:-unknown}"
 }
 
 case "${1:-start}" in
 stop)
-    stop
+    stop "${2:-stop}"
     echo "stopped"
     ;;
 status)
-    if [ -S "$SOCKET" ] && alive; then echo "running"; exit 0; fi
+    if x_alive && x_answering && alive; then echo "running"; exit 0; fi
     echo "stopped"; exit 2
     ;;
 post-frame)
@@ -58,42 +350,56 @@ post-frame)
         env -u PULSE_SERVER pulseaudio --start --exit-idle-time=-1 >/dev/null 2>&1 || true
     fi
     if command -v gnome-keyring-daemon >/dev/null 2>&1; then
-        mkdir -p "$RUNTIME/keyring" 2>/dev/null || true
-        chmod 700 "$RUNTIME/keyring" 2>/dev/null || true
+        mkdir -p "$XDG_RUNTIME_DIR/keyring" 2>/dev/null || true
+        chmod 700 "$XDG_RUNTIME_DIR/keyring" 2>/dev/null || true
         pgrep -f '[g]nome-keyring-daemon' >/dev/null 2>&1 || eval "$(gnome-keyring-daemon --start --components=secrets 2>/dev/null)" || true
     fi
     command -v thunar >/dev/null 2>&1 && thunar --daemon >>"$LOG" 2>&1 &
     ;;
 start)
-    alive && { echo "running"; exit 0; }
-    if [ -e "$SOCKET" ] || [ -e "$TMPDIR/.X0-lock" ] || [ -e /tmp/.X0-lock ]; then
-        if pgrep -f '([n]d-x11|[C]mdEntryPoint|[t]ermux-x11).*:0' >/dev/null 2>&1; then
-            pkill -f '([n]d-x11|[C]mdEntryPoint|[t]ermux-x11).*:0' 2>/dev/null || true
-            sleep 0.3
+    reason="${2:-open desktop}"
+    # Reopening a healthy desktop must not fork a second server or session.
+    if x_answering; then
+        discover_session >/dev/null 2>&1 || true
+        if alive; then
+            log_reason "session reuse: $reason pid=$(cat "$PIDFILE")"
+            echo "running"
+            exit 0
         fi
     fi
-    rm -f "$SOCKET" "$TMPDIR/.X0-lock" "$PIDFILE" "$PGIDFILE" "$X_PIDFILE" /tmp/.X0-lock /tmp/.X11-unix/X0 2>/dev/null || true
-    command -v nd-x11 >/dev/null 2>&1 || { echo "nd-x11 is missing" >&2; exit 1; }
-    command -v "$DE" >/dev/null 2>&1 || { echo "desktop $DE is missing" >&2; exit 1; }
-
-    set -m
-    (
-        nd-x11 "$DISPLAY" >>"$LOG" 2>&1 &
-        echo $! >"$X_PIDFILE"
-        for _ in $(seq 1 80); do [ -S "$SOCKET" ] && break; sleep 0.1; done
-        [ -S "$SOCKET" ] || exit 1
-        if ! pgrep -f '[d]bus-daemon.*nativedesk-runtime' >/dev/null 2>&1; then
-            dbus-daemon --session --fork --address="$DBUS_SESSION_BUS_ADDRESS" >/dev/null 2>&1 || true
-        fi
-        exec "$DE" >>"$LOG" 2>&1
-    ) &
+    apply_gpu_environment
+    start_x "$reason" || exit 1
+    discover_session >/dev/null 2>&1 || true
+    if alive; then
+        log_reason "session reuse: $reason pid=$(cat "$PIDFILE")"
+        echo "running"
+        exit 0
+    fi
+    SESSION_CMD=$(desktop_session)
+    command -v "$SESSION_CMD" >/dev/null 2>&1 || { log_reason "desktop $SESSION_CMD is missing"; echo "desktop $SESSION_CMD is missing" >&2; exit 1; }
+    command -v dbus-launch >/dev/null 2>&1 || { log_reason "dbus-launch is missing"; echo "dbus-launch is missing" >&2; exit 1; }
+    XDG_CURRENT_DESKTOP=$(desktop_current)
+    export XDG_CURRENT_DESKTOP
+    log_reason "session start: $reason command=dbus-launch --exit-with-session $SESSION_CMD backend=$NATIVEDESK_GPU_BACKEND"
+    setsid dbus-launch --exit-with-session "$SESSION_CMD" >>"$LOG" 2>>"$ERRORLOG" &
     echo $! >"$PGIDFILE"
     echo $! >"$PIDFILE"
-    disown 2>/dev/null || true
-    echo "starting"
+    for _ in $(seq 1 300); do
+        if session_ready; then
+            log_reason "session ready: $reason pid=$(cat "$PIDFILE")"
+            verify_session "$reason" || exit 1
+            echo "starting"
+            exit 0
+        fi
+        alive || { log_reason "session exited before ready: $reason"; echo "desktop session exited" >&2; exit 1; }
+        sleep 0.1
+    done
+    log_reason "session did not reach a ready window manager/panel: $reason"
+    echo "desktop session did not become ready" >&2
+    exit 1
     ;;
 *)
-    echo "usage: nd-session start|stop|status|post-frame" >&2
+    echo "usage: nd-session start|stop|status|post-frame [reason]" >&2
     exit 2
     ;;
 esac

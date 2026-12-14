@@ -409,7 +409,9 @@ class NativeDeskSetupActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        if (intent.action == ACTION_OPEN_DESKTOP) openDesktop() else routeInitial()
+        // A launcher tap on an existing task must resume the single session,
+        // never recreate the activity or stop/start the desktop.
+        if (stateStore.peek().isComplete) openDesktop() else routeInitial()
     }
 
     private fun routeInitial() {
@@ -425,7 +427,7 @@ class NativeDeskSetupActivity : ComponentActivity() {
                         screen = "setup"
                         if (resumeInstall) NativeDeskSetupService.start(applicationContext)
                     }
-                    startOnApp -> openDesktop()
+                    startOnApp || paths.desktopRequested.isFile -> openDesktop()
                     else -> screen = "home"
                 }
             }
@@ -731,7 +733,7 @@ private fun renderProfile(a: Map<String, List<String>>, styles: List<DesktopStyl
     return buildString {
         val styleNumber = one(a, "style").ifEmpty { "0" }
         val styleName = styles.firstOrNull { it.number.toString() == styleNumber }?.name ?: "Stock"
-        appendLine("PACKAGE_MANAGER=apt"); appendLine("display_number=0"); appendLine("gui_mode=$gui"); appendLine("de_name=$deName"); appendLine("de_startup=${desktopStartup(deName)}"); appendLine("themes_folder=${themeFolder(deName)}"); appendLine("icons_folder=${iconFolder(deName)}"); appendLine("style_answer=$styleNumber"); appendLine("style_name=$styleName"); appendLine("de_on_startup=n"); appendLine("default_gui_mode=${if (gui == "vnc") "vnc" else "termux_x11"}"); appendLine("enable_hw_acc=$hw"); appendLine("GPU_NAME=${one(a, "gpu").ifEmpty { recommendationsGpu() }}"); appendLine("exp_termux_vulkan_hw_answer=${if (rendering == "manual") one(a, "vulkanDriver").ifEmpty { "skip" } else if (renderer == "zink") "mesa_freedreno" else "skip"}"); appendLine("termux_hw_answer=$renderer"); appendLine("enable_mic=${yn(one(a, "mic"))}"); appendLine("enable_vsouchi=${yn(one(a, "camera"))}"); appendLine("installed_browser=skip"); appendLine("installed_ide=skip"); appendLine("installed_media_player=skip"); appendLine("installed_photo_editor=skip"); appendLine("installed_wine=skip"); appendLine("chosen_shell_name=$shellName"); appendLine("selected_zsh_theme_name=$zshTheme"); appendLine("sel_base_name=${one(a, "font").ifEmpty { "0xProto" }}"); appendLine("terminal_utility_setup_answer=${yn(one(a, "terminalUtils"))}"); appendLine("fm_tools=${yn(one(a, "fmTools"))}"); appendLine("ext_wall_answer=${yn(one(a, "extWall"))}"); appendLine("distro_add_answer=${yn(one(a, "distro"))}")
+        appendLine("PACKAGE_MANAGER=apt"); appendLine("display_number=0"); appendLine("gui_mode=$gui"); appendLine("de_name=$deName"); appendLine("de_startup=${desktopStartup(deName)}"); appendLine("themes_folder=${themeFolder(deName)}"); appendLine("icons_folder=${iconFolder(deName)}"); appendLine("style_answer=$styleNumber"); appendLine("style_name=$styleName"); appendLine("de_on_startup=n"); appendLine("graphics_backend=auto"); appendLine("default_gui_mode=${if (gui == "vnc") "vnc" else "termux_x11"}"); appendLine("enable_hw_acc=$hw"); appendLine("GPU_NAME=${one(a, "gpu").ifEmpty { recommendationsGpu() }}"); appendLine("exp_termux_vulkan_hw_answer=${if (rendering == "manual") one(a, "vulkanDriver").ifEmpty { "skip" } else if (renderer == "zink") "mesa_freedreno" else "skip"}"); appendLine("termux_hw_answer=$renderer"); appendLine("enable_mic=${yn(one(a, "mic"))}"); appendLine("enable_vsouchi=${yn(one(a, "camera"))}"); appendLine("installed_browser=skip"); appendLine("installed_ide=skip"); appendLine("installed_media_player=skip"); appendLine("installed_photo_editor=skip"); appendLine("installed_wine=skip"); appendLine("chosen_shell_name=$shellName"); appendLine("selected_zsh_theme_name=$zshTheme"); appendLine("sel_base_name=${one(a, "font").ifEmpty { "0xProto" }}"); appendLine("terminal_utility_setup_answer=${yn(one(a, "terminalUtils"))}"); appendLine("fm_tools=${yn(one(a, "fmTools"))}"); appendLine("ext_wall_answer=${yn(one(a, "extWall"))}"); appendLine("distro_add_answer=${yn(one(a, "distro"))}")
         if (one(a, "distro") == "yes") { appendLine("selected_distro_type=${one(a, "distroType").ifEmpty { "proot" }}"); appendLine("selected_distro=${one(a, "distroName").ifEmpty { "debian" }}"); appendLine("pd_audio_config_answer=${yn(one(a, "pdAudio"))}"); appendLine("pd_useradd_answer=${if (one(a, "accountType") == "root") "n" else "y"}"); appendLine("pd_hw_answer=${one(a, "pdHw").ifEmpty { "virgl" }}"); if (one(a, "accountType") != "root") appendLine("user_name=${safeName(one(a, "userName").ifEmpty { "nativedesk" })}"); if (one(a, "accountType") == "user") appendLine("pass=${one(a, "userPass")}") }
     }
 }
@@ -746,7 +748,7 @@ private fun renderPackages(a: Map<String, List<String>>): String {
     when (one(a, "browser")) { "zen-browser" -> add("zen-browser"); "firefox" -> add("firefox"); "chromium" -> add("chromium") }; when (one(a, "communication")) { "vesktop" -> add("vesktop"); "discordo" -> add("discordo") }; when (one(a, "editor")) { "code-oss" -> add("code-oss"); "geany" -> add("geany"); "neovim" -> add("neovim"); "all" -> { add("code-oss"); add("geany"); add("neovim") } }; when (one(a, "media")) { "vlc" -> add("vlc"); "mpv" -> add("mpv"); "all" -> { add("vlc"); add("mpv") } }; when (one(a, "photo")) { "gimp" -> add("gimp"); "inkscape" -> add("inkscape"); "all" -> { add("gimp"); add("inkscape") } }; when (one(a, "wine")) { "stock" -> add("wine-stable"); "mobox" -> add("mobox"); "wine_hangover" -> add("wine-hangover") }; return packages.distinct().sorted().joinToString("\n") + if (packages.isEmpty()) "" else "\n"
 }
 
-private fun desktopStartup(de: String): String = when (de) { "xfce" -> "xfce4-session"; "lxqt" -> "startlxqt"; "openbox" -> "openbox-session"; "mate" -> "mate-session"; "gnome" -> "gnome-session"; "cinnamon" -> "cinnamon-session"; "plasma" -> "startplasma-x11"; "i3wm" -> "i3"; "dwm" -> "dwm"; "bspwm" -> "bspwm"; "awesome" -> "awesome"; "fluxbox" -> "fluxbox"; "icewm" -> "icewm-session"; "wmaker" -> "wmaker"; else -> "xfce4-session" }
+private fun desktopStartup(de: String): String = when (de) { "xfce" -> "xfce4-session"; "lxqt" -> "lxqt-session"; "openbox" -> "openbox-session"; "mate" -> "mate-session"; "gnome" -> "gnome-session"; "cinnamon" -> "cinnamon-session"; "plasma" -> "startplasma-x11"; "i3wm" -> "i3"; "dwm" -> "dwm"; "bspwm" -> "bspwm"; "awesome" -> "awesome"; "fluxbox" -> "fluxbox"; "icewm" -> "icewm"; "wmaker" -> "wmaker"; else -> "xfce4-session" }
 private fun themeFolder(de: String): String = if (de == "xfce" || de == "mate") "\$HOME/.themes" else "\$PREFIX/share/themes"; private fun iconFolder(de: String): String = if (de == "xfce" || de == "mate") "\$HOME/.icons" else "\$PREFIX/share/icons"
 
 @Composable private fun Intro(tokens: NativeDeskTokens) {

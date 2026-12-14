@@ -76,7 +76,7 @@ class DesktopSession(
     private fun discoverSessionPid(): Int? {
         if (!paths.bash.isFile) return null
         val result = runner.run(
-            listOf(paths.bash.absolutePath, "-lc", "pgrep -f '[x]fce4-session|[o]penbox-session' | head -n 1"),
+            listOf(paths.bash.absolutePath, "-lc", "pgrep -f '[x]fce4-session|[o]penbox-session|[d]bus-launch --exit-with-session' | head -n 1"),
             paths.environment(),
             paths.home,
             3_000,
@@ -104,7 +104,7 @@ class DesktopSession(
     private suspend fun startLocked(reason: String): DesktopState {
         machine.transition(DesktopPhase.STARTING, "Starting desktop…", software = isSoftware())
         val started = clock()
-        val result = run("start", 20_000, reason)
+        val result = run("start", 75_000, reason)
         if (!result.succeeded) {
             return machine.transition(DesktopPhase.FAILED, cleanError(result), "session", mapOf("start" to clock() - started), isSoftware(), thermal)
         }

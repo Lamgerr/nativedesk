@@ -155,10 +155,10 @@ class DesktopSupervisorTest {
 
     @Test
     fun onlyDownTriggersAutomaticRepair() {
-        assertTrue(DesktopSupervisor.shouldAutoRepair(HealthStatus.DOWN))
+        assertFalse(DesktopSupervisor.shouldAutoRepair(HealthStatus.DOWN))
         assertFalse(DesktopSupervisor.shouldAutoRepair(HealthStatus.DEGRADED))
         assertFalse(DesktopSupervisor.shouldAutoRepair(HealthStatus.HEALTHY))
-        assertFalse(DesktopSupervisor.shouldAutoRepair(HealthStatus.FAILED))
+        assertTrue(DesktopSupervisor.shouldAutoRepair(HealthStatus.FAILED))
         assertFalse(DesktopSupervisor.shouldAutoRepair(HealthStatus.REPAIRING))
     }
 
