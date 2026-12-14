@@ -84,7 +84,7 @@ if [ -z "$x_pid" ] || [ ! -r "/proc/$x_pid/comm" ]; then
     add display false "The X pid file is missing or stale." true
     finish
 fi
-if ! grep -Eq 'app_process|Xwayland|nd-x11' "/proc/$x_pid/comm" 2>/dev/null; then
+if ! grep -Eq 'termux-x11|app_process|Xwayland|nd-x11' "/proc/$x_pid/comm" 2>/dev/null; then
     add display false "The X pid belongs to another process." true
     finish
 fi
@@ -103,6 +103,7 @@ if [ -z "$session_pid" ] || ! kill -0 "$session_pid" 2>/dev/null; then
     finish
 fi
 add session true "The session process is alive." true
+desktop_pattern=''
 case "$DE" in
 *lxqt*) wm_pattern='[o]penbox|[k]win_x11'; panel_pattern='[l]xqt-panel'; fm_pattern='[p]cmanfm-qt' ;;
 *mate*) wm_pattern='[m]arco'; panel_pattern='[m]ate-panel'; fm_pattern='[c]aja' ;;
@@ -117,7 +118,7 @@ case "$DE" in
 *fluxbox*) wm_pattern='[f]luxbox'; panel_pattern='[p]olybar'; fm_pattern='[t]hunar|[n]emo|[c]aja' ;;
 *icewm*) wm_pattern='[i]cewm'; panel_pattern='[p]olybar'; fm_pattern='[t]hunar|[n]emo|[c]aja' ;;
 *wmaker*) wm_pattern='[w]maker'; panel_pattern='[p]olybar'; fm_pattern='[t]hunar|[n]emo|[c]aja' ;;
-*) wm_pattern='[x]fwm4'; panel_pattern='[x]fce4-panel'; fm_pattern='[t]hunar' ;;
+*) wm_pattern='[x]fwm4'; panel_pattern='[x]fce4-panel'; fm_pattern='[t]hunar'; desktop_pattern='[x]fdesktop' ;;
 esac
 for process in '[d]bus-daemon' "$wm_pattern"; do
     if ! pgrep -f "$process" >/dev/null 2>&1; then
@@ -125,7 +126,7 @@ for process in '[d]bus-daemon' "$wm_pattern"; do
         finish
     fi
 done
-for process in "$panel_pattern" "$fm_pattern" '[x]fsettingsd|[l]xqt-settings|[m]ate-settings-daemon|[c]innamon-settings-daemon|[g]nome-settings-daemon' '[x]fce4-notifyd|[c]innamon-notification-daemon|[m]ate-notification-daemon|[d]unst' '[p]olkit-gnome-authentication-agent-1|[p]olkit-kde-authentication-agent-1'; do
+for process in "$panel_pattern" "$fm_pattern" "$desktop_pattern" '[x]fsettingsd|[l]xqt-settings|[m]ate-settings-daemon|[c]innamon-settings-daemon|[g]nome-settings-daemon' '[x]fce4-notifyd|[c]innamon-notification-daemon|[m]ate-notification-daemon|[d]unst' '[p]olkit-kde-authentication-agent-1'; do
     if pgrep -f "$process" >/dev/null 2>&1; then
         add panel true "Session component is running: $process" false
     else

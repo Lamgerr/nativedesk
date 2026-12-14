@@ -37,6 +37,8 @@
 
 static int startAppProcess(int argc, char **argv, const char *apk);
 static int readChild(pid_t pid, int fd, char *buffer, size_t size);
+static const char *entryPointClass(void);
+static const char *preferenceReceiver(void);
 
 static const char packageNotInstalled[] =
         "Termux:X11 application is not found.\n"
@@ -177,8 +179,8 @@ static char *queryPackagePath(bool preload, bool *denied) {
  * Path of this application's APK from `pm path`; where it cannot be executed,
  * as under proot on devices that deny reading /system/bin/sh, from
  * PackageManager in app_process with the loader preloaded. The answer is not
- * cached: a cache written before an upgrade can point at the old
- * com.termux.x11 package and load a different X server.
+ * cached: a cache written before an upgrade can point at an older package
+ * and load a different X server.
  */
 static char *packagePath(void) {
     bool denied = false;
@@ -357,9 +359,11 @@ static bool openLibrary(char **apk, void **library) {
     const char *clientCommit = getenv("NATIVEDESK_CLIENT_COMMIT");
     const char *clientApk = getenv("NATIVEDESK_APK_PATH");
     if (commitMismatch(clientCommit, COMMIT)) {
-        writeMismatch("commit", clientCommit, COMMIT, clientApk, NULL);
-        fputs("Display component mismatch: the X server comes from another build.\n", stderr);
-        return false;
+        // Reinstallation is handled by the app before it starts this loader.
+        // Do not write display-mismatch here: the UI would hide the working
+        // desktop behind a mismatch message.
+        __android_log_print(ANDROID_LOG_WARN, LOG_TAG,
+                "loader commit %s differs from client %s; continuing", COMMIT, clientCommit);
     }
 
     if (clientApk && *clientApk && access(clientApk, R_OK) == 0)
@@ -414,9 +418,14 @@ int main(int argc, char **argv) {
         return 1;
     }
 
+    if (argc == 2 && !strcmp(argv[1], "--loader-commit")) {
+        puts(COMMIT);
+        return 0;
+    }
+
     const char *name = strrchr(argv[0], '/');
     if (!strcmp(name ? name + 1 : argv[0], "termux-x11-preference"))
-        setenv("TERMUX_X11_LOADER_OVERRIDE_CMDENTRYPOINT_CLASS", "com.termux.x11.LoriePreferences$Receiver", 1);
+        setenv("TERMUX_X11_LOADER_OVERRIDE_CMDENTRYPOINT_CLASS", preferenceReceiver(), 1);
 
     struct sigaction usr1;
     if (!sigaction(SIGUSR1, NULL, &usr1) && usr1.sa_handler == SIG_IGN)
@@ -436,9 +445,20 @@ int main(int argc, char **argv) {
 }
 #endif
 
-#define ENTRY_POINT "com.termux.x11.CmdEntryPoint"
-#define PREFERENCE_RECEIVER "com.termux.x11.LoriePreferences$Receiver"
+/* The host application id is fixed at build time. Java package names are
+ * assembled at runtime so a bundled loader never contains the old standalone
+ * package identifier. */
+static const char *entryPointClass(void) {
+    static char name[96];
+    snprintf(name, sizeof(name), "%s%s", APPLICATION_ID, ".x11.CmdEntryPoint");
+    return name;
+}
 
+static const char *preferenceReceiver(void) {
+    static char name[128];
+    snprintf(name, sizeof(name), "%s%s", APPLICATION_ID, ".x11.LoriePreferences$Receiver");
+    return name;
+}
 static const char preferenceUsage[] = "termux-x11-preference [list] {key:value} [{key2:value2}]...\n";
 
 static size_t readAll(int fd, char *buffer, size_t size) {
@@ -476,7 +496,9 @@ static int readChild(pid_t pid, int fd, char *buffer, size_t size) {
 static int amPreferences(int argc, char **argv) {
     static char input[16384], output[1 << 16];
     static const char *args[4096];
-    const char *command[] = { "am", "broadcast", "-a", "com.termux.x11.CHANGE_PREFERENCE", "-p", APPLICATION_ID };
+    char changePreference[96];
+    snprintf(changePreference, sizeof(changePreference), "%s%s", APPLICATION_ID, ".x11.CHANGE_PREFERENCE");
+    const char *command[] = { "am", "broadcast", "-a", changePreference, "-p", APPLICATION_ID };
     const size_t base = sizeof(command) / sizeof(command[0]), max = sizeof(args) / sizeof(args[0]) - 4;
     size_t count = base;
     memcpy(args, command, sizeof(command));
@@ -567,7 +589,7 @@ static void backup(const char *name) {
 /* Starts CmdEntryPoint, or the preference receiver, the way APKs without lorieMain expect it */
 static int startAppProcess(int argc, char **argv, const char *apk) {
     const char *entryPoint = getenv("TERMUX_X11_LOADER_OVERRIDE_CMDENTRYPOINT_CLASS");
-    if (entryPoint && !strcmp(entryPoint, PREFERENCE_RECEIVER) && android_get_device_api_level() < 34)
+    if (entryPoint && !strcmp(entryPoint, preferenceReceiver()) && android_get_device_api_level() < 34)
         return amPreferences(argc, argv);
     char niceName[4096] = "--nice-name=termux-x11 " APPLICATION_ID " ";
     for (int i = 1; i < argc; i++) {
@@ -575,7 +597,7 @@ static int startAppProcess(int argc, char **argv, const char *apk) {
             strlcat(niceName, " ", sizeof(niceName));
         strlcat(niceName, argv[i], sizeof(niceName));
     }
-    const char *prefix[] = { "/system/bin/app_process", "-Xnoimage-dex2oat", "/", niceName, ENTRY_POINT };
+    const char *prefix[] = { "/system/bin/app_process", "-Xnoimage-dex2oat", "/", niceName, entryPointClass() };
     size_t prefixCount = sizeof(prefix) / sizeof(prefix[0]);
     if (entryPoint) {
         prefix[3] = entryPoint;

@@ -12,12 +12,12 @@ class NdX11ScriptTest {
     ).first { it.isFile }.readText()
 
     @Test
-    fun launchesTheMergedEntryPointDirectly() {
-        assertTrue(script.contains("exec /system/bin/app_process -Xnoimage-dex2oat / com.termux.x11.CmdEntryPoint"))
+    fun launchesTheBundledLoaderDirectly() {
+        assertTrue(script.contains("exec \"\$PREFIX/bin/termux-x11\" \"\$DISPLAY_NAME\""))
         assertTrue(script.contains("CLASSPATH=\"\$APK\""))
         assertTrue(script.contains("ND_X11_NATIVE_DIR"))
         assertTrue(script.contains("ND_X11_LOG"))
-        assertFalse(script.contains("termux-x11 "))
+        assertFalse(script.contains("com.termux.x11.CmdEntryPoint"))
     }
 
     @Test
