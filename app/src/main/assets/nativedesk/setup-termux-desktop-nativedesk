@@ -4,7 +4,8 @@
 # NativeDesk retains com.termux packaging and $PREFIX. No prompts, extra desktops,
 # optional apps, distro containers, or mid-install questions are used.
 set -Eeuo pipefail
-trap 'printf "[%s] [NativeDesk::ERROR] line %s: %s exited %s\n" "$(date "+%F %T")" "$LINENO" "$BASH_COMMAND" "$?" >>"$NATIVEDESK_LOG" >&2' ERR
+# shellcheck disable=SC2154
+trap 'rc=$?; printf "[%s] [NativeDesk::ERROR] line %s: %s exited %s\n" "$(date "+%F %T")" "$LINENO" "$BASH_COMMAND" "$rc" >>"$NATIVEDESK_LOG" >&2' ERR
 
 export HOME="${HOME:-/data/data/com.termux/files/home}"
 export PREFIX="${PREFIX:-/data/data/com.termux/files/usr}"
@@ -206,11 +207,6 @@ use_grimler_mirror
 # Self-heal a system left with a newer libcurl than libngtcp2 by an earlier
 # run, before any package download uses curl.
 run_quiet "Update package indexes" apt-get update
-# Upgrade first so package post-install scripts do not run against a stale
-# libc/libcurl/libngtcp2 combination. This is the same order as the app's
-# state machine, and is idempotent.
-run_quiet "Full upgrade before installs" apt-get full-upgrade -y
-
 progress "Enabling X11 and TUR package repositories"
 if [ "${NATIVEDESK_SKIP_PACKAGES:-0}" != 1 ]; then
     repository_packages=(x11-repo tur-repo)
@@ -317,7 +313,26 @@ if [ "${NATIVEDESK_PLAN_ONLY:-0}" = 1 ]; then
     exit 0
 fi
 
+# The app runs the upgrade as its own state-machine step, with conffile
+# protection and durable retry state. Standalone runs still upgrade here.
+pkg_upgrade() {
+    local status
+    # Upgrade before installs so post-install scripts do not run against a
+    # stale libc/libcurl/libngtcp2 combination.
+    if run_quiet "Full upgrade before installs" apt-get -y \
+        -o Dpkg::Options::=--force-confdef \
+        -o Dpkg::Options::=--force-confold full-upgrade; then
+        return 0
+    fi
+    status=$?
+    apt_term_tail
+    run_optional "Repair half-configured packages" dpkg --configure -a || true
+    run_optional "Repair broken package dependencies" apt-get -y -f install || true
+    return "$status"
+}
+
 if [ "${NATIVEDESK_SKIP_PACKAGES:-0}" != 1 ]; then
+    pkg_upgrade
     use_grimler_mirror
     run_quiet "Update package indexes after repositories" apt-get update
     pkg_install "${base_packages[@]}"
