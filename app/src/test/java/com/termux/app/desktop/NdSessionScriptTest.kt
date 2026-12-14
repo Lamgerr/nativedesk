@@ -73,7 +73,7 @@ class NdSessionScriptTest {
         assertTrue(script.contains("NATIVEDESK_SESSION_SETTLE_SECONDS:-8"))
         assertTrue(script.contains("sleep 0.5"))
         assertTrue(script.contains("desktop_optional"))
-        assertTrue(script.contains("xfce4-notifyd"))
+        assertTrue(script.contains("[x]fce4-notifyd"))
         assertFalse(script.contains("settle=\"\${NATIVEDESK_SESSION_SETTLE_SECONDS:-30}\" }"))
         assertTrue(script.contains("software-rendering.recommended"))
         assertTrue(script.contains("glxinfo did not report a renderer; continuing"))

@@ -163,9 +163,11 @@ class DesktopSupervisor(
             // startup window as FAILED caused a restart loop over a working X
             // server. They now lower the result to DEGRADED.
             val coreOk = coreComponents.all(::isProcessRunning)
-            add("core-components", coreOk,
-                if (coreOk) "Core desktop components are running." else "The window manager or panel is not running.",
-                hard = true)
+            if (!add("core-components", coreOk,
+                    if (coreOk) "Core desktop components are running." else "The window manager or panel is not running.",
+                    hard = true)) {
+                return@withContext publish(checks, "core-components", "The window manager or panel is not running.", degraded)
+            }
             val optionalOk = optionalComponents.all(::isProcessRunning)
             add("optional-components", optionalOk,
                 if (optionalOk) "Optional desktop components are running." else "Optional desktop components are not running.", hard = false)
