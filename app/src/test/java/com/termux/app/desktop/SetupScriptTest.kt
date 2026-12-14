@@ -66,6 +66,14 @@ class SetupScriptTest {
     }
 
     @Test
+    fun packageIndexRefreshRetriesAndFallsBackToCachedIndexes() {
+        assertTrue(script.contains("refresh_package_indexes()"))
+        assertTrue(script.contains("attempt \$attempt/3"))
+        assertTrue(script.contains("apt-cache show bash"))
+        assertTrue(script.contains("using existing package indexes so setup can continue"))
+    }
+
+    @Test
     fun microphonePermissionDoesNotAbortSetup() {
         assertFalse(script.contains("|| fail \"no microphone source after permission request\""))
         assertTrue(script.contains("microphone source is not available yet"))

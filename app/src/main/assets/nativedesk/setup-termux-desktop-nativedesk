@@ -179,18 +179,40 @@ use_grimler_mirror() {
     log "Using grimler.se as the default Termux mirror."
 }
 
+refresh_package_indexes() {
+    local label="$1" attempt status
+    for attempt in 1 2 3; do
+        log "Starting: $label (attempt $attempt/3)"
+        if apt-get update </dev/null 2>&1; then
+            log "Completed: $label"
+            return 0
+        fi
+        status=$?
+        if [ "$attempt" -lt 3 ]; then
+            log "WARNING: $label failed with exit code $status; retrying in $((attempt * 5)) seconds."
+            sleep $((attempt * 5))
+        fi
+    done
+    if apt-cache show bash >/dev/null 2>&1; then
+        log "WARNING: $label failed with exit code $status; using existing package indexes so setup can continue."
+        return 0
+    fi
+    printf '[NativeDesk::ERROR] %s failed and no usable package indexes remain.\n' "$label" >&2
+    return "$status"
+}
+
 # --------------------------------------------------------------------------
 progress "Checking Termux and refreshing package indexes"
 check_termux
 use_grimler_mirror
 # Self-heal a system left with a newer libcurl than libngtcp2 by an earlier
 # run, before any package download uses curl.
-run_quiet "Update package indexes" apt-get update
+refresh_package_indexes "Update package indexes"
 progress "Enabling X11 and TUR package repositories"
 if [ "${NATIVEDESK_SKIP_PACKAGES:-0}" != 1 ]; then
     repository_packages=(x11-repo tur-repo)
     pkg_install "${repository_packages[@]}"
-    run_quiet "Update package indexes after repositories" apt-get update
+    refresh_package_indexes "Update package indexes after repositories"
 fi
 progress "Installing minimal base system, display, audio, and keyring"
 base_packages=(
@@ -365,7 +387,7 @@ pkg_upgrade() {
 if [ "${NATIVEDESK_SKIP_PACKAGES:-0}" != 1 ]; then
     pkg_upgrade
     use_grimler_mirror
-    run_quiet "Update package indexes after repositories" apt-get update
+    refresh_package_indexes "Update package indexes after repositories"
     pkg_install "${base_packages[@]}"
     clean_apt_cache
     pkg_install "${desktop_packages[@]}" "${rendering_packages[@]}"
