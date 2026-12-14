@@ -1,4 +1,6 @@
 # NativeDesk bash startup: no downloads, no git, no compile, no blocking exec.
+# shellcheck disable=SC2148
+[ -f "$HOME/.nativedesk/install-complete" ] || return 0
 if [ -n "${BASH_VERSION:-}" ]; then
     PS1='\[\e[32m\]\w\[\e[0m\] \$ '
 fi

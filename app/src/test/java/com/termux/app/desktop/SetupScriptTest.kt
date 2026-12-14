@@ -33,7 +33,7 @@ class SetupScriptTest {
 
     @Test
     fun zedAndYapfastAreMandatory() {
-        assertTrue(script.contains("zed desktop-file-utils proot-distro"))
+        assertTrue(script.contains("zed desktop-file-utils proot"))
         assertTrue(script.contains("install_zed_menu_entry"))
         assertTrue(script.contains("install_yapfast"))
         assertTrue(script.contains("Exec=\$PREFIX/bin/zed"))
@@ -49,8 +49,34 @@ class SetupScriptTest {
 
     @Test
     fun yapfastRunsInsideProotButKeepsTheNativeX11Socket() {
-        assertTrue(script.contains("proot-distro login debian --shared-x11 --shared-tmp"))
+        assertTrue(script.contains("proot -0 -r"))
+        assertTrue(script.contains("yapfast-rootfs"))
         assertTrue(script.contains("/usr/local/bin/yapfast"))
-        assertTrue(script.contains("PULSE_SERVER=tcp:127.0.0.1:4712"))
+        assertTrue(script.contains("PULSE_SERVER=\"127.0.0.1:4712\""))
+        assertTrue(script.contains("-b \"\$TMP:/tmp\""))
+        assertTrue(script.contains("-b \"\$TMP/.X11-unix:/tmp/.X11-unix\""))
+        assertTrue(script.contains("YAPFAST_ROOTFS_URL"))
+        assertTrue(script.contains("\$rootfs/bin/sh"))
+    }
+
+    @Test
+    fun stylePackagesAndThemeApplierAreInstalledForEveryDesktop() {
+        assertTrue(script.contains("style_profile"))
+        assertTrue(script.contains("theme.env"))
+        assertTrue(script.contains("nativedesk-apply-theme"))
+        assertTrue(script.contains("vendor_style_assets"))
+        assertTrue(script.contains("arc-gtk-theme"))
+        assertTrue(script.contains("papirus-icon-theme"))
+        assertTrue(script.contains("fluent-gtk-theme"))
+        assertTrue(script.contains("mint-themes"))
+        assertTrue(script.contains("mate-themes"))
+        assertTrue(script.contains("gsettings-desktop-schemas"))
+    }
+
+    @Test
+    fun zedWrapperSourcesTheRenderEnvironment() {
+        assertTrue(script.contains("zed.real"))
+        assertTrue(script.contains("NativeDesk zed wrapper"))
+        assertTrue(script.contains(". \"\$HOME/.nativedesk/render.env\""))
     }
 }

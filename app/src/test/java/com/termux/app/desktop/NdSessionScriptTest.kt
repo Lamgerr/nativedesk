@@ -49,6 +49,21 @@ class NdSessionScriptTest {
     }
 
     @Test
+    fun themeApplierRunsInsideTheDbusSessionBeforeTheDesktop() {
+        assertTrue(script.contains("nativedesk-session-wrapper.sh"))
+        assertTrue(script.contains("nativedesk-apply-theme"))
+        assertTrue(script.contains("dbus-launch --exit-with-session \"\$THEME_WRAPPER\" \"\$SESSION_CMD\""))
+        assertTrue(script.contains("exec \"\$@\""))
+    }
+
+    @Test
+    fun refusesToStartBeforeTheInstallCompleteMarkerExists() {
+        assertTrue(script.contains("install-complete"))
+        assertTrue(script.contains("setup incomplete; refusing to start"))
+        assertTrue(script.contains("--post-setup"))
+    }
+
+    @Test
     fun plasmaDoesNotRequireTheUnavailablePolkitAgent() {
         assertFalse(script.contains("polkit-kde-authentication-agent-1"))
     }

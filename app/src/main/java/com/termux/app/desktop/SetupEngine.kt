@@ -33,11 +33,17 @@ class SetupEngine(
 
     fun resume(): SetupResult {
         val state = stateStore.load()
+        val request = requestStore.read()
         if (state.isComplete) {
-            finalizeSideEffects()
+            val handle = lock.tryAcquire(now = clock()) ?: return SetupResult.BUSY
+            try {
+                finalizeSideEffects(request)
+            } finally {
+                handle.close()
+            }
             return SetupResult.ALREADY_COMPLETE
         }
-        val request = requestStore.read() ?: return SetupResult.NO_REQUEST
+        request ?: return SetupResult.NO_REQUEST
         val start = state.step?.let { SetupStep.entries.indexOf(it) }?.coerceAtLeast(0) ?: 0
         val remaining = SetupStep.entries.drop(start).filter { it !in state.completedSteps }
         return runLocked(request, remaining.ifEmpty { SetupStep.entries })
@@ -46,7 +52,7 @@ class SetupEngine(
     private fun runLocked(request: SetupRequest, steps: List<SetupStep>): SetupResult {
         val existing = stateStore.load()
         if (existing.isComplete) {
-            finalizeSideEffects()
+            finalizeSideEffects(requestStore.read())
             return SetupResult.ALREADY_COMPLETE
         }
         val handle = lock.tryAcquire(now = clock()) ?: return SetupResult.BUSY
@@ -60,10 +66,14 @@ class SetupEngine(
     private fun runSteps(request: SetupRequest, steps: List<SetupStep>): SetupResult {
         var state = stateStore.load()
         if (state.isComplete) {
-            finalizeSideEffects()
+            finalizeSideEffects(request)
             return SetupResult.ALREADY_COMPLETE
         }
         paths.ensureDirectories()
+        // A previous setup run may have died between the final stage and the
+        // marker write. Keep the gate closed until this run reaches finalize.
+        paths.installComplete.delete()
+        paths.finalizeDone.delete()
         log("setup start: steps=${steps.map { it.key }}")
         val total = steps.size.coerceAtLeast(1)
 
@@ -135,24 +145,88 @@ class SetupEngine(
         }
 
         if (state.isComplete) {
-            finalizeSideEffects()
+            finalizeSideEffects(request)
             onProgress(SetupStep.FINALIZE, 1f, "Complete")
         }
         return if (state.isComplete) SetupResult.SUCCESS else SetupResult.FAILED
     }
 
-    private fun finalizeSideEffects() {
+    private fun finalizeSideEffects(request: SetupRequest?) {
+        paths.ensureDirectories()
+        // This marker is the desktop gate. It is written here, after every
+        // stage exited 0, and never by the configure script.
+        val marked = runCatching { paths.installComplete.writeText("complete\n") }
+            .onFailure { log("could not write the install-complete marker: ${it.message}") }
+            .isSuccess
+        if (!marked) return
+        if (paths.finalizeDone.isFile) return
         paths.autostartEnabled.parentFile?.mkdirs()
         if (!paths.autostartEnabled.exists()) paths.autostartEnabled.writeText("enabled\n")
         paths.provisionedMarker.parentFile?.mkdirs()
         if (!paths.provisionedMarker.exists()) paths.provisionedMarker.writeText("complete\n")
+        installShellStartup(request)
         autostart.runAll()
+        runCatching { paths.finalizeDone.writeText("complete\n") }
+            .onFailure { log("could not write the finalize-complete marker: ${it.message}") }
+    }
+
+    /**
+     * Startup hooks and the login shell are finalize-only. During install no rc
+     * file may launch the desktop, and the marker above must already exist.
+     */
+    private fun installShellStartup(request: SetupRequest?) {
+        val requested = request?.environment?.get("chosen_shell_name")
+            ?: profileValue("chosen_shell_name")
+            ?: "bash"
+        val shell = when (requested) {
+            "zsh" -> "zsh"
+            else -> "bash"
+        }
+        val rc = File(paths.home, if (shell == "zsh") ".zshrc" else ".bashrc")
+        val asset = File(paths.stateDir, if (shell == "zsh") "startup-zshrc" else "startup-bashrc")
+        val assetText = runCatching { if (asset.isFile) asset.readText() else null }.getOrNull()
+        if (assetText != null) {
+            val existing = runCatching { rc.readText() }.getOrDefault("")
+            val cleaned = existing.replace(
+                Regex("(?s)\\n?# >>> NativeDesk shell startup >>>.*?# <<< NativeDesk shell startup <<<\\n?"),
+                "\n",
+            )
+            val block = "\n# >>> NativeDesk shell startup >>>\n" +
+                assetText.trimEnd() +
+                "\n# <<< NativeDesk shell startup <<<\n"
+            runCatching {
+                rc.parentFile?.mkdirs()
+                rc.writeText(cleaned.trimEnd() + block)
+            }.onFailure { log("could not install the $shell startup hook: ${it.message}") }
+        }
+        if (!paths.bash.isFile) return
+        val script = "mkdir -p \"\$HOME/.termux\"; " +
+            "rm -f \"\$HOME/.termux/shell\"; " +
+            "ln -s \"\$PREFIX/bin/$shell\" \"\$HOME/.termux/shell\" 2>/dev/null || true; " +
+            "chsh -s $shell >/dev/null 2>&1 || true"
+        runner.run(
+            listOf(paths.bash.absolutePath, "-c", script),
+            paths.environment(),
+            paths.home,
+            10_000,
+        )
+    }
+
+    private fun profileValue(key: String): String? {
+        if (!paths.profile.isFile) return null
+        return runCatching {
+            paths.profile.readLines()
+                .firstOrNull { it.startsWith("$key=") }
+                ?.substringAfter("=")
+                ?.trim()
+                ?.trim('"')
+        }.getOrNull()
     }
 
     private fun validate(): CommandResult {
         val shell = if (paths.bash.isFile) paths.bash.absolutePath else "/system/bin/sh"
         return runner.run(
-            listOf(shell, "-lc", "command -v bash >/dev/null 2>&1 && command -v apt >/dev/null 2>&1 && command -v dpkg >/dev/null 2>&1"),
+            listOf(shell, "-c", "command -v bash >/dev/null 2>&1 && command -v apt >/dev/null 2>&1 && command -v dpkg >/dev/null 2>&1"),
             paths.environment(),
             paths.home,
             5_000,
@@ -199,7 +273,7 @@ class SetupEngine(
         val check = "$shell -ic 'echo ok'"
         val script = "command -v $shell >/dev/null 2>&1 || exit 127; $check >/dev/null 2>&1 || exit 1"
         return runner.run(
-            listOf(paths.bash.absolutePath, "-lc", script),
+            listOf(paths.bash.absolutePath, "-c", script),
             paths.environment(),
             paths.home,
             20_000,
@@ -212,7 +286,7 @@ class SetupEngine(
             "ln -s ${quote(paths.bash.absolutePath)} \"\$HOME/.termux/shell\" 2>/dev/null || true; " +
             "chsh -s bash >/dev/null 2>&1 || true"
         runner.run(
-            listOf(paths.bash.absolutePath, "-lc", script),
+            listOf(paths.bash.absolutePath, "-c", script),
             paths.environment(),
             paths.home,
             10_000,

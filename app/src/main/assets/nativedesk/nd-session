@@ -477,7 +477,16 @@ post-frame)
     command -v thunar >/dev/null 2>&1 && thunar --daemon >>"$LOG" 2>&1 &
     ;;
 start)
-    reason="${2:-open desktop}"
+    if [ ! -f "$STATE/install-complete" ] && [ "${2:-}" != "--post-setup" ]; then
+        log_reason "setup incomplete; refusing to start"
+        echo "setup incomplete; refusing to start" >&2
+        exit 0
+    fi
+    if [ "${2:-}" = "--post-setup" ]; then
+        reason="${3:-post setup}"
+    else
+        reason="${2:-open desktop}"
+    fi
     # Reopening a healthy desktop must not fork a second server or session.
     if x_answering; then
         discover_session >/dev/null 2>&1 || true
@@ -503,8 +512,17 @@ start)
     command -v dbus-launch >/dev/null 2>&1 || { log_reason "dbus-launch is missing"; echo "dbus-launch is missing" >&2; exit 1; }
     XDG_CURRENT_DESKTOP=$(desktop_current)
     export XDG_CURRENT_DESKTOP
-    log_reason "session start: $reason command=dbus-launch --exit-with-session $SESSION_CMD backend=$NATIVEDESK_GPU_BACKEND"
-    setsid dbus-launch --exit-with-session "$SESSION_CMD" >>"$LOG" 2>>"$ERRORLOG" &
+    THEME_WRAPPER="$STATE/nativedesk-session-wrapper.sh"
+    cat >"$THEME_WRAPPER" <<'NDTHEME'
+#!/data/data/com.termux/files/usr/bin/bash
+if command -v nativedesk-apply-theme >/dev/null 2>&1; then
+    nativedesk-apply-theme >>"$HOME/.nativedesk/logs/theme.log" 2>&1 || true
+fi
+exec "$@"
+NDTHEME
+    chmod 755 "$THEME_WRAPPER"
+    log_reason "session start: $reason command=dbus-launch --exit-with-session $THEME_WRAPPER $SESSION_CMD backend=$NATIVEDESK_GPU_BACKEND"
+    setsid dbus-launch --exit-with-session "$THEME_WRAPPER" "$SESSION_CMD" >>"$LOG" 2>>"$ERRORLOG" &
     echo $! >"$PGIDFILE"
     echo $! >"$PIDFILE"
     for _ in $(seq 1 300); do

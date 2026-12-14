@@ -12,7 +12,9 @@ STATE="$HOME/.nativedesk"
 LOG="${ND_X11_LOG:-$STATE/logs/x11.log}"
 NATIVE_DIR="${ND_X11_NATIVE_DIR:-${NATIVEDESK_NATIVE_LIB_DIR:-}}"
 APK="${NATIVEDESK_APK_PATH:-}"
-DISPLAY_NAME="${1:-:0}"
+# NativeDesk has exactly one display. Ignore old per-instance arguments so a
+# stale launcher cannot start a second X server on :1 or :2.
+DISPLAY_NAME=":0"
 
 mkdir -p "$STATE/logs" "$TMPDIR/.X11-unix"
 chmod 1777 "$TMPDIR/.X11-unix" 2>/dev/null || true

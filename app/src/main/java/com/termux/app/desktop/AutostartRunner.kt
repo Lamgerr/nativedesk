@@ -12,6 +12,10 @@ class AutostartRunner(
     private val log: (String) -> Unit = {},
 ) {
     fun runAll(): Int {
+        if (!paths.installComplete.isFile) {
+            log("setup incomplete: autostart skipped")
+            return 0
+        }
         if (paths.safeModeFile.isFile) {
             log("safe mode: autostart skipped")
             return 0

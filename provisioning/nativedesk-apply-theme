@@ -1,0 +1,154 @@
+#!/data/data/com.termux/files/usr/bin/bash
+# Apply the style selected in the NativeDesk questionnaire to the running DE.
+#
+# The setup script maps style -> {gtk, icons, wm} in
+# $HOME/.nativedesk/theme.env. This script is called by nd-session after
+# dbus-launch created the session bus and before the DE is exec'd.
+#
+# Simple config keys are applied for every DE below. Window managers without a
+# portable theme key (i3, dwm, bspwm, awesome, wm) only receive the GTK/icon
+# settings; their colors remain in the user's own WM config.
+#
+# Theming is best effort: a missing schema, daemon or config file is logged and
+# never prevents the desktop session from starting.
+
+set -u
+set +e
+
+export HOME="${HOME:-/data/data/com.termux/files/home}"
+export PREFIX="${PREFIX:-/data/data/com.termux/files/usr}"
+STATE="$HOME/.nativedesk"
+LOG="$STATE/logs/theme.log"
+mkdir -p "$STATE/logs"
+
+[ -f "$STATE/theme.env" ] && . "$STATE/theme.env"
+[ -f "$STATE/nativedesk-minimal.conf" ] && . "$STATE/nativedesk-minimal.conf"
+
+DE="${de_name:-xfce}"
+STYLE="${style_answer:-0}"
+GTK="${ND_STYLE_GTK:-Adwaita}"
+ICONS="${ND_STYLE_ICONS:-Adwaita}"
+WM="${ND_STYLE_WM:-}"
+MARKER="$STATE/theme-applied"
+CURRENT="$STYLE|$DE|$GTK|$ICONS|$WM"
+
+log() { printf '[%s] %s\n' "$(date '+%F %T')" "$*" >>"$LOG"; }
+
+if [ "$(cat "$MARKER" 2>/dev/null || true)" = "$CURRENT" ]; then
+    exit 0
+fi
+
+if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
+    log "no DBUS_SESSION_BUS_ADDRESS; theme will be applied on the next session"
+    exit 0
+fi
+
+run() { "$@" >>"$LOG" 2>&1 || true; }
+
+xfconf_set() {
+    local channel="$1" prop="$2" value="$3"
+    command -v xfconf-query >/dev/null 2>&1 || return 0
+    xfconf-query -c "$channel" -p "$prop" -n -t string -s "$value" >>"$LOG" 2>&1 ||
+        xfconf-query -c "$channel" -p "$prop" -s "$value" >>"$LOG" 2>&1 || true
+}
+
+gsettings_set() {
+    local schema="$1" key="$2" value="$3"
+    command -v gsettings >/dev/null 2>&1 || return 0
+    gsettings set "$schema" "$key" "$value" >>"$LOG" 2>&1 || true
+}
+
+apply_xfce() {
+    xfconf_set xsettings /Net/ThemeName "$GTK"
+    xfconf_set xsettings /Net/IconThemeName "$ICONS"
+    [ -n "$WM" ] && xfconf_set xfwm4 /general/theme "$WM"
+    xfconf_set xsettings /Xft/Antialias 1
+    xfconf_set xsettings /Xft/Hinting 1
+    log "xfce theme=$GTK icons=$ICONS wm=$WM"
+}
+
+apply_mate() {
+    gsettings_set org.mate.interface gtk-theme "$GTK"
+    gsettings_set org.mate.interface icon-theme "$ICONS"
+    [ -n "$WM" ] && gsettings_set org.mate.Marco.general theme "$WM"
+    log "mate theme=$GTK icons=$ICONS wm=$WM"
+}
+
+apply_gnome() {
+    gsettings_set org.gnome.desktop.interface gtk-theme "$GTK"
+    gsettings_set org.gnome.desktop.interface icon-theme "$ICONS"
+    [ -n "$WM" ] && gsettings_set org.gnome.desktop.wm.preferences theme "$WM"
+    gsettings_set org.cinnamon.desktop.interface gtk-theme "$GTK" 2>/dev/null || true
+    gsettings_set org.cinnamon.desktop.interface icon-theme "$ICONS" 2>/dev/null || true
+    log "gnome/cinnamon theme=$GTK icons=$ICONS wm=$WM"
+}
+
+apply_lxqt() {
+    gsettings_set org.gnome.desktop.interface gtk-theme "$GTK"
+    gsettings_set org.gnome.desktop.interface icon-theme "$ICONS"
+    local conf="$HOME/.config/lxqt/lxqt.conf"
+    mkdir -p "$(dirname "$conf")"
+    touch "$conf"
+    if grep -q '^\[Theme\]' "$conf"; then
+        sed -i "s/^icon_theme=.*/icon_theme=$ICONS/" "$conf" 2>/dev/null || true
+    else
+        printf '\n[Theme]\nicon_theme=%s\n' "$ICONS" >>"$conf"
+    fi
+    log "lxqt gtk=$GTK icons=$ICONS wm=$WM"
+}
+
+apply_plasma() {
+    local kw
+    for kw in kwriteconfig6 kwriteconfig5; do
+        command -v "$kw" >/dev/null 2>&1 || continue
+        run "$kw" --file kdeglobals --group General --key ColorScheme "$WM"
+        run "$kw" --file kdeglobals --group KDE --key widgetStyle "$WM"
+        break
+    done
+    if command -v lookandfeeltool >/dev/null 2>&1; then
+        run lookandfeeltool -a "$WM"
+    elif command -v plasma-apply-lookandfeel >/dev/null 2>&1; then
+        run plasma-apply-lookandfeel -a "$WM"
+    fi
+    log "plasma lookandfeel=$WM gtk=$GTK icons=$ICONS"
+}
+
+apply_openbox() {
+    local rc="$HOME/.config/openbox/rc.xml"
+    mkdir -p "$(dirname "$rc")"
+    if [ -f "$rc" ] && [ -n "$WM" ]; then
+        sed -i "s#<name>[^<]*</name>#<name>$WM</name>#" "$rc" 2>/dev/null || true
+    fi
+    gsettings_set org.gnome.desktop.interface gtk-theme "$GTK"
+    gsettings_set org.gnome.desktop.interface icon-theme "$ICONS"
+    log "openbox wm=$WM gtk=$GTK icons=$ICONS"
+}
+
+apply_fluxbox() {
+    local init="$HOME/.fluxbox/init"
+    mkdir -p "$(dirname "$init")"
+    if [ -f "$init" ] && [ -n "$WM" ]; then
+        sed -i "s#^session.styleFile:.*#session.styleFile: $PREFIX/share/fluxbox/styles/$WM#" "$init" 2>/dev/null || true
+    fi
+    gsettings_set org.gnome.desktop.interface gtk-theme "$GTK"
+    gsettings_set org.gnome.desktop.interface icon-theme "$ICONS"
+    log "fluxbox wm=$WM gtk=$GTK icons=$ICONS"
+}
+
+case "$DE" in
+    xfce|xfce4-session|startxfce4) apply_xfce ;;
+    mate|mate-session) apply_mate ;;
+    gnome|gnome-session|cinnamon|cinnamon-session) apply_gnome ;;
+    lxqt|lxqt-session|startlxqt) apply_lxqt ;;
+    plasma|startplasma-x11) apply_plasma ;;
+    openbox|openbox-session) apply_openbox ;;
+    fluxbox) apply_fluxbox ;;
+    *)
+        gsettings_set org.gnome.desktop.interface gtk-theme "$GTK"
+        gsettings_set org.gnome.desktop.interface icon-theme "$ICONS"
+        log "$DE: applied GTK/icon settings; WM theme is documented in the script header"
+        ;;
+esac
+
+printf '%s\n' "$CURRENT" >"$MARKER" 2>/dev/null || true
+exit 0

@@ -2,6 +2,7 @@ package com.termux.app
 
 import android.content.Context
 import com.termux.app.desktop.DesktopPaths
+import com.termux.app.desktop.InstallGate
 import com.termux.app.desktop.SetupRequestStore
 import com.termux.app.desktop.StateStore
 
@@ -16,22 +17,36 @@ object NativeDeskBoot {
         val state = StateStore(paths.stateFile).load()
         val request = SetupRequestStore(paths.setupRequestFile)
         when {
-            state.isComplete -> {
-                if (paths.autostartEnabled.isFile) DesktopSessionService.fullCheck(context, allowStart = true)
+            InstallGate.isOpen(state, paths.installComplete) -> {
+                if (!paths.finalizeDone.isFile) {
+                    NativeDeskSetupService.start(context)
+                } else if (paths.autostartEnabled.isFile) {
+                    DesktopSessionService.fullCheck(context, allowStart = desktopAutostart(context))
+                }
             }
+            state.isComplete -> NativeDeskSetupService.start(context)
             request.exists() -> NativeDeskSetupService.start(context)
             else -> Unit
         }
     }
+
+    private fun desktopAutostart(context: Context): Boolean =
+        context.getSharedPreferences("nativedesk-preflight", Context.MODE_PRIVATE)
+            .getBoolean("startOnApp", false)
 
     fun onPackageReplaced(context: Context) {
         val paths = DesktopPaths.fromFilesDir(context.filesDir)
         val state = StateStore(paths.stateFile).load()
         val request = SetupRequestStore(paths.setupRequestFile)
         when {
-            state.isComplete -> {
-                if (paths.autostartEnabled.isFile) DesktopSessionService.fullCheck(context, allowStart = true)
+            InstallGate.isOpen(state, paths.installComplete) -> {
+                if (!paths.finalizeDone.isFile) {
+                    NativeDeskSetupService.start(context)
+                } else if (paths.autostartEnabled.isFile) {
+                    DesktopSessionService.fullCheck(context, allowStart = desktopAutostart(context))
+                }
             }
+            state.isComplete -> NativeDeskSetupService.start(context)
             request.exists() -> NativeDeskSetupService.start(context)
             else -> Unit
         }

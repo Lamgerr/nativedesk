@@ -47,7 +47,9 @@ class DesktopContractTest {
             "src/main/assets/nativedesk/nd-session",
             "app/src/main/assets/nativedesk/nd-session",
         )
-        assertTrue(script.contains("setsid dbus-launch --exit-with-session \"\$SESSION_CMD\""))
+        assertTrue(script.contains("setsid dbus-launch --exit-with-session \"\$THEME_WRAPPER\" \"\$SESSION_CMD\""))
+        assertTrue(script.contains("nativedesk-apply-theme"))
+        assertTrue(script.contains("nativedesk-session-wrapper.sh"))
         for (session in listOf(
             "xfce4-session", "lxqt-session", "mate-session", "cinnamon-session",
             "startplasma-x11", "gnome-session", "i3", "awesome", "bspwm", "dwm",
@@ -97,12 +99,34 @@ class DesktopContractTest {
             "src/main/java/com/termux/app/NativeDeskProvisioner.java",
             "app/src/main/java/com/termux/app/NativeDeskProvisioner.java",
         )
-        for (name in listOf("nd-session", "nativedesk-health.sh", "nativedesk-secret", "yapfast.svg")) {
+        for (name in listOf("nd-session", "nativedesk-health.sh", "nativedesk-apply-theme", "nativedesk-secret", "yapfast.svg")) {
             assertTrue(
                 "$name must be copied to both prefix/bin and ~/.nativedesk",
                 provisioner.contains("\"$name\""),
             )
         }
+    }
+
+    @Test
+    fun desktopGateRequiresStateAndTheInstallCompleteMarker() {
+        val gate = source(
+            "src/main/java/com/termux/app/desktop/InstallGate.kt",
+            "app/src/main/java/com/termux/app/desktop/InstallGate.kt",
+        )
+        assertTrue(gate.contains("state.isComplete && marker.isFile"))
+        val service = source(
+            "src/main/java/com/termux/app/DesktopSessionService.kt",
+            "app/src/main/java/com/termux/app/DesktopSessionService.kt",
+        )
+        assertTrue(service.contains("val canStart = allowStart && gateOpen()"))
+        assertTrue(service.contains("private fun gateOpen(): Boolean = InstallGate.isOpen"))
+        val engine = source(
+            "src/main/java/com/termux/app/desktop/SetupEngine.kt",
+            "app/src/main/java/com/termux/app/desktop/SetupEngine.kt",
+        )
+        assertTrue(engine.contains("paths.installComplete.writeText"))
+        assertTrue(engine.contains("paths.installComplete.delete()"))
+        assertTrue(engine.contains("installShellStartup(request)"))
     }
 
     @Test
