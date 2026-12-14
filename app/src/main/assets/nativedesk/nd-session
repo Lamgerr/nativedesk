@@ -203,6 +203,8 @@ session_ready() {
 # containers, and load the OpenSL ES microphone when requested.
 start_audio() {
     command -v pulseaudio >/dev/null 2>&1 || { log_reason "pulseaudio is not installed"; return 0; }
+    # A caller-supplied PULSE_SERVER=auto makes pulseaudio refuse to autospawn.
+    unset PULSE_SERVER
     pulseaudio --kill >/dev/null 2>&1 || true
     for _ in 1 2 3; do
         pulseaudio --check >/dev/null 2>&1 || break
@@ -221,12 +223,24 @@ start_audio() {
         return 1
     fi
     if command -v pactl >/dev/null 2>&1; then
+        local tries=0
+        until pactl info >/dev/null 2>&1; do
+            tries=$((tries + 1))
+            [ "$tries" -ge 5 ] && { log_reason "pulseaudio did not answer pactl"; return 1; }
+            sleep 1
+        done
+        if ! pactl list short modules | awk '/module-native-protocol-tcp/ { found=1 } END { exit !found }'; then
+            pactl load-module module-native-protocol-tcp auth-ip-acl=127.0.0.1 auth-anonymous=1 port=4712 >>"$LOG" 2>&1 || true
+        fi
+        if [ "${NATIVEDESK_MIC:-n}" = y ] && ! pactl list short sources | awk '$2 !~ /\.monitor$/ { found=1 } END { exit !found }'; then
+            pactl load-module module-sles-source >>"$LOG" 2>&1 || true
+        fi
         PULSE_SERVER="$(pactl info 2>/dev/null | awk -F': ' '/Server String/{print $2; exit}')"
         export PULSE_SERVER
         [ -n "$PULSE_SERVER" ] && render_env_set PULSE_SERVER "$PULSE_SERVER"
         render_env_set PULSE_TCP "127.0.0.1:4712"
     fi
-    log_reason "audio ready: ${PULSE_SERVER:-no server string} tcp=127.0.0.1:4712 mic=${enable_mic:-n}"
+    log_reason "audio ready: ${PULSE_SERVER:-no server string} tcp=127.0.0.1:4712 mic=${NATIVEDESK_MIC:-n}"
 }
 
 ensure_audio() {

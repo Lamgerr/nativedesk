@@ -90,16 +90,21 @@ class AudioPipelineContractTest {
     @Test
     fun pulseConfigurationAndValidationMatchThePipeline() {
         for (module in listOf(
-            "load-module module-aaudio-sink",
-            "load-module module-aaudio-source",
+            "load-module module-sles-sink",
             "load-module module-native-protocol-unix",
-            "load-module module-native-protocol-tcp auth-anonymous=1 port=4712",
+            "load-module module-native-protocol-tcp auth-ip-acl=127.0.0.1 auth-anonymous=1 port=4712",
             "load-module module-default-device-restore",
             "load-module module-rescue-stream",
         )) assertTrue("missing $module", setup.contains(module))
-        assertTrue(setup.contains("pulseaudio --check 2>/dev/null || pulseaudio --start --exit-idle-time=-1"))
+        assertTrue(setup.contains("default.pa.d/nativedesk.pa"))
+        assertTrue(setup.contains("pactl load-module module-sles-source"))
+        assertTrue(setup.contains("pulseaudio --start --exit-idle-time=-1"))
+        assertTrue(setup.contains("unset PULSE_SERVER"))
+        assertTrue(setup.contains("pactl list short modules"))
         assertTrue(setup.contains("pactl list short sinks"))
         assertTrue(setup.contains("pactl list short sources"))
+        assertTrue(setup.contains("render_env_set NATIVEDESK_MIC"))
+        assertFalse(setup.contains("load-module module-aaudio-source"))
         assertTrue(setup.contains("\"action\":\"request_permissions\""))
         assertTrue(setup.contains("android.permission.RECORD_AUDIO"))
         assertTrue(setup.contains("nativedesk-secret list"))
@@ -120,6 +125,9 @@ class AudioPipelineContractTest {
     fun sessionSourcesRenderEnvAndDerivesPulseServer() {
         assertTrue(session.contains("[ -f \"\$HOME/.nativedesk/render.env\" ] && . \"\$HOME/.nativedesk/render.env\""))
         assertTrue(session.contains("pactl info 2>/dev/null | awk -F': ' '/Server String/"))
+        assertTrue(session.contains("unset PULSE_SERVER"))
+        assertTrue(session.contains("pactl load-module module-sles-source"))
+        assertTrue(session.contains("NATIVEDESK_MIC"))
         assertFalse(session.contains("export PULSE_SERVER=auto"))
         assertFalse(session.contains("export PULSE_SERVER=\"unix:\$RUNTIME/pulse/native\""))
         assertTrue(session.contains("start_virgl_server"))
@@ -129,6 +137,7 @@ class AudioPipelineContractTest {
     @Test
     fun settingsSyncsPulseDefaultsAfterAndroidRouteChange() {
         assertTrue(settings.contains("def sync_android_audio_defaults"))
+        assertTrue(settings.contains("\"sles\" in name"))
         assertTrue(settings.contains("\"pactl\", setter"))
         assertTrue(settings.contains("set-default-sink"))
         assertTrue(settings.contains("set-default-source"))

@@ -560,30 +560,58 @@ command -v fc-cache >/dev/null 2>&1 || fail "fc-cache is missing after installin
 # --------------------------------------------------------------------------
 progress "Configuring PulseAudio input/output"
 mkdir -p "$PREFIX/etc/pulse" "$HOME/.nativedesk"
-cat >"$PREFIX/etc/pulse/default.pa" <<'NATIVEDESK_PULSE'
-load-module module-aaudio-sink
-load-module module-aaudio-source
+pulse_default="$PREFIX/etc/pulse/default.pa"
+# Termux ships module-sles-sink in default.pa. Keep that file and add only the
+# TCP listener; replacing it with module-aaudio-sink breaks current packages.
+if [ -f "$pulse_default" ] && { grep -q 'module-sles-sink' "$pulse_default" || ! grep -qx 'load-module module-aaudio-sink' "$pulse_default"; }; then
+    mkdir -p "$PREFIX/etc/pulse/default.pa.d"
+    cat >"$PREFIX/etc/pulse/default.pa.d/nativedesk.pa" <<'NATIVEDESK_PULSE'
+load-module module-native-protocol-tcp auth-ip-acl=127.0.0.1 auth-anonymous=1 port=4712
+load-module module-rescue-stream
+NATIVEDESK_PULSE
+else
+    # Fresh or legacy NativeDesk config: write the known-good Termux modules.
+    cat >"$pulse_default" <<'NATIVEDESK_PULSE'
+load-module module-sles-sink
 load-module module-native-protocol-unix
-load-module module-native-protocol-tcp auth-anonymous=1 port=4712
+load-module module-native-protocol-tcp auth-ip-acl=127.0.0.1 auth-anonymous=1 port=4712
 load-module module-default-device-restore
 load-module module-rescue-stream
 NATIVEDESK_PULSE
+fi
+# A caller-supplied PULSE_SERVER=auto makes pulseaudio refuse to autospawn.
+unset PULSE_SERVER
 pulseaudio --kill >/dev/null 2>&1 || true
-for _ in 1 2 3 4 5 6 7 8 9 10; do
+for _ in 1 2 3; do
     pulseaudio --check >/dev/null 2>&1 || break
-    sleep 0.3
-done
-pulseaudio --check 2>/dev/null || pulseaudio --start --exit-idle-time=-1 || fail "PulseAudio did not start."
-for _ in 1 2 3 4 5 6 7 8 9 10; do
-    pactl info >/dev/null 2>&1 && break
     sleep 0.5
 done
-pactl list short sinks | awk '/aaudio/{found=1} END{exit !found}' || fail "no aaudio sink"
-pactl list short sources | awk '/aaudio/{found=1} END{exit !found}' || fail "no aaudio source"
+pkill -9 -f '[p]ulseaudio' >/dev/null 2>&1 || true
+rm -rf "$HOME/.config/pulse/"*-runtime/ "$TMPDIR/pulse/" 2>/dev/null || true
+pulseaudio --start --exit-idle-time=-1 >>"$NATIVEDESK_LOG" 2>&1 || true
+pulse_ready=0
+for _ in 1 2 3 4 5; do
+    if pulseaudio --check >/dev/null 2>&1; then pulse_ready=1; break; fi
+    sleep 1
+done
+if [ "$pulse_ready" != 1 ]; then
+    pgrep -a pulseaudio >>"$NATIVEDESK_LOG" 2>&1 || true
+    fail "PulseAudio did not start."
+fi
+for _ in 1 2 3 4 5; do
+    pactl info >/dev/null 2>&1 && break
+    sleep 1
+done
+pactl info >/dev/null 2>&1 || fail "PulseAudio did not answer pactl."
+pactl list short sinks | awk 'NF >= 2 { found=1 } END { exit !found }' || fail "no PulseAudio sink"
+if ! pactl list short modules | awk '/module-native-protocol-tcp/ { found=1 } END { exit !found }'; then
+    pactl load-module module-native-protocol-tcp auth-ip-acl=127.0.0.1 auth-anonymous=1 port=4712 >>"$NATIVEDESK_LOG" 2>&1 || true
+fi
 PULSE_SERVER="$(pactl info 2>/dev/null | awk -F': ' '/Server String/{print $2; exit}')"
 export PULSE_SERVER
 [ -n "$PULSE_SERVER" ] && render_env_set PULSE_SERVER "$PULSE_SERVER"
 render_env_set PULSE_TCP "127.0.0.1:4712"
+render_env_set NATIVEDESK_MIC "${enable_mic:-n}"
 if [ "${enable_mic:-n}" = y ]; then
     bridge_dir="$HOME/.nativedesk/bridge"
     mkdir -p "$bridge_dir"
@@ -596,11 +624,14 @@ if [ "${enable_mic:-n}" = y ]; then
         fi
         sleep 0.5
     done
+    if ! pactl list short sources | awk '$2 !~ /\.monitor$/ { found=1 } END { exit !found }'; then
+        pactl load-module module-sles-source >>"$NATIVEDESK_LOG" 2>&1 || true
+    fi
     for _ in 1 2 3 4 5 6 7 8 9 10; do
-        pactl list short sources | awk '/aaudio/{found=1} END{exit !found}' && break
+        pactl list short sources | awk '$2 !~ /\.monitor$/ { found=1 } END { exit !found }' && break
         sleep 0.5
     done
-    pactl list short sources | awk '/aaudio/{found=1} END{exit !found}' || fail "no aaudio source after microphone permission request"
+    pactl list short sources | awk '$2 !~ /\.monitor$/ { found=1 } END { exit !found }' || fail "no microphone source after permission request"
 fi
 log "PulseAudio ready: ${PULSE_SERVER:-no server string}, tcp=127.0.0.1:4712, mic=${enable_mic:-n}"
 
@@ -647,8 +678,10 @@ log "render.env generated: backend=${termux_hw_answer:-unset} hw=${enable_hw_acc
 
 progress "Verifying audio and rendering"
 pactl info | awk '/Server String/{found=1} END{exit !found}' || fail "PulseAudio has no Server String."
-pactl list short sinks | awk '/aaudio/{found=1} END{exit !found}' || fail "aaudio sink disappeared after setup."
-pactl list short sources | awk '/aaudio/{found=1} END{exit !found}' || fail "aaudio source disappeared after setup."
+pactl list short sinks | awk 'NF >= 2 { found=1 } END { exit !found }' || fail "PulseAudio sink disappeared after setup."
+if [ "${enable_mic:-n}" = y ]; then
+    pactl list short sources | awk '$2 !~ /\.monitor$/ { found=1 } END { exit !found }' || fail "PulseAudio microphone source disappeared after setup."
+fi
 if [ "${enable_hw_acc:-y}" = y ]; then
     command -v glxinfo >/dev/null 2>&1 || fail "glxinfo is missing; install mesa-demos."
     if [ -S "${TMPDIR:-$PREFIX/tmp}/.X11-unix/X0" ]; then
