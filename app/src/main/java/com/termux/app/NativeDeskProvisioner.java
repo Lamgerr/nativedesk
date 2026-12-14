@@ -113,7 +113,7 @@ public final class NativeDeskProvisioner {
                 throw new IOException("Cannot create " + nativeDeskDirectory);
             writeAppEnv(appContext, nativeDeskDirectory);
 
-            for (String name : new String[]{"nd-session", "nd-x11", "nativedesk-mirror", "nativedesk-health.sh", "tx11start", "tx11stop"}) {
+            for (String name : new String[]{"nd-session", "nd-x11", "nativedesk-mirror", "nativedesk-health.sh", "tx11start", "tx11stop", "nativedesk-secret"}) {
                 copyAssetAtomic(appContext, ASSET_DIRECTORY + "/" + name, new File(prefixBin, name));
                 copyAssetAtomic(appContext, ASSET_DIRECTORY + "/" + name, new File(nativeDeskDirectory, name));
             }
@@ -130,7 +130,6 @@ public final class NativeDeskProvisioner {
             copyAssetAtomic(appContext, ASSET_DIRECTORY + "/nativedesk-settings.py", installedSettings);
             installedSettings.setExecutable(false, false);
             copyAssetAtomic(appContext, ASSET_DIRECTORY + "/nativedesk-settings-wrapper", new File(prefixBin, "nativedesk-settings"));
-            copyAssetAtomic(appContext, ASSET_DIRECTORY + "/nativedesk-secret", new File(prefixBin, "nativedesk-secret"));
             // Existing installs must pick up setup fixes too. Without this a
             // stale script with a removed package name keeps failing forever.
             for (String name : new String[]{"setup-nativedesk.sh", "setup-termux-desktop-nativedesk"}) {

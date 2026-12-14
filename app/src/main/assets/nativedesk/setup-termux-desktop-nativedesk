@@ -381,10 +381,16 @@ exec "$PREFIX/bin/python3" "$PREFIX/libexec/nativedesk/nativedesk-settings.py" "
   2>>"$HOME/.nativedesk/logs/nativedesk-settings.log"
 NATIVEDESK_SETTINGS_WRAPPER
     chmod 755 "$PREFIX/bin/nativedesk-settings"
-    if [ ! -s "$NATIVEDESK_ASSET_DIR/nativedesk-secret" ]; then
+    local secret_src="$NATIVEDESK_ASSET_DIR/nativedesk-secret"
+    if [ ! -s "$secret_src" ] && [ -s "$PREFIX/bin/nativedesk-secret" ]; then
+        secret_src="$PREFIX/bin/nativedesk-secret"
+    fi
+    if [ ! -s "$secret_src" ]; then
         fail "nativedesk-secret CLI source missing in $NATIVEDESK_ASSET_DIR."
     fi
-    cp "$NATIVEDESK_ASSET_DIR/nativedesk-secret" "$PREFIX/bin/nativedesk-secret"
+    if [ "$secret_src" != "$PREFIX/bin/nativedesk-secret" ]; then
+        cp "$secret_src" "$PREFIX/bin/nativedesk-secret"
+    fi
     chmod 755 "$PREFIX/bin/nativedesk-secret"
     [ -x "$PREFIX/bin/nativedesk-settings" ] || fail "nativedesk-settings is not executable in $PREFIX/bin."
     command -v nativedesk-settings >/dev/null 2>&1 || fail "nativedesk-settings is not in PATH ($PREFIX/bin)."
