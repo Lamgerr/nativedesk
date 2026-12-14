@@ -38,6 +38,11 @@ class HealthScriptTest {
     }
 
     @Test
+    fun optionalKdePolkitAgentIsNotAHealthFailure() {
+        assertTrue(!asset().readText().contains("polkit-kde-authentication-agent-1"))
+    }
+
+    @Test
     fun passesShellcheckWhenInstalled() {
         val shellcheck = ProcessBuilder("sh", "-c", "command -v shellcheck").start()
         val available = shellcheck.waitFor(5, TimeUnit.SECONDS) && shellcheck.exitValue() == 0
