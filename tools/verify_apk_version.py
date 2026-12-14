@@ -33,11 +33,16 @@ def parse_badging(text: str) -> tuple[str, int, str]:
     return match.group("pkg"), int(match.group("code")), match.group("vname")
 
 
+def is_debuggable(badging: str) -> bool:
+    return "application-debuggable" in badging
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("apk", type=Path)
     parser.add_argument("--version-name", required=True)
     parser.add_argument("--min-version-code", type=int, default=0)
+    parser.add_argument("--require-not-debuggable", action="store_true")
     parser.add_argument("--aapt2", default="aapt2")
     args = parser.parse_args()
 
@@ -74,6 +79,8 @@ def main() -> int:
             f"versionCode {actual_code} is below the minimum installable "
             f"versionCode {args.min_version_code}"
         )
+    if args.require_not_debuggable and is_debuggable(badging):
+        failures.append("APK is debuggable; release APKs must set debuggable=false")
 
     for failure in failures:
         print(f"ERROR: {failure}", file=sys.stderr)
