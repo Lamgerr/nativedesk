@@ -87,6 +87,7 @@ jobs:
       - name: Run unit tests and assemble release APK
         env:
           TERMUX_PACKAGE_VARIANT: apt-android-7
+          TERMUX_SPLIT_APKS_FOR_DEBUG_BUILDS: "0"
           TERMUX_SPLIT_APKS_FOR_RELEASE_BUILDS: "0"
         run: ./gradlew testDebugUnitTest assembleRelease --stacktrace
 

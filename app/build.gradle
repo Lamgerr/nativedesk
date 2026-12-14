@@ -100,8 +100,14 @@ android {
 
         splits {
             abi {
-                enable ((gradle.startParameter.taskNames.any { it.contains("Debug") } && splitAPKsForDebugBuilds == "1") ||
-                    (gradle.startParameter.taskNames.any { it.contains("Release") } && splitAPKsForReleaseBuilds == "1"))
+                def buildingDebug = gradle.startParameter.taskNames.any {
+                    it.contains("Debug") && (it.contains("assemble") || it.contains("bundle"))
+                }
+                def buildingRelease = gradle.startParameter.taskNames.any {
+                    it.contains("Release") && (it.contains("assemble") || it.contains("bundle"))
+                }
+                enable ((buildingDebug && splitAPKsForDebugBuilds == "1") ||
+                    (buildingRelease && splitAPKsForReleaseBuilds == "1"))
                 reset ()
                 include 'x86', 'x86_64', 'armeabi-v7a', 'arm64-v8a'
                 universalApk true
