@@ -26,6 +26,8 @@ class DesktopSupervisorTest {
         packagesOk: Boolean = true,
         fileManagerOk: Boolean = true,
         windowManagerOk: Boolean = true,
+        sessionPidAlive: Boolean = true,
+        discoveredSessionPid: Int? = null,
         free: Long = 10L * 1024 * 1024 * 1024,
     ): Fixture {
         val root = Files.createTempDirectory("nativedesk-health").toFile()
@@ -48,6 +50,8 @@ class DesktopSupervisorTest {
                 script.contains("dpkg --audit") && !packagesOk -> CommandResult(1, stderr = "packages need repair")
                 script.contains("[t]hunar") && !fileManagerOk -> CommandResult(1)
                 script.contains("[x]fwm4") && !windowManagerOk -> CommandResult(1)
+                script.contains("[x]fce4-session") && discoveredSessionPid != null ->
+                    CommandResult(0, stdout = "$discoveredSessionPid\n")
                 else -> CommandResult(0)
             }
         })
@@ -68,7 +72,13 @@ class DesktopSupervisorTest {
             stateStore = stateStore,
             surface = surface,
             freeBytes = { free },
-            processName = { pid -> if (pid == 123) "app_process" else "xfce4-session" },
+            processName = { pid ->
+                when {
+                    pid == 123 -> "app_process"
+                    pid == 124 && !sessionPidAlive -> null
+                    else -> "xfce4-session"
+                }
+            },
             clock = { f.clock },
             log = {},
         )
@@ -91,6 +101,14 @@ class DesktopSupervisorTest {
         assertEquals(HealthStatus.DOWN, report.status)
         assertEquals("display", report.failingCheck)
         assertFalse(report.checks.any { it.name == "session" })
+    }
+
+    @Test
+    fun staleSessionPidIsRecoveredInsteadOfRestartingX() = runBlocking {
+        val f = fixture(sessionPidAlive = false, discoveredSessionPid = 999)
+        val report = f.supervisor.check()
+        assertEquals(HealthStatus.HEALTHY, report.status)
+        assertEquals("999", f.paths.sessionPidFile.readText().trim())
     }
 
     @Test

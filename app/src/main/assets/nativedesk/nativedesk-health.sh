@@ -6,6 +6,7 @@ export HOME="${HOME:-/data/data/com.termux/files/home}"
 export PREFIX="${PREFIX:-/data/data/com.termux/files/usr}"
 export TMPDIR="${TMPDIR:-$PREFIX/tmp}"
 export PATH="$PREFIX/bin:$PATH"
+# shellcheck source=/dev/null
 [ -f "$HOME/.nativedesk/app.env" ] && . "$HOME/.nativedesk/app.env"
 
 STATE="$HOME/.nativedesk"

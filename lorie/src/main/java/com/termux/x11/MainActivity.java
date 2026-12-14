@@ -274,6 +274,9 @@ public class MainActivity extends AppCompatActivity {
         prefs.additionalKbdVisible.put(false);
         prefs.showIMEWhileExternalConnected.put(false);
         prefs.enforceCharBasedInput.put(true);
+        // Must be set before LorieView is inflated, because the view decides
+        // whether to create the separate cursor SurfaceView.
+        CmdEntryPoint.setCursorOverlayEnabled(prefs.cursorOverlay.get());
 
         requestWindowFeature(Window.FEATURE_NO_TITLE);
         setContentView(R.layout.main_activity);

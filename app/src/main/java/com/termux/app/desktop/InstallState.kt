@@ -127,11 +127,25 @@ class StateStore(private val file: File) {
 
     @Synchronized
     fun save(state: InstallState) {
-        file.parentFile?.mkdirs()
-        val temp = File(file.parentFile, file.name + ".tmp")
-        temp.writeText(MiniJson.stringify(state.toMap()))
-        if (!temp.renameTo(file)) {
-            file.writeText(temp.readText())
+        val parent = file.parentFile ?: return
+        if (!parent.isDirectory && !parent.mkdirs()) return
+        val payload = MiniJson.stringify(state.toMap())
+        // A unique temp file per write matters: setup, the supervisor and the
+        // session service each own a StateStore for the same state.json. A
+        // shared state.json.tmp let one writer rename/delete the file another
+        // was reading, which crashed setup with ENOENT.
+        val temp = runCatching { File.createTempFile(file.name + ".", ".tmp", parent) }.getOrNull()
+        if (temp == null) {
+            runCatching { file.writeText(payload) }
+            cached = state
+            return
+        }
+        try {
+            temp.writeText(payload)
+            if (!temp.renameTo(file)) file.writeText(payload)
+        } catch (_: Throwable) {
+            // A full or read-only filesystem must not crash setup or the service.
+        } finally {
             temp.delete()
         }
         cached = state

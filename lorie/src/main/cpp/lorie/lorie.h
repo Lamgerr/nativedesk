@@ -248,6 +248,9 @@ struct lorie_shared_server_state {
 #include "list.h"
 #include "utils.h"
 
+bool lorieCursorOverlayEnabled();
+void lorieSetCursorOverlayEnabled(bool enabled);
+
 struct Renderer : lorie_renderer_state {
     EGLDisplay egl_display = EGL_NO_DISPLAY;
     EGLContext ctx = EGL_NO_CONTEXT;
@@ -333,6 +336,8 @@ struct Renderer : lorie_renderer_state {
     void* nextCursorBuffer(int w, int h);
     GLuint cursorTargetTexture(void* buffer);
     bool drawCursorImage(int w, int h);
+    void uploadCursorTexture();
+    void drawCursorGl(float displayWidth, float displayHeight, float sourceLeft, float sourceTop, float cursorX, float cursorY);
     void updateCursor();
     void computePan(float cursorX, float cursorY, float sourceWidth, float sourceHeight, float* left, float* top) const;
     bool cursorNeedsRedraw() const;

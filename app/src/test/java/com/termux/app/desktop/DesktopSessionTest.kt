@@ -132,6 +132,20 @@ class DesktopSessionTest {
     }
 
     @Test
+    fun successfulStartIsNotStoppedByASecondaryProbeFailure() = runBlocking {
+        val f = fixture(
+            socketCheck = { _, _ -> false },
+            handler = { command, _ ->
+                if (command.getOrNull(1) == "start") CommandResult(0)
+                else CommandResult(1)
+            },
+        )
+        val state = f.session.ensureRunning()
+        assertEquals(DesktopPhase.RUNNING, state.status)
+        assertTrue(f.runner.calls.none { it.command.getOrNull(1) == "stop" })
+    }
+
+    @Test
     fun socketAndXProtocolFailureIsNotHealthy() {
         val f = fixture(
             socketCheck = { _, _ -> false },
