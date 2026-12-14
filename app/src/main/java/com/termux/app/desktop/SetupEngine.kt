@@ -52,7 +52,12 @@ class SetupEngine(
     private fun runLocked(request: SetupRequest, steps: List<SetupStep>): SetupResult {
         val existing = stateStore.load()
         if (existing.isComplete) {
-            finalizeSideEffects(requestStore.read())
+            val handle = lock.tryAcquire(now = clock()) ?: return SetupResult.BUSY
+            try {
+                finalizeSideEffects(requestStore.read())
+            } finally {
+                handle.close()
+            }
             return SetupResult.ALREADY_COMPLETE
         }
         val handle = lock.tryAcquire(now = clock()) ?: return SetupResult.BUSY
@@ -74,6 +79,9 @@ class SetupEngine(
         // marker write. Keep the gate closed until this run reaches finalize.
         paths.installComplete.delete()
         paths.finalizeDone.delete()
+        // A resumed or failed run must never leave a shell hook that starts X
+        // outside this state machine.
+        removeDesktopHooks()
         log("setup start: steps=${steps.map { it.key }}")
         val total = steps.size.coerceAtLeast(1)
 
@@ -159,13 +167,17 @@ class SetupEngine(
             .onFailure { log("could not write the install-complete marker: ${it.message}") }
             .isSuccess
         if (!marked) return
-        if (paths.finalizeDone.isFile) return
-        paths.autostartEnabled.parentFile?.mkdirs()
-        if (!paths.autostartEnabled.exists()) paths.autostartEnabled.writeText("enabled\n")
+        if (paths.finalizeDone.isFile && paths.autostartEnabled.isFile) return
         paths.provisionedMarker.parentFile?.mkdirs()
         if (!paths.provisionedMarker.exists()) paths.provisionedMarker.writeText("complete\n")
-        installShellStartup(request)
-        autostart.runAll()
+        runCatching { installShellStartup(request) }
+            .onFailure { log("shell startup hook failed: ${it.message}") }
+        // Autostart is the last gate: verification already passed and the
+        // startup hook is installed. Nothing may run scripts before this.
+        paths.autostartEnabled.parentFile?.mkdirs()
+        if (!paths.autostartEnabled.exists()) paths.autostartEnabled.writeText("enabled\n")
+        runCatching { autostart.runAll() }
+            .onFailure { log("autostart scripts failed: ${it.message}") }
         runCatching { paths.finalizeDone.writeText("complete\n") }
             .onFailure { log("could not write the finalize-complete marker: ${it.message}") }
     }

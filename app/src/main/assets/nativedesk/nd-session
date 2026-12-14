@@ -5,7 +5,7 @@ set -u
 export HOME="${HOME:-/data/data/com.termux/files/home}"
 export PREFIX="${PREFIX:-/data/data/com.termux/files/usr}"
 export TMPDIR="${TMPDIR:-$PREFIX/tmp}"
-export PATH="$PREFIX/bin:$HOME/.local/bin:$PATH"
+export PATH="$HOME/.local/bin:$PREFIX/bin:$PATH"
 [ -f "$HOME/.nativedesk/app.env" ] && . "$HOME/.nativedesk/app.env"
 [ -f "$HOME/.nativedesk/nativedesk-minimal.conf" ] && . "$HOME/.nativedesk/nativedesk-minimal.conf"
 [ -f "$HOME/.nativedesk/render.env" ] && . "$HOME/.nativedesk/render.env"
@@ -128,19 +128,22 @@ desktop_current() {
     esac
 }
 
+# Core components decide whether the desktop is usable. Optional components
+# (desktop icons, settings daemons, notification daemons) are allowed to be
+# absent or D-Bus activated later; treating them as required caused restarts.
 desktop_required() {
     case "$(desktop_session)" in
     xfce4-session)
-        printf '%s\n' '[x]fce4-session' '[x]fwm4' '[x]fce4-panel' '[x]fdesktop' '[x]fsettingsd' '[x]fce4-notifyd'
+        printf '%s\n' '[x]fce4-session' '[x]fwm4' '[x]fce4-panel'
         ;;
     lxqt-session)
-        printf '%s\n' '[l]xqt-session' '[o]penbox|[k]win_x11' '[l]xqt-panel' '[p]cmanfm-qt' '[l]xqt-settings'
+        printf '%s\n' '[l]xqt-session' '[o]penbox|[k]win_x11' '[l]xqt-panel'
         ;;
     mate-session)
-        printf '%s\n' '[m]ate-session' '[m]arco' '[m]ate-panel' '[c]aja' '[m]ate-settings-daemon' '[m]ate-notification-daemon'
+        printf '%s\n' '[m]ate-session' '[m]arco' '[m]ate-panel'
         ;;
     cinnamon-session)
-        printf '%s\n' '[c]innamon-session' '[c]innamon' '[n]emo' '[c]innamon-settings-daemon' '[c]innamon-notification-daemon'
+        printf '%s\n' '[c]innamon-session' '[c]innamon'
         ;;
     startplasma-x11)
         # Termux has no polkit-kde-agent package. Plasma starts and is usable
@@ -148,13 +151,36 @@ desktop_required() {
         printf '%s\n' '[s]tartplasma-x11|[k]win_x11' '[p]lasmashell'
         ;;
     gnome-session)
-        printf '%s\n' '[g]nome-session' '[g]nome-shell' '[n]autilus' '[g]nome-settings-daemon'
+        printf '%s\n' '[g]nome-session' '[g]nome-shell'
         ;;
     openbox-session)
-        printf '%s\n' '[o]penbox-session|[o]penbox' '[p]olybar|[t]int2'
+        printf '%s\n' '[o]penbox-session|[o]penbox'
         ;;
     *)
         printf '%s\n' "$(desktop_session)"
+        ;;
+    esac
+}
+
+desktop_optional() {
+    case "$(desktop_session)" in
+    xfce4-session)
+        printf '%s\n' '[x]fdesktop' '[x]fsettingsd' '[x]fce4-notifyd' '[t]hunar'
+        ;;
+    lxqt-session)
+        printf '%s\n' '[p]cmanfm-qt' '[l]xqt-settings'
+        ;;
+    mate-session)
+        printf '%s\n' '[c]aja' '[m]ate-settings-daemon' '[m]ate-notification-daemon'
+        ;;
+    cinnamon-session)
+        printf '%s\n' '[n]emo' '[c]innamon-settings-daemon' '[c]innamon-notification-daemon'
+        ;;
+    gnome-session)
+        printf '%s\n' '[n]autilus' '[g]nome-settings-daemon'
+        ;;
+    openbox-session)
+        printf '%s\n' '[p]olybar|[t]int2'
         ;;
     esac
 }
@@ -410,6 +436,9 @@ start_x() {
     echo $! >"$X_PIDFILE"
     for _ in $(seq 1 100); do
         if x_answering; then
+            # TrackpadMotion owns the acceleration curve. Native X pointer
+            # acceleration would apply a second curve on top of it.
+            timeout 2 xset m 0 0 >/dev/null 2>&1 || true
             log_reason "X ready: $reason pid=$(x_pid)"
             return 0
         fi
@@ -428,36 +457,47 @@ stop() {
         for _ in 1 2 3 4 5 6 7 8 9 10; do alive || break; sleep 0.2; done
         kill -KILL -"$g" 2>/dev/null || true
     fi
-    pkill -f '[x]fce4-session|[x]fwm4|[x]fce4-panel|[x]fdesktop|[x]fsettingsd|[x]fce4-notifyd|[l]xqt-session|[l]xqt-panel|[m]ate-session|[m]arco|[m]ate-panel|[c]innamon-session|[c]innamon|[s]tartplasma-x11|[k]win_x11|[p]lasmashell|[g]nome-session|[g]nome-shell|[o]penbox|[i]3|[a]wesome|[b]spwm|[d]wm|[f]luxbox|[i]cewm|[w]maker|[t]hunar|[n]emo|[c]aja' 2>/dev/null || true
+    pkill -f '[x]fce4-session|[x]fwm4|[x]fce4-panel|[x]fdesktop|[x]fsettingsd|[x]fce4-notifyd|[l]xqt-session|[l]xqt-panel|[m]ate-session|[m]arco|[m]ate-panel|[c]innamon-session|[c]innamon|[s]tartplasma-x11|[k]win_x11|[p]lasmashell|[g]nome-session|[g]nome-shell|[o]penbox|[i]3|[a]wesome|[b]spwm|[d]wm|[f]luxbox|[i]cewm|[w]maker' 2>/dev/null || true
     rm -f "$PIDFILE" "$PGIDFILE" 2>/dev/null || true
     stop_x "$reason"
 }
 
 verify_session() {
-    local reason="${1:-start}" settle missing process
-    settle="${NATIVEDESK_SESSION_SETTLE_SECONDS:-30}"
-    log_reason "session settle: ${settle}s reason=$reason"
-    sleep "$settle"
+    local reason="${1:-start}" settle deadline missing process renderer
+    settle="${NATIVEDESK_SESSION_SETTLE_SECONDS:-8}"
+    log_reason "session verify: polling core components for up to ${settle}s reason=$reason"
+    deadline=$((SECONDS + 30))
     missing=""
-    while IFS= read -r process; do
-        [ -n "$process" ] || continue
-        pgrep -f "$process" >/dev/null 2>&1 || missing="$missing $process"
-    done < <(desktop_required)
+    while :; do
+        missing=""
+        while IFS= read -r process; do
+            [ -n "$process" ] || continue
+            pgrep -f "$process" >/dev/null 2>&1 || missing="$missing $process"
+        done < <(desktop_required)
+        [ -z "$missing" ] && break
+        [ "$SECONDS" -ge "$deadline" ] && break
+        sleep 0.5
+    done
     if [ -n "$missing" ]; then
         log_reason "session verification failed:$missing"
         echo "desktop session components missing:$missing" >&2
         return 1
     fi
+    while IFS= read -r process; do
+        [ -n "$process" ] || continue
+        if ! pgrep -f "$process" >/dev/null 2>&1; then
+            log_reason "optional desktop component not running: $process (continuing)"
+        fi
+    done < <(desktop_optional)
+    # glxinfo is advisory. Some drivers abort the X server when it probes GL,
+    # so a failure writes a marker and never fails the session.
     if [ "${enable_hw_acc:-n}" = y ] && command -v glxinfo >/dev/null 2>&1; then
         renderer=$(timeout 5 glxinfo -B 2>/dev/null | awk -F': ' '/OpenGL renderer string/{print $2; exit}')
-        if [ -z "$renderer" ]; then
-            log_reason "glxinfo did not report a renderer"
-            return 1
-        fi
         case "$renderer" in
-        *llvmpipe*) log_reason "hardware acceleration requested but renderer is llvmpipe"; return 1 ;;
+        *llvmpipe*) log_reason "hardware acceleration requested but renderer is llvmpipe; software fallback is available"; : >"$STATE/software-rendering.recommended" ;;
+        "") log_reason "glxinfo did not report a renderer; continuing"; : >"$STATE/software-rendering.recommended" ;;
+        *) log_reason "renderer verified: $renderer"; rm -f "$STATE/software-rendering.recommended" ;;
         esac
-        log_reason "renderer verified: $renderer"
     fi
     log_reason "session verified: $reason backend=${NATIVEDESK_GPU_BACKEND:-unknown}"
 }

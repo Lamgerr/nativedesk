@@ -69,6 +69,30 @@ class NdSessionScriptTest {
     }
 
     @Test
+    fun verifyPollsCoreComponentsAndTreatsNotifydAsOptional() {
+        assertTrue(script.contains("NATIVEDESK_SESSION_SETTLE_SECONDS:-8"))
+        assertTrue(script.contains("sleep 0.5"))
+        assertTrue(script.contains("desktop_optional"))
+        assertTrue(script.contains("[x]fce4-notifyd"))
+        assertFalse(script.contains("settle=\"\${NATIVEDESK_SESSION_SETTLE_SECONDS:-30}\" }"))
+        assertTrue(script.contains("software-rendering.recommended"))
+        assertTrue(script.contains("glxinfo did not report a renderer; continuing"))
+    }
+
+    @Test
+    fun stopDoesNotKillTheUsersFileManager() {
+        val stop = script.substringAfter("stop() {").substringBefore("\n}")
+        assertFalse(stop.contains("[t]hunar"))
+        assertFalse(stop.contains("[n]emo"))
+        assertFalse(stop.contains("[c]aja"))
+    }
+
+    @Test
+    fun localBinWinsOverThePrefix() {
+        assertTrue(script.contains("export PATH=\"\$HOME/.local/bin:\$PREFIX/bin:\$PATH\""))
+    }
+
+    @Test
     fun oldMultiInstanceLaunchersAreGone() {
         assertFalse(script.contains("\$PREFIX/bin/tx11start"))
         assertFalse(script.contains("nativedesk-session \"$@\""))

@@ -143,24 +143,19 @@ class DesktopSupervisorTest {
     }
 
     @Test
-    fun coreXfceComponentsStillStartingIsDegradedNotFailed() = runBlocking {
+    fun missingCoreComponentIsDown() = runBlocking {
         val f = fixture(windowManagerOk = false)
         val report = f.supervisor.check()
-        assertEquals(HealthStatus.DEGRADED, report.status)
+        assertEquals(HealthStatus.DOWN, report.status)
         assertTrue(report.checks.any { it.name == "core-components" && !it.ok })
-        assertEquals(null, report.failingCheck)
+        assertEquals("core-components", report.failingCheck)
     }
 
     @Test
-    fun threeFailedChecksInOneMinutePauseAutomaticRepair() = runBlocking {
+    fun repeatedChecksDoNotPauseOrHideTheHardFailure() = runBlocking {
         val f = fixture(displayOk = { false })
+        repeat(3) { assertEquals(HealthStatus.DOWN, f.supervisor.check().status) }
         assertEquals(HealthStatus.DOWN, f.supervisor.check().status)
-        assertEquals(HealthStatus.DOWN, f.supervisor.check().status)
-        assertEquals(HealthStatus.DEGRADED, f.supervisor.check().status)
-        val starts = f.runner.starts.size
-        val repair = f.supervisor.repair(HealthReport(HealthStatus.FAILED, "display"))
-        assertEquals(HealthStatus.DEGRADED, repair.status)
-        assertEquals(starts, f.runner.starts.size)
     }
 
     @Test
@@ -174,11 +169,22 @@ class DesktopSupervisorTest {
     }
 
     @Test
+    fun attachedSurfaceWithoutRecentFramesIsDownWhenVisible() = runBlocking {
+        val f = fixture()
+        f.surface.attach()
+        f.surface.onFrame(1_000L)
+        f.clock = 10_000L
+        val report = f.supervisor.check(requireSurface = true)
+        assertEquals(HealthStatus.DOWN, report.status)
+        assertEquals("surface", report.failingCheck)
+    }
+
+    @Test
     fun onlyDownTriggersAutomaticRepair() {
-        assertFalse(DesktopSupervisor.shouldAutoRepair(HealthStatus.DOWN))
+        assertTrue(DesktopSupervisor.shouldAutoRepair(HealthStatus.DOWN))
         assertFalse(DesktopSupervisor.shouldAutoRepair(HealthStatus.DEGRADED))
         assertFalse(DesktopSupervisor.shouldAutoRepair(HealthStatus.HEALTHY))
-        assertTrue(DesktopSupervisor.shouldAutoRepair(HealthStatus.FAILED))
+        assertFalse(DesktopSupervisor.shouldAutoRepair(HealthStatus.FAILED))
         assertFalse(DesktopSupervisor.shouldAutoRepair(HealthStatus.REPAIRING))
     }
 
@@ -218,14 +224,43 @@ class DesktopSupervisorTest {
     fun threeRepairsInFiveMinutesEnterSafeMode() = runBlocking {
         val f = fixture(displayOk = { false })
         repeat(3) {
-            f.supervisor.repair(HealthReport(HealthStatus.DOWN, "display"))
-            f.clock += 60_000L
+            f.supervisor.repair(HealthReport(HealthStatus.DOWN, "display"), force = true)
+            f.clock += 1_000L
         }
-        val fourth = f.supervisor.repair(HealthReport(HealthStatus.DOWN, "display"))
+        val fourth = f.supervisor.repair(HealthReport(HealthStatus.DOWN, "display"), force = true)
         assertEquals(HealthStatus.FAILED, fourth.status)
         assertEquals("crash-loop", fourth.failingCheck)
         assertTrue(f.paths.safeModeFile.isFile)
         assertEquals("software", f.paths.renderingMode.readText().trim())
+    }
+
+    @Test
+    fun repairRunsExactlyOneRungPerInvocationAndPersistsIt() = runBlocking {
+        val f = fixture(displayOk = { false })
+        val before = f.supervisor.check()
+        val first = f.supervisor.repair(before)
+        assertEquals(HealthStatus.DOWN, first.status)
+        assertEquals(1, f.supervisor.repairState().rungIndex)
+        val startsAfterFirst = f.runner.starts.size
+        // Inside the cooldown the next automatic call is a no-op.
+        f.supervisor.repair(before)
+        assertEquals(startsAfterFirst, f.runner.starts.size)
+        // A manual action bypasses the cooldown and takes the next rung.
+        f.clock += 1_000L
+        f.supervisor.repair(before, force = true)
+        assertEquals(2, f.supervisor.repairState().rungIndex)
+    }
+
+    @Test
+    fun successfulRepairClearsThePersistedLadder() = runBlocking {
+        var display = false
+        val f = fixture(displayOk = { display })
+        val before = f.supervisor.check()
+        display = true
+        val after = f.supervisor.repair(before)
+        assertEquals(HealthStatus.HEALTHY, after.status)
+        assertEquals(0, f.supervisor.repairState().rungIndex)
+        assertFalse(f.paths.repairStateFile.exists())
     }
 
     @Test

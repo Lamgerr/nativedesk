@@ -69,6 +69,35 @@ progress() {
 }
 log() { printf '[NativeDesk] %s\n' "$*"; }
 fail() { printf '[NativeDesk::ERROR] %s\n' "$*" >&2; exit 1; }
+
+sha256_file() { sha256sum "$1" 2>/dev/null | awk '{print $1}'; }
+
+# Large downloads are resumable and verified. The .part file survives a
+# dropped connection, and a completed part is never downloaded again.
+download_verified() {
+    local url="$1" dest="$2" expected="$3" part="$2.part" actual
+    mkdir -p "$(dirname "$dest")"
+    if [ -s "$dest" ] && [ "$(sha256_file "$dest")" = "$expected" ]; then
+        log "download already verified: $(basename "$dest")"
+        return 0
+    fi
+    log "download: $url"
+    if ! curl -fL --retry 3 --retry-delay 5 -C - -o "$part" "$url" >>"$NATIVEDESK_LOG" 2>&1; then
+        # 416 means the server says the .part file is already complete.
+        if [ ! -s "$part" ]; then
+            log "download failed: $url"
+            return 1
+        fi
+    fi
+    actual=$(sha256_file "$part")
+    if [ -n "$expected" ] && [ "$actual" != "$expected" ]; then
+        log "checksum mismatch for $(basename "$dest"): expected ${expected:-any}, got ${actual:-missing}"
+        rm -f "$part"
+        return 1
+    fi
+    mv -f "$part" "$dest"
+    return 0
+}
 NATIVEDESK_SETUP_VERSION="2026-12-14.1"
 log "NativeDesk setup script $NATIVEDESK_SETUP_VERSION"
 
@@ -222,6 +251,7 @@ progress "Installing minimal base system, display, audio, and keyring"
 base_packages=(
     termux-am termux-api
     kitty
+    curl minisign
     xkeyboard-config
     pulseaudio dbus gnome-keyring
     python pygobject gtk3 libsecret
@@ -534,6 +564,7 @@ EOF
 install_yapfast() {
     local rootfs="$HOME/.nativedesk/yapfast-rootfs"
     local tarball="$HOME/.nativedesk/yapfast-rootfs.tar.xz"
+    local rootfs_sha="3a841a794ae5999b33e33b329582ed0379d4f54ca62c6ce5a8eb9cff5ef8900b"
     local dest="$rootfs/usr/local/bin/yapfast"
     local icon_dir="$PREFIX/share/icons/hicolor/scalable/apps"
     mkdir -p "$PREFIX/share/applications" "$icon_dir" "$HOME/.nativedesk/logs"
@@ -544,33 +575,40 @@ install_yapfast() {
 #!/data/data/com.termux/files/usr/bin/bash
 # Yapfast launcher: the glibc app runs in a Debian proot rootfs, while X11 and
 # PulseAudio stay in Termux. Shared sockets are bind-mounted into the rootfs.
-set -e
+set -u
 ROOTFS="${YAPFAST_ROOTFS:-$HOME/.nativedesk/yapfast-rootfs}"
 BIN="$ROOTFS/usr/local/bin/yapfast"
 LOG="$HOME/.nativedesk/logs/yapfast.log"
 mkdir -p "$(dirname "$LOG")"
-if [ ! -x "$BIN" ]; then
-    echo "Yapfast is not installed yet: its binary download during NativeDesk setup did not complete." >&2
-    echo "Re-run NativeDesk setup with network access, or set YAPFAST_BINARY_URL to a direct aarch64 yapfast binary URL and re-run setup." >&2
+fail() {
+    printf 'Yapfast: %s\n' "$*" >&2
+    detail=$(tail -n 12 "$LOG" 2>/dev/null)
+    if command -v zenity >/dev/null 2>&1; then
+        zenity --error --width=560 --title="Yapfast" \
+            --text="Yapfast could not start.\n\n$detail" 2>/dev/null || true
+    fi
     exit 127
-fi
-if ! command -v proot >/dev/null 2>&1; then
-    echo "proot is missing; re-run NativeDesk setup." >&2
-    exit 127
-fi
+}
+[ -x "$BIN" ] || fail "Yapfast is not installed yet. Re-run NativeDesk setup with network access."
+command -v proot >/dev/null 2>&1 || fail "proot is missing; re-run NativeDesk setup."
 export DISPLAY=":0"
 export PULSE_SERVER="127.0.0.1:4712"
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-$PREFIX/tmp}"
 TMP="${TMPDIR:-$PREFIX/tmp}"
-BINDS=(-b /dev -b /proc -b /sys -b "$TMP:/tmp" -b "$TMP/.X11-unix:/tmp/.X11-unix")
+mkdir -p "$ROOTFS/dev/shm" "$ROOTFS/tmp/.X11-unix"
+BINDS=(-b /dev -b /proc -b /sys -b /dev/shm:/dev/shm -b "$TMP:/tmp" -b "$TMP/.X11-unix:/tmp/.X11-unix")
 [ -f "$HOME/.Xauthority" ] && BINDS+=(-b "$HOME/.Xauthority:/root/.Xauthority")
-exec proot -0 -r "$ROOTFS" --link2symlink "${BINDS[@]}" -w /root \
-    /usr/bin/env -i HOME=/root USER=root \
-    PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
-    DISPLAY="$DISPLAY" PULSE_SERVER="$PULSE_SERVER" XDG_RUNTIME_DIR=/tmp \
-    /bin/bash -c 'exec /usr/local/bin/yapfast "$@"' -- "$@" >>"$LOG" 2>&1
+{
+    printf -- '--- %s ---\n' "$(date '+%F %T')"
+    proot -0 -r "$ROOTFS" --link2symlink --kill-on-exit "${BINDS[@]}" -w /root \
+        /usr/bin/env -i HOME=/root USER=root \
+        PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+        DISPLAY="$DISPLAY" PULSE_SERVER="$PULSE_SERVER" XDG_RUNTIME_DIR=/tmp \
+        XAUTHORITY=/root/.Xauthority LIBGL_ALWAYS_SOFTWARE=1 LP_NUM_THREADS=2 \
+        /bin/bash -c 'exec /usr/local/bin/yapfast "$@"' -- "$@"
+} >>"$LOG" 2>&1 || fail "Yapfast exited with an error."
 YAPLAUNCHER
-    chmod +x "$PREFIX/bin/yapfast"
+    chmod 755 "$PREFIX/bin/yapfast"
     cat >"$PREFIX/share/applications/yapfast.desktop" <<EOF
 [Desktop Entry]
 Type=Application
@@ -598,62 +636,71 @@ EOF
     fi
     if [ ! -x "$rootfs/bin/sh" ]; then
         mkdir -p "$rootfs"
-        if [ ! -s "$tarball" ]; then
-            local rootfs_url="${YAPFAST_ROOTFS_URL:-https://github.com/termux/proot-distro/releases/download/v4.17.3/debian-bookworm-aarch64-pd-v4.17.3.tar.xz}"
-            log "Downloading Yapfast Debian rootfs..."
-            curl -fLsS -o "$tarball.tmp" "$rootfs_url" >>"$NATIVEDESK_LOG" 2>&1 || true
-            if [ -s "$tarball.tmp" ]; then
-                mv "$tarball.tmp" "$tarball"
-            else
-                rm -f "$tarball.tmp"
-            fi
+        local rootfs_url="${YAPFAST_ROOTFS_URL:-https://github.com/termux/proot-distro/releases/download/v4.17.3/debian-bookworm-aarch64-pd-v4.17.3.tar.xz}"
+        if ! download_verified "$rootfs_url" "$tarball" "${YAPFAST_ROOTFS_SHA256:-$rootfs_sha}"; then
+            log "WARNING: Yapfast Debian rootfs download did not complete; the launcher explains how to finish."
+            return 0
         fi
-        if [ -s "$tarball" ]; then
-            rm -rf "$rootfs"
-            mkdir -p "$rootfs"
-            if ! tar -xf "$tarball" -C "$rootfs" --strip-components=1 --exclude='dev/*' --exclude='proc/*' --exclude='sys/*' >>"$NATIVEDESK_LOG" 2>&1; then
-                xz -dc "$tarball" | tar -xf - -C "$rootfs" --strip-components=1 --exclude='dev/*' --exclude='proc/*' --exclude='sys/*' >>"$NATIVEDESK_LOG" 2>&1 || true
-            fi
+        rm -rf "$rootfs"
+        mkdir -p "$rootfs"
+        if ! tar -xf "$tarball" -C "$rootfs" --strip-components=1 --exclude='dev/*' --exclude='proc/*' --exclude='sys/*' >>"$NATIVEDESK_LOG" 2>&1; then
+            xz -dc "$tarball" | tar -xf - -C "$rootfs" --strip-components=1 --exclude='dev/*' --exclude='proc/*' --exclude='sys/*' >>"$NATIVEDESK_LOG" 2>&1 || true
         fi
+        rm -f "$tarball"
     fi
     if [ ! -x "$rootfs/bin/sh" ]; then
         log "WARNING: Yapfast Debian rootfs is missing /bin/sh; the launcher explains how to finish."
         return 0
     fi
     log "Yapfast rootfs ready: $rootfs/bin/sh"
-    mkdir -p "$(dirname "$dest")"
-    local proot_binds=(-b /dev -b /proc -b /sys)
-    [ -f "$PREFIX/etc/resolv.conf" ] && proot_binds+=(-b "$PREFIX/etc/resolv.conf:/etc/resolv.conf")
+    mkdir -p "$(dirname "$dest")" "$rootfs/etc"
+    # Termux has no $PREFIX/etc/resolv.conf. Without this file DNS inside the
+    # proot fails silently and every runtime apt transaction looks successful
+    # while installing nothing.
+    printf 'nameserver 1.1.1.1\nnameserver 8.8.8.8\n' >"$rootfs/etc/resolv.conf"
+    local proot_binds=(-b /dev -b /proc -b /sys -b /dev/shm:/dev/shm)
     if proot -0 -r "$rootfs" --link2symlink "${proot_binds[@]}" -w /root \
         /usr/bin/env -i HOME=/root USER=root PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
-        /bin/bash -c 'export DEBIAN_FRONTEND=noninteractive; apt-get update -qq && apt-get install -y -qq --no-install-recommends ca-certificates dbus gnome-keyring libx11-6 libxcb1 libxkbcommon0 libwayland-client0 libwayland-cursor0 libegl1 libgl1 libasound2 libpulse0 libglib2.0-0 libstdc++6 libdbus-1-3 libsndfile1' >>"$NATIVEDESK_LOG" 2>&1; then
-        : >"$runtime_ok"
+        /bin/bash -c 'export DEBIAN_FRONTEND=noninteractive; apt-get update -qq && apt-get install -y -qq --no-install-recommends ca-certificates dbus gnome-keyring libx11-6 libxcb1 libxkbcommon0 libxkbcommon-x11-0 libfontconfig1 libfreetype6 libxcb-render0 libxcb-shape0 libxcb-xfixes0 libxcb-dri3-0 libxcursor1 libxrandr2 libxi6 libxinerama1 libwayland-client0 libwayland-cursor0 libegl1 libgl1 libasound2 libpulse0 libglib2.0-0 libstdc++6 libdbus-1-3 libsndfile1' >>"$NATIVEDESK_LOG" 2>&1; then
+        if proot -0 -r "$rootfs" --link2symlink "${proot_binds[@]}" -w /root \
+            /usr/bin/env -i HOME=/root USER=root PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+            /bin/bash -c 'ldd /usr/local/bin/yapfast 2>&1 | grep -q "not found" && exit 1; exit 0' >>"$NATIVEDESK_LOG" 2>&1; then
+            : >"$runtime_ok"
+        else
+            rm -f "$runtime_ok"
+            log "WARNING: Yapfast runtime libraries are incomplete; see $NATIVEDESK_LOG."
+        fi
     else
         rm -f "$runtime_ok"
         log "WARNING: some Yapfast runtime libraries could not be installed; see $NATIVEDESK_LOG."
     fi
     local zip="$TMPDIR/yapfast-aarch64.zip"
-    rm -f "$zip"
-    if [ -n "${YAPFAST_BINARY_URL:-}" ]; then
-        curl -fLsS -o "$zip" "$YAPFAST_BINARY_URL" >>"$NATIVEDESK_LOG" 2>&1 || true
-    else
-        curl -fLsS -o "$zip" "https://github.com/Lamgerr/yapfast/releases/download/termux-aarch64/yapfast-aarch64.zip" >>"$NATIVEDESK_LOG" 2>&1 || true
-        if [ ! -s "$zip" ] && [ -n "${YAPFAST_GITHUB_TOKEN:-${GITHUB_TOKEN:-}}" ]; then
-            local token="${YAPFAST_GITHUB_TOKEN:-$GITHUB_TOKEN}"
-            curl -fLsS -H "Authorization: Bearer $token" -H "Accept: application/vnd.github+json" -o "$zip" \
-                "https://api.github.com/repos/Lamgerr/yapfast/actions/artifacts/15980536450/zip" >>"$NATIVEDESK_LOG" 2>&1 || true
-        fi
+    local zip_url="${YAPFAST_BINARY_URL:-https://github.com/Lamgerr/yapfast/releases/download/termux-aarch64/yapfast-aarch64.zip}"
+    local zip_sha="${YAPFAST_ZIP_SHA256:-51449ff66f341273237c4f738c5e441d318808ae0d196b78b97fc58fa8fe7ca3}"
+    local bin_sha="${YAPFAST_BINARY_SHA256:-6905f53d8e6965c8b7b0d66a4a48ea58712d09e559f48c47ecb191b77594722f}"
+    if [ -n "${YAPFAST_BINARY_URL:-}" ] && [ -z "${YAPFAST_ZIP_SHA256:-}" ]; then
+        zip_sha=""
     fi
-    if [ -s "$zip" ] && unzip -p "$zip" yapfast >"$dest.tmp" 2>>"$NATIVEDESK_LOG"; then
-        chmod +x "$dest.tmp"
-        mv "$dest.tmp" "$dest"
+    if ! download_verified "$zip_url" "$zip" "$zip_sha"; then
+        log "WARNING: Yapfast binary download did not complete. The launcher and menu entry are installed."
+        return 0
+    fi
+    if unzip -p "$zip" yapfast >"$dest.tmp" 2>>"$NATIVEDESK_LOG"; then
+        if [ -n "$bin_sha" ] && [ "$(sha256_file "$dest.tmp")" != "$bin_sha" ]; then
+            rm -f "$dest.tmp"
+            log "WARNING: Yapfast binary checksum did not match."
+            return 0
+        fi
+        chmod 755 "$dest.tmp"
+        mv -f "$dest.tmp" "$dest"
         log "Yapfast installed."
     else
         rm -f "$dest.tmp"
-        log "WARNING: Yapfast binary download did not complete. The launcher and menu entry are installed; set YAPFAST_BINARY_URL and re-run setup to finish."
+        log "WARNING: Yapfast archive did not contain the expected binary."
     fi
     rm -f "$zip"
 }
+
 XFCE_CONFIG="$HOME/.config/xfce4"
 mkdir -p "$XFCE_CONFIG"
 HELPERS="$XFCE_CONFIG/helpers.rc"
@@ -668,11 +715,76 @@ else
     printf 'TerminalEmulator=kitty\n' >"$HELPERS"
 fi
 
+# PickleHik3/tlstore tools are standalone and live in ~/.local/bin, which is
+# first in PATH. tlstore itself is signature-verified before anything runs.
+install_tlstore() {
+    local base="${TLSTORE_RAW_BASE:-https://raw.githubusercontent.com/PickleHik3/tlstore/main}"
+    local asset_base="$base/dist"
+    local store="$PREFIX/libexec/termux-launcher/tlstore"
+    local tmp
+    command -v curl >/dev/null 2>&1 || { log "WARNING: curl is missing; tlstore skipped."; return 0; }
+    command -v minisign >/dev/null 2>&1 || { log "WARNING: minisign is missing; tlstore skipped."; return 0; }
+    tmp=$(mktemp -d) || { log "WARNING: tlstore temporary directory failed."; return 0; }
+    mkdir -p "$HOME/.local/bin" "$store" "$PREFIX/share/applications"
+    if ! curl -fsSL -o "$tmp/trusted.pub" "$asset_base/trusted.pub" 2>>"$NATIVEDESK_LOG" ||
+        ! curl -fsSL -o "$tmp/tlstore" "$asset_base/tlstore" 2>>"$NATIVEDESK_LOG" ||
+        ! curl -fsSL -o "$tmp/tlstore.minisig" "$asset_base/tlstore.minisig" 2>>"$NATIVEDESK_LOG" ||
+        ! curl -fsSL -o "$tmp/catalog.tsv" "$asset_base/catalog.tsv" 2>>"$NATIVEDESK_LOG" ||
+        ! curl -fsSL -o "$tmp/catalog.tsv.minisig" "$asset_base/catalog.tsv.minisig" 2>>"$NATIVEDESK_LOG"; then
+        rm -rf "$tmp"
+        log "WARNING: tlstore download did not complete; continuing without its tools."
+        return 0
+    fi
+    if ! minisign -Q -V -p "$tmp/trusted.pub" -x "$tmp/tlstore.minisig" -m "$tmp/tlstore" >/dev/null 2>&1 ||
+        ! minisign -Q -V -p "$tmp/trusted.pub" -x "$tmp/catalog.tsv.minisig" -m "$tmp/catalog.tsv" >/dev/null 2>&1; then
+        rm -rf "$tmp"
+        log "WARNING: tlstore signature verification failed; not installing it."
+        return 0
+    fi
+    cp "$tmp/tlstore" "$PREFIX/bin/tlstore.tmp"
+    chmod 755 "$PREFIX/bin/tlstore.tmp"
+    mv -f "$PREFIX/bin/tlstore.tmp" "$PREFIX/bin/tlstore"
+    for alias in tl tls; do
+        [ -e "$PREFIX/bin/$alias" ] || ln -s tlstore "$PREFIX/bin/$alias"
+    done
+    cp "$tmp/catalog.tsv" "$store/catalog.tsv"
+    cp "$tmp/trusted.pub" "$store/trusted.pub"
+    printf '%s\n' "$base" >"$store/.standalone"
+    rm -f "$store/.installed"
+    rm -rf "$tmp"
+    log "tlstore installed."
+    if ! TLSTORE_ASSUME_YES=1 TLSTORE_PREFIX="$PREFIX" "$PREFIX/bin/tlstore" install kitten sigye >>"$NATIVEDESK_LOG" 2>&1; then
+        log "WARNING: tlstore could not install kitten/sigye; the store is available to retry."
+    fi
+    pkg_install imagemagick chafa libandroid-glob zlib || log "WARNING: fastfetch image libraries could not be installed."
+    local fastfetch_sha="d41b24b40a3bab62ec4cb3e8bd662d20facfa3d6dbb41dd7937523874b407801"
+    local fastfetch_url="https://github.com/PickleHik3/tlstore/releases/download/bins-2026.11.28/fastfetch-aarch64"
+    if download_verified "$fastfetch_url" "$HOME/.local/bin/fastfetch" "$fastfetch_sha"; then
+        chmod 755 "$HOME/.local/bin/fastfetch"
+        cat >"$PREFIX/share/applications/fastfetch.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=Fastfetch
+Comment=System information with an animated logo
+Exec=$PREFIX/bin/kitty $HOME/.local/bin/fastfetch
+Icon=utilities-system-monitor
+Terminal=true
+Categories=System;Utility;
+EOF
+    else
+        log "WARNING: fastfetch download did not complete."
+    fi
+    if [ -x "$HOME/.local/bin/kitten" ] || [ -x "$PREFIX/bin/kitten" ]; then
+        log "tlstore tools available: kitten, sigye, fastfetch."
+    fi
+}
+
 # --------------------------------------------------------------------------
 progress "Configuring theme + ${de_name} + rendering + session"
 log "Installing mandatory Zed and Yapfast menu entries."
 install_zed_menu_entry
 install_yapfast
+install_tlstore
 # Startup files must never download, install or block. Plugin clones happen
 # here, during setup, and the rc files only source files that already exist.
 # Startup hooks and the login shell are installed by setup finalize, after the
@@ -718,14 +830,6 @@ if [ -f "$NATIVEDESK_ASSET_DIR/nativedesk-apply-theme" ]; then
     chmod 755 "$PREFIX/bin/nativedesk-apply-theme"
 fi
 
-for launcher in tx11start tx11stop; do
-    src="$NATIVEDESK_ASSET_DIR/$launcher"
-    if [ -f "$src" ]; then
-        cp "$src" "$PREFIX/bin/$launcher"
-        chmod 755 "$PREFIX/bin/$launcher"
-    fi
-done
-
 # First-boot welcome window. It is installed but only launched once by the session.
 WELCOME_SCRIPT="$HOME/.local/bin/nativedesk-welcome"
 cat >"$WELCOME_SCRIPT" <<'EOF'
@@ -767,7 +871,6 @@ command -v nativedesk-secret >/dev/null 2>&1 || fail "nativedesk-secret CLI miss
 command -v "${de_startup:-xfce4-session}" >/dev/null 2>&1 || fail "Selected desktop startup ${de_startup:-xfce4-session} missing after installation."
 command -v nd-session >/dev/null 2>&1 || fail "Desktop session launcher missing after installation."
 command -v nativedesk-apply-theme >/dev/null 2>&1 || fail "Theme applier missing after installation."
-command -v tx11start >/dev/null 2>&1 || fail "tx11start compatibility launcher missing after installation."
 command -v dbus-launch >/dev/null 2>&1 || fail "dbus-launch is missing after installing dbus."
 verify_de_commands() {
     case "$de_name" in

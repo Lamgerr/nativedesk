@@ -23,12 +23,12 @@ class DesktopContractTest {
     }
 
     @Test
-    fun onlyFailedRepairsAutomatically() {
+    fun onlyDownRepairsAutomatically() {
         val text = source(
             "src/main/java/com/termux/app/desktop/DesktopSupervisor.kt",
             "app/src/main/java/com/termux/app/desktop/DesktopSupervisor.kt",
         )
-        assertTrue(text.contains("fun shouldAutoRepair(status: HealthStatus): Boolean = status == HealthStatus.FAILED"))
+        assertTrue(text.contains("fun shouldAutoRepair(status: HealthStatus): Boolean = status == HealthStatus.DOWN"))
     }
 
     @Test
@@ -214,19 +214,6 @@ class DesktopContractTest {
     }
 
     @Test
-    fun tx11startStartsAudioSessionAndDisplayWithoutASecondTask() {
-        val launcher = source(
-            "src/main/assets/nativedesk/tx11start",
-            "app/src/main/assets/nativedesk/tx11start",
-        )
-        assertTrue(launcher.contains("nd-session start"))
-        assertTrue(launcher.contains("NATIVEDESK_FORCE_SOFTWARE"))
-        assertTrue(launcher.contains("NATIVEDESK_LEGACY"))
-        assertTrue(launcher.contains("am start --user 0 -n com.termux/com.termux.x11.MainActivity"))
-        assertFalse(launcher.contains("termux-x11 :0"))
-    }
-
-    @Test
     fun fallbackPageUsesTheSetupVisualLanguage() {
         val layout = source(
             "../lorie/src/main/res/layout/main_activity.xml",
@@ -279,8 +266,8 @@ class DesktopContractTest {
         assertTrue(text.contains("val coreComponents = listOf(\"xfce4-session\", \"xfwm4\", \"xfce4-panel\")"))
         assertTrue(text.contains("val optionalComponents = listOf(\"xfdesktop\", \"polkit-gnome-authentication-agent-1\", \"thunar\")"))
         assertTrue(text.contains("HealthStatus.FAILED"))
-        assertTrue(text.contains("healthFailureTimes.size >= 3"))
-        assertTrue(text.contains("Automatic repair is paused."))
+        assertTrue(text.contains("repairTimes.size >= 3"))
+        assertTrue(text.contains("Safe mode: automatic repair paused."))
     }
 
     @Test
@@ -393,7 +380,7 @@ class DesktopContractTest {
             "../lorie/src/main/res/xml/preferences.xml",
             "lorie/src/main/res/xml/preferences.xml",
         )
-        assertTrue(prefs.contains("app:key=\"cursorOverlay\" app:defaultValue=\"false\""))
+        assertTrue(prefs.contains("app:key=\"cursorOverlay\" app:defaultValue=\"true\""))
 
         val input = source(
             "../lorie/src/main/java/com/termux/x11/input/TouchInputHandler.java",

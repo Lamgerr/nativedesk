@@ -102,6 +102,17 @@ class DesktopSessionTest {
     }
 
     @Test
+    fun postFrameRunsAgainAfterARestart() = runBlocking {
+        val f = fixture()
+        f.session.ensureRunning()
+        f.session.onFrame()
+        f.session.stop("test")
+        f.session.ensureRunning()
+        f.session.onFrame()
+        assertEquals(2, f.runner.calls.count { it.command.getOrNull(1) == "post-frame" })
+    }
+
+    @Test
     fun missingSocketAndPidAreReportedWithoutStarting() {
         val f = fixture()
         assertEquals("The X server is not running.", f.session.check())

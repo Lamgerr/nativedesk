@@ -152,6 +152,7 @@ import com.termux.app.desktop.DesktopPhase
 import com.termux.app.desktop.Diagnostics
 import com.termux.app.desktop.ProcessCommandRunner
 import com.termux.app.desktop.InstallGate
+import com.termux.app.desktop.InstallState
 import com.termux.app.desktop.InstallStatus
 import com.termux.app.desktop.SetupRequest
 import com.termux.app.desktop.SetupRequestStore
@@ -321,6 +322,15 @@ class NativeDeskSetupActivity : ComponentActivity() {
                         screen = "home"
                     })
                     "preparing" -> NativeDeskPreparingScreen(health.message)
+                    "setupFailed" -> NativeDeskSetupFailedScreen(
+                        onResume = {
+                            resumeInstall = true
+                            screen = "setup"
+                            NativeDeskSetupService.start(applicationContext)
+                        },
+                        onStartOver = ::startSetupOver,
+                        onOpenTerminal = ::openNativeTerminal,
+                    )
                     "diagnostics" -> NativeDeskDiagnosticsScreen(
                         diagnostics = diagnostics,
                         health = health,
@@ -347,6 +357,11 @@ class NativeDeskSetupActivity : ComponentActivity() {
                             }
                         },
                         onCopyLog = ::copyLog,
+                        safeMode = paths.safeModeFile.isFile,
+                        onExitSafeMode = {
+                            DesktopSessionService.exitSafeMode(applicationContext)
+                            openDesktop()
+                        },
                     )
                     else -> NativeDeskLoadingScreen()
                 }
@@ -436,19 +451,46 @@ class NativeDeskSetupActivity : ComponentActivity() {
             val state = withContext(Dispatchers.IO) { stateStore.load() }
             val gate = InstallGate.isOpen(state, paths.installComplete)
             val finalizeDone = withContext(Dispatchers.IO) { paths.finalizeDone.isFile }
+            val hasRequest = withContext(Dispatchers.IO) { paths.setupRequestFile.isFile }
             val startOnApp = getSharedPreferences("nativedesk-preflight", Context.MODE_PRIVATE)
                 .getBoolean("startOnApp", false)
             withContext(Dispatchers.Main) {
                 when {
                     !gate || !finalizeDone -> {
-                        resumeInstall = state.status == InstallStatus.RUNNING || state.isComplete
-                        screen = "setup"
-                        NativeDeskSetupService.start(applicationContext)
+                        if (state.status == InstallStatus.FAILED) {
+                            // A failed install is a dead end if every launch
+                            // restarts the service and the questionnaire. Let
+                            // the user resume from the failed step, start over,
+                            // or open a recovery terminal.
+                            resumeInstall = false
+                            screen = "setupFailed"
+                        } else {
+                            resumeInstall = state.status == InstallStatus.RUNNING || state.isComplete
+                            screen = "setup"
+                            // Starting setup before the questionnaire has written
+                            // a request made SetupEngine report NO_REQUEST and
+                            // marked a fresh install FAILED. Only resume when
+                            // there is something to resume or finalize.
+                            if (state.isComplete || hasRequest) NativeDeskSetupService.start(applicationContext)
+                        }
                     }
                     startOnApp || paths.desktopRequested.isFile -> openDesktop()
                     else -> screen = "home"
                 }
             }
+        }
+    }
+
+    private fun startSetupOver() {
+        lifecycleScope.launch {
+            withContext(Dispatchers.IO) {
+                stateStore.save(InstallState())
+                runCatching { paths.setupRequestFile.delete() }
+                runCatching { paths.installComplete.delete() }
+                runCatching { paths.finalizeDone.delete() }
+            }
+            resumeInstall = false
+            screen = "setup"
         }
     }
 
@@ -461,7 +503,11 @@ class NativeDeskSetupActivity : ComponentActivity() {
         }
         if (desktopOpening) return
         desktopOpening = true
-        screen = "preparing"
+        // The boot logo belongs to a cold start, not every launcher tap.
+        if (!bootLogoShown) {
+            bootLogoShown = true
+            screen = "preparing"
+        }
         BatteryGuidance.requestOnce(applicationContext)
         openDesktopJob = lifecycleScope.launch {
             val storage = withContext(Dispatchers.IO) { checkStorage(paths.usableSpace()) }
@@ -591,6 +637,7 @@ class NativeDeskSetupActivity : ComponentActivity() {
 
     companion object {
         const val ACTION_OPEN_DESKTOP = "com.termux.app.OPEN_DESKTOP"
+        @Volatile private var bootLogoShown = false
     }
 }
 
@@ -1013,6 +1060,25 @@ private fun themeFolder(de: String): String = if (de == "xfce" || de == "mate") 
     }
 }
 
+private fun plainCheck(check: String): String = when (check) {
+    "prefix" -> "Some desktop files are missing"
+    "storage" -> "Storage is full"
+    "setup" -> "Setup is not complete"
+    "packages" -> "Some packages need repair"
+    "display" -> "The display server is not responding"
+    "session" -> "The desktop session is not running"
+    "dbus" -> "The desktop message bus is not running"
+    "core-components", "window-manager" -> "The window manager or panel stopped"
+    "panel" -> "The desktop panel stopped"
+    "file-manager" -> "The file manager stopped"
+    "audio" -> "Audio is not responding"
+    "keyring" -> "The keyring is locked"
+    "rendering" -> "Rendering stopped; software mode can help"
+    "surface" -> "The display has not drawn a frame yet"
+    "crash-loop" -> "The desktop restarted too often"
+    else -> "The desktop needs attention"
+}
+
 @Composable private fun NativeDeskHomeScreen(
     message: String,
     health: DesktopHealthState,
@@ -1025,6 +1091,8 @@ private fun themeFolder(de: String): String = if (de == "xfce" || de == "mate") 
     onOpenSettings: () -> Unit,
     onFixDesktop: () -> Unit,
     onCopyLog: () -> Unit,
+    safeMode: Boolean,
+    onExitSafeMode: () -> Unit,
 ) {
     val tokens = if (isSystemInDarkTheme()) DarkTokens else LightTokens
     val dot = when (health.status) {
@@ -1061,7 +1129,7 @@ private fun themeFolder(de: String): String = if (de == "xfce" || de == "mate") 
         if (showHealthDetails || health.status == DesktopPhase.FAILED) {
             Spacer(Modifier.height(8.dp))
             Text(
-                health.failingCheckTitle ?: when (health.status) {
+                health.failingCheckTitle?.let(::plainCheck) ?: when (health.status) {
                     DesktopPhase.RUNNING -> "Desktop is healthy"
                     DesktopPhase.DEGRADED -> "Desktop is running"
                     else -> "Desktop needs attention"
@@ -1071,12 +1139,16 @@ private fun themeFolder(de: String): String = if (de == "xfce" || de == "mate") 
                 textAlign = TextAlign.Center,
             )
         }
-        if (health.status == DesktopPhase.FAILED) {
+        if (health.failingCheckTitle != null || health.status == DesktopPhase.FAILED) {
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Button(onFixDesktop, Modifier.height(48.dp), shape = RoundedCornerShape(24.dp), colors = ButtonDefaults.buttonColors(tokens.card, tokens.text)) { Text("Fix desktop") }
                 Button(onCopyLog, Modifier.height(48.dp), shape = RoundedCornerShape(24.dp), colors = ButtonDefaults.buttonColors(tokens.card, tokens.text)) { Text("Copy log") }
             }
+        }
+        if (safeMode) {
+            Spacer(Modifier.height(8.dp))
+            Button(onExitSafeMode, Modifier.height(48.dp), shape = RoundedCornerShape(24.dp), colors = ButtonDefaults.buttonColors(tokens.card, tokens.text)) { Text("Exit safe mode") }
         }
         Spacer(Modifier.height(24.dp))
         Column(Modifier.widthIn(max = 416.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1131,17 +1203,52 @@ private fun formatDiagnostics(diagnostics: Diagnostics, health: DesktopHealthSta
     appendLine("inputToCursorP95Ms=${"%.2f".format(diagnostics.inputToCursorP95Ms)}")
     appendLine("latencySamples=${diagnostics.latencySamples}")
     appendLine("cursorPath=${diagnostics.cursorPath}")
+    appendLine("failingCheckDetail=${diagnostics.failingCheck ?: "none"}")
+    appendLine("lastRepairRung=${diagnostics.repairRung}")
+    appendLine("safeMode=${diagnostics.safeMode}")
+    if (diagnostics.sessionLogTail.isNotBlank()) appendLine("session.log.tail:\n${diagnostics.sessionLogTail}")
     diagnostics.timings.forEach { (key, value) -> appendLine("timing.$key=${value}ms") }
 }
 
+@Composable private fun NativeDeskSetupFailedScreen(
+    onResume: () -> Unit,
+    onStartOver: () -> Unit,
+    onOpenTerminal: () -> Unit,
+) {
+    val tokens = if (isSystemInDarkTheme()) DarkTokens else LightTokens
+    Column(
+        Modifier.fillMaxSize().background(tokens.bg).padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        NativeDeskLogo(88.dp)
+        Spacer(Modifier.height(24.dp))
+        Text("Setup needs another try", style = TextStyle(fontFamily = Poppins, fontSize = 28.sp, fontWeight = FontWeight.Medium), color = tokens.text)
+        Spacer(Modifier.height(10.dp))
+        Text(
+            "Your files are safe. Resume from the failed step, start over, or open a terminal to inspect the setup log.",
+            style = TextStyle(fontFamily = Poppins, fontSize = 15.sp, lineHeight = 22.sp),
+            color = tokens.t2,
+            textAlign = TextAlign.Center,
+        )
+        Spacer(Modifier.height(28.dp))
+        Button(onResume, Modifier.fillMaxWidth().height(60.dp), shape = RoundedCornerShape(30.dp), colors = ButtonDefaults.buttonColors(tokens.pri, tokens.onPri)) { Text("Resume setup") }
+        Spacer(Modifier.height(10.dp))
+        Button(onStartOver, Modifier.fillMaxWidth().height(56.dp), shape = RoundedCornerShape(28.dp), colors = ButtonDefaults.buttonColors(tokens.card, tokens.text)) { Text("Start over") }
+        Spacer(Modifier.height(10.dp))
+        Button(onOpenTerminal, Modifier.fillMaxWidth().height(56.dp), shape = RoundedCornerShape(28.dp), colors = ButtonDefaults.buttonColors(tokens.card, tokens.text)) { Text("Open terminal") }
+    }
+}
+
 @Composable private fun NativeDeskPreparingScreen(message: String) {
-    Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
+    val tokens = if (isSystemInDarkTheme()) DarkTokens else LightTokens
+    Box(Modifier.fillMaxSize().background(tokens.bg), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             NativeDeskLogo(88.dp)
             Spacer(Modifier.height(24.dp))
-            Text("Getting your desktop ready…", style = TextStyle(fontFamily = Poppins, fontSize = 17.sp, fontWeight = FontWeight.Medium), color = Color.White)
+            Text("Getting your desktop ready…", style = TextStyle(fontFamily = Poppins, fontSize = 17.sp, fontWeight = FontWeight.Medium), color = tokens.text)
             Spacer(Modifier.height(8.dp))
-            Text(message, Modifier.widthIn(max = 360.dp), style = TextStyle(fontFamily = Poppins, fontSize = 14.sp, lineHeight = 20.sp), color = Color(0xFFB8C4D6), textAlign = TextAlign.Center)
+            Text(message, Modifier.widthIn(max = 360.dp), style = TextStyle(fontFamily = Poppins, fontSize = 14.sp, lineHeight = 20.sp), color = tokens.t2, textAlign = TextAlign.Center)
         }
     }
 }

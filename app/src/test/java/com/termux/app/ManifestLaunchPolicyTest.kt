@@ -26,6 +26,18 @@ class ManifestLaunchPolicyTest {
     }
 
     @Test
+    fun everyDeclaredLaunchModeIsSingleTask() {
+        val manifests = source("app/src/main/AndroidManifest.xml") +
+            source("lorie/src/main/AndroidManifest.xml")
+        val modes = Regex("android:launchMode=\"([^\"]+)\"")
+            .findAll(manifests)
+            .map { it.groupValues[1] }
+            .toList()
+        assertTrue("no launchMode was found", modes.isNotEmpty())
+        assertTrue("launchMode must be singleTask: $modes", modes.all { it == "singleTask" })
+    }
+
+    @Test
     fun noSecondDesktopTaskOrProcessIsDeclared() {
         val manifests = source("app/src/main/AndroidManifest.xml") +
             source("lorie/src/main/AndroidManifest.xml")

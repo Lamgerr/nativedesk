@@ -19,7 +19,7 @@ class DesktopStateMachine {
         timings: Map<String, Long> = emptyMap(),
         software: Boolean = false,
         thermal: Int = 0,
-        frameRate: Int = 0,
+        frameRate: Int = -1,
     ): DesktopState = mutex.withLock {
         val next = DesktopState(
             status = to,
@@ -28,7 +28,7 @@ class DesktopStateMachine {
             timings = timings,
             softwareRendering = software,
             thermalStatus = thermal,
-            frameRate = frameRate,
+            frameRate = if (frameRate >= 0) frameRate else _state.value.frameRate,
             needsUserAction = to == DesktopPhase.FAILED,
         )
         _state.value = next

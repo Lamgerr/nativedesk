@@ -35,6 +35,7 @@ class DesktopSession(
     suspend fun stop(reason: String = "user stop"): DesktopState = mutex.withLock {
         machine.transition(DesktopPhase.STOPPING, "Stopping desktop…")
         run("stop", 12_000, reason)
+        firstFrame.set(false)
         machine.transition(DesktopPhase.STOPPED, "Desktop is stopped.")
     }
 
@@ -113,9 +114,10 @@ class DesktopSession(
                 thermal,
             )
         }
+        firstFrame.set(false)
         machine.transition(DesktopPhase.STARTING, "Starting desktop…", software = isSoftware())
         val started = clock()
-        val result = run("start", 75_000, reason)
+        val result = run("start", 120_000, reason)
         if (!result.succeeded) {
             return machine.transition(DesktopPhase.FAILED, cleanError(result), "session", mapOf("start" to clock() - started), isSoftware(), thermal)
         }

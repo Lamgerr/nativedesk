@@ -37,6 +37,20 @@ class LaunchConfigTest {
     }
 
     @Test
+    fun bootAndPackageUpdateReceiversNeverOpenAnActivity() {
+        val bootFiles = listOf(
+            File(root, "src/main/java/com/termux/app/NativeDeskBoot.kt"),
+            File(root, "src/main/java/com/termux/app/event/SystemEventReceiver.java"),
+        ).filter { it.isFile }
+        assertTrue("boot routing sources are missing", bootFiles.size == 2)
+        bootFiles.forEach { file ->
+            val text = file.readText()
+            assertFalse("${file.name} opens an activity at boot", text.contains("startActivity"))
+            assertFalse("${file.name} opens an activity at boot", text.contains("startActivityForResult"))
+        }
+    }
+
+    @Test
     fun launcherActivityUsesThePackageAffinity() {
         val launcher = manifest.substringAfter("android:name=\".app.NativeDeskSetupActivity\"")
             .substringBefore("</activity>")

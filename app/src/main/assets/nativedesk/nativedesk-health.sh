@@ -8,6 +8,7 @@ export TMPDIR="${TMPDIR:-$PREFIX/tmp}"
 export PATH="$PREFIX/bin:$PATH"
 # shellcheck source=/dev/null
 [ -f "$HOME/.nativedesk/app.env" ] && . "$HOME/.nativedesk/app.env"
+# shellcheck source=/dev/null
 [ -f "$HOME/.nativedesk/nativedesk-minimal.conf" ] && . "$HOME/.nativedesk/nativedesk-minimal.conf"
 
 STATE="$HOME/.nativedesk"
@@ -17,7 +18,7 @@ X_PID="$TMPDIR/nativedesk-x11.pid"
 SESSION_PID="$TMPDIR/nativedesk-session.pid"
 DOWN=2
 DEGRADED=1
-STATUS=$DOWN
+STATUS=0
 FAILING=""
 CHECKS=""
 FIRST=1

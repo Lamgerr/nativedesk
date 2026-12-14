@@ -42,6 +42,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.io.File
 
 /** The one owner of the desktop process group. */
@@ -54,6 +56,8 @@ class DesktopSessionService : Service() {
     private lateinit var supervisor: DesktopSupervisor
     private lateinit var stateStore: StateStore
     private lateinit var provisioning: Job
+    private val operationMutex = Mutex()
+    private var ensureJob: Job? = null
     @Volatile private var visible = false
     @Volatile private var displayVisible = false
     @Volatile private var lowStorageWarned = false
@@ -141,6 +145,7 @@ class DesktopSessionService : Service() {
                 if (session.shouldPostFrame()) scope.launch { session.onFrame() }
             }
             ACTION_FIX -> repairNow()
+            ACTION_EXIT_SAFE_MODE -> exitSafeMode()
             ACTION_DIAGNOSTICS -> publishDiagnostics()
             ACTION_STOP -> scope.launch {
                 paths.desktopRequested.delete()
@@ -155,38 +160,13 @@ class DesktopSessionService : Service() {
     }
 
     private fun ensure(allowStart: Boolean) {
-        scope.launch {
+        // Surface-attach and launcher ensure storms are coalesced. A second
+        // request while a start is in flight is redundant and used to multiply
+        // CPU work (and health checks) many times per second.
+        if (ensureJob?.isActive == true) return
+        ensureJob = scope.launch {
             try {
-                provisioning.join()
-                val canStart = allowStart && gateOpen()
-                if (allowStart && !canStart) {
-                    val state = machine.transition(DesktopPhase.STOPPED, "Setup in progress. The desktop opens when setup finishes.")
-                    publishDiagnostics(state)
-                    return@launch
-                }
-                if (canStart) paths.desktopRequested.writeText("1\n")
-                var state = session.ensureRunning(canStart)
-                if (canStart && state.status == DesktopPhase.RUNNING) {
-                    // DEGRADED means optional components are still coming up.
-                    // DOWN waits for the user. Only FAILED triggers a repair.
-                    var report = supervisor.check(requireSurface = false)
-                    if (DesktopSupervisor.shouldAutoRepair(report.status)) {
-                        report = supervisor.repair(report)
-                        if (report.status == HealthStatus.HEALTHY || report.status == HealthStatus.DEGRADED)
-                            state = session.ensureRunning(allowStart = true)
-                    }
-                    publishHealth(report)
-                } else if (canStart && state.status == DesktopPhase.FAILED) {
-                    // The session or display process is actually gone. One
-                    // repair attempt is allowed, under the supervisor lock.
-                    val report = supervisor.repair()
-                    publishHealth(report)
-                    if (report.status == HealthStatus.HEALTHY || report.status == HealthStatus.DEGRADED)
-                        state = session.ensureRunning(allowStart = true)
-                }
-                warnIfStorageLow()
-                publishDiagnostics(state)
-                scheduleHealth(if (visible) 30_000L else 15 * 60_000L)
+                operationMutex.withLock { ensureLocked(allowStart) }
             } catch (throwable: Throwable) {
                 if (throwable is CancellationException) throw throwable
                 failSafely("The desktop service could not finish opening the desktop.", throwable)
@@ -194,20 +174,57 @@ class DesktopSessionService : Service() {
         }
     }
 
+    private suspend fun ensureLocked(allowStart: Boolean) {
+        provisioning.join()
+        val canStart = allowStart && gateOpen()
+        if (allowStart && !canStart) {
+            val state = machine.transition(DesktopPhase.STOPPED, "Setup in progress. The desktop opens when setup finishes.")
+            publishDiagnostics(state)
+            return
+        }
+        if (canStart) paths.desktopRequested.writeText("1\n")
+        var state = session.ensureRunning(canStart)
+        if (state.status == DesktopPhase.RUNNING) {
+            var report = supervisor.check(requireSurface = false)
+            if (DesktopSupervisor.shouldAutoRepair(report.status)) {
+                report = supervisor.repair(report)
+                if (report.status == HealthStatus.HEALTHY || report.status == HealthStatus.DEGRADED)
+                    state = session.ensureRunning(allowStart = true)
+            }
+            publishHealth(report)
+        } else if (canStart && state.status == DesktopPhase.FAILED) {
+            // A start failure is a hard failure until the supervisor proves the
+            // desktop is actually DOWN. FAILED means the repair ladder is spent.
+            val report = supervisor.check(requireSurface = false)
+            val repaired = if (DesktopSupervisor.shouldAutoRepair(report.status)) supervisor.repair(report) else report
+            publishHealth(repaired)
+            if (repaired.status == HealthStatus.HEALTHY || repaired.status == HealthStatus.DEGRADED)
+                state = session.ensureRunning(allowStart = true)
+        }
+        warnIfStorageLow()
+        publishDiagnostics(state)
+        scheduleHealth(if (visible) 30_000L else 15 * 60_000L)
+    }
+
     private fun repairNow() {
         scope.launch {
             try {
-                provisioning.join()
-                if (!gateOpen()) {
-                    machine.transition(DesktopPhase.STOPPED, "Setup in progress. Repair is available when setup finishes.")
+                operationMutex.withLock {
+                    provisioning.join()
+                    if (!gateOpen()) {
+                        machine.transition(DesktopPhase.STOPPED, "Setup in progress. Repair is available when setup finishes.")
+                        publishDiagnostics()
+                        return@withLock
+                    }
+                    // A manual action must work even during the automatic
+                    // cooldown; the supervisor still takes the repair lock and
+                    // enforces the crash-loop breaker.
+                    val report = supervisor.repair(force = true)
+                    publishHealth(report)
+                    if (report.status == HealthStatus.HEALTHY || report.status == HealthStatus.DEGRADED)
+                        session.ensureRunning(allowStart = true)
                     publishDiagnostics()
-                    return@launch
                 }
-                val report = supervisor.repair()
-                publishHealth(report)
-                if (report.status == HealthStatus.HEALTHY || report.status == HealthStatus.DEGRADED)
-                    session.ensureRunning(allowStart = true)
-                publishDiagnostics()
             } catch (throwable: Throwable) {
                 if (throwable is CancellationException) throw throwable
                 failSafely("The desktop could not be repaired.", throwable)
@@ -215,22 +232,49 @@ class DesktopSessionService : Service() {
         }
     }
 
+    private fun exitSafeMode() {
+        scope.launch {
+            try {
+                operationMutex.withLock {
+                    supervisor.clearSafeMode()
+                    val report = supervisor.repair(force = true)
+                    publishHealth(report)
+                    if (report.status == HealthStatus.HEALTHY || report.status == HealthStatus.DEGRADED)
+                        session.ensureRunning(allowStart = true)
+                    publishDiagnostics()
+                }
+            } catch (throwable: Throwable) {
+                if (throwable is CancellationException) throw throwable
+                failSafely("Safe mode could not be cleared.", throwable)
+            }
+        }
+    }
+
     private fun runHealthCheck() {
         scope.launch {
             try {
-                if (!gateOpen()) {
-                    machine.transition(DesktopPhase.STOPPED, "Setup in progress. The desktop opens when setup finishes.")
+                operationMutex.withLock {
+                    if (!gateOpen()) {
+                        machine.transition(DesktopPhase.STOPPED, "Setup in progress. The desktop opens when setup finishes.")
+                        scheduleHealth(if (visible) 30_000L else 15 * 60_000L)
+                        return@withLock
+                    }
+                    if (!paths.desktopRequested.isFile && session.check() != null) {
+                        scheduleHealth(if (visible) 30_000L else 15 * 60_000L)
+                        return@withLock
+                    }
+                    var report = supervisor.check(requireSurface = displayVisible)
+                    if (DesktopSupervisor.shouldAutoRepair(report.status)) {
+                        // One supervisor call == one rung. The cooldown and the
+                        // 3-in-5-minutes breaker prevent a restart loop.
+                        report = supervisor.repair(report)
+                        if (report.status == HealthStatus.HEALTHY || report.status == HealthStatus.DEGRADED)
+                            session.ensureRunning(allowStart = true)
+                    }
+                    publishHealth(report)
+                    warnIfStorageLow()
                     scheduleHealth(if (visible) 30_000L else 15 * 60_000L)
-                    return@launch
                 }
-                if (!paths.desktopRequested.isFile && session.check() != null) {
-                    scheduleHealth(if (visible) 30_000L else 15 * 60_000L)
-                    return@launch
-                }
-                val report = supervisor.check(requireSurface = displayVisible)
-                publishHealth(report)
-                if (report.status == HealthStatus.FAILED) updateNotification(machine.current())
-                scheduleHealth(if (visible) 30_000L else 15 * 60_000L)
             } catch (throwable: Throwable) {
                 if (throwable is CancellationException) throw throwable
                 failSafely("The desktop health check failed.", throwable)
@@ -253,28 +297,40 @@ class DesktopSessionService : Service() {
         handler.postDelayed(healthCheck, delayMs)
     }
 
-    private fun publishHealth(report: HealthReport) {
+    private suspend fun publishHealth(report: HealthReport) {
         val phase = when (report.status) {
             HealthStatus.HEALTHY -> DesktopPhase.RUNNING
             HealthStatus.DEGRADED -> DesktopPhase.DEGRADED
             HealthStatus.REPAIRING -> DesktopPhase.STARTING
             HealthStatus.DOWN, HealthStatus.FAILED -> DesktopPhase.FAILED
         }
-        scope.launch {
-            machine.transition(
-                phase,
-                report.message,
-                report.failingCheck,
-                machine.current().timings,
-                machine.current().softwareRendering,
-                machine.current().thermalStatus,
-            )
-        }
+        val state = machine.transition(
+            phase,
+            report.message,
+            report.failingCheck,
+            machine.current().timings,
+            machine.current().softwareRendering,
+            machine.current().thermalStatus,
+        )
+        updateNotification(state)
     }
 
     private fun publishDiagnostics(state: DesktopState = machine.current()) {
         val pid = runCatching { paths.sessionPidFile.readText().trim().toInt() }.getOrNull()
-        DesktopRuntime.publishDiagnostics(DiagnosticsReader.read(this, state, pid))
+        val sessionLog = runCatching {
+            File(paths.logsDir, "session.log").takeIf { it.isFile }
+                ?.readLines()?.takeLast(40)?.joinToString("\n").orEmpty()
+        }.getOrDefault("")
+        DesktopRuntime.publishDiagnostics(
+            DiagnosticsReader.read(
+                this,
+                state.copy(frameRate = DesktopRuntime.frameRate.value),
+                pid,
+                repairRung = supervisor.repairState().rungIndex,
+                safeMode = paths.safeModeFile.isFile,
+                sessionLogTail = sessionLog,
+            ),
+        )
     }
 
     private fun scheduleAutoStop() {
@@ -428,6 +484,7 @@ class DesktopSessionService : Service() {
         const val ACTION_SURFACE_DETACHED = "com.termux.app.desktop.SURFACE_DETACHED"
         const val ACTION_FRAME = "com.termux.app.desktop.FRAME"
         const val ACTION_FIX = "com.termux.app.desktop.FIX"
+        const val ACTION_EXIT_SAFE_MODE = "com.termux.app.desktop.EXIT_SAFE_MODE"
         const val ACTION_DIAGNOSTICS = "com.termux.app.desktop.DIAGNOSTICS"
         const val ACTION_STOP = "com.termux.app.desktop.STOP"
         private const val EXTRA_VISIBLE = "visible"
@@ -454,6 +511,8 @@ class DesktopSessionService : Service() {
         )
 
         fun repair(context: Context) = start(context, Intent(context, DesktopSessionService::class.java).setAction(ACTION_FIX))
+
+        fun exitSafeMode(context: Context) = start(context, Intent(context, DesktopSessionService::class.java).setAction(ACTION_EXIT_SAFE_MODE))
 
         @JvmStatic
         fun surfaceAttached(context: Context) = start(context, Intent(context, DesktopSessionService::class.java).setAction(ACTION_SURFACE_ATTACHED))

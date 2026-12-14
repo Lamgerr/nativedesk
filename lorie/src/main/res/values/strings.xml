@@ -81,6 +81,8 @@ E.g. <b>META</b> for <i>META key</i>, \n
     <string name="lorie_pref_invertScrolling">Invert scrolling direction</string>
     <string name="lorie_pref_invertScrolling_summary">Invert the direction of the mouse wheel and touchpad scrolling.</string>
     <string name="lorie_pref_capturedPointerSpeedFactor">Captured pointer speed factor, %</string>
+    <string name="lorie_pref_trackpadPointerSpeed">Trackpad pointer speed</string>
+    <string name="lorie_pref_trackpadPointerSpeed_summary">macOS-like free cursor: slow drags stay precise, fast flicks cross the screen.</string>
     <string name="lorie_pref_ignoreGamepadEvents">Ignore gamepad input events</string>
     <string name="lorie_pref_ignoreGamepadEvents_summary">Prevent gamepad and joystick events from being forwarded to X server</string>
     <string name="lorie_pref_zoomFollowsCursor">Pan to follow cursor while zoomed in</string>

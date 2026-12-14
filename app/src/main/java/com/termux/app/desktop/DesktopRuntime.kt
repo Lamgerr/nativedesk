@@ -12,6 +12,9 @@ object DesktopRuntime {
     val state: StateFlow<DesktopState> = _state.asStateFlow()
     val health: StateFlow<DesktopState> get() = state
 
+    private val _frameRate = MutableStateFlow(0)
+    val frameRate: StateFlow<Int> = _frameRate.asStateFlow()
+
     private val _diagnostics = MutableStateFlow(Diagnostics())
     val diagnostics: StateFlow<Diagnostics> = _diagnostics.asStateFlow()
 
@@ -28,4 +31,9 @@ object DesktopRuntime {
     fun attachSurface() = surfaceMonitor.attach()
     fun detachSurface() = surfaceMonitor.detach()
     fun onFrame() = surfaceMonitor.onFrame()
+
+    @Synchronized
+    fun publishFrameRate(framesPerSecond: Int) {
+        _frameRate.value = framesPerSecond.coerceIn(0, 240)
+    }
 }
