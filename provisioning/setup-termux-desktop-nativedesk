@@ -69,6 +69,8 @@ progress() {
 }
 log() { printf '[NativeDesk] %s\n' "$*"; }
 fail() { printf '[NativeDesk::ERROR] %s\n' "$*" >&2; exit 1; }
+NATIVEDESK_SETUP_VERSION="2026-12-14.1"
+log "NativeDesk setup script $NATIVEDESK_SETUP_VERSION"
 
 # Update one key in the render/audio environment without clobbering the other
 # stage's values. nd-session sources this file before starting the desktop.
@@ -207,7 +209,9 @@ check_termux
 use_grimler_mirror
 # Self-heal a system left with a newer libcurl than libngtcp2 by an earlier
 # run, before any package download uses curl.
-refresh_package_indexes "Update package indexes"
+if [ "${NATIVEDESK_SKIP_PACKAGES:-0}" != 1 ]; then
+    refresh_package_indexes "Update package indexes"
+fi
 progress "Enabling X11 and TUR package repositories"
 if [ "${NATIVEDESK_SKIP_PACKAGES:-0}" != 1 ]; then
     repository_packages=(x11-repo tur-repo)
