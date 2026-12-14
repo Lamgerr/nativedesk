@@ -44,6 +44,9 @@ class NativeDeskSetupService : Service() {
         paths.ensureDirectories()
         startAsForeground()
         acquireWakeLock()
+        // The configure step probes the secret vault through the file bridge.
+        // Start it with setup instead of waiting for the user to open the desktop.
+        NativeDeskDeviceBridge.start(this)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {

@@ -696,7 +696,11 @@ if [ "${enable_hw_acc:-y}" = y ]; then
     fi
 fi
 command -v nativedesk-secret >/dev/null 2>&1 || fail "nativedesk-secret CLI is missing."
-nativedesk-secret list >>"$NATIVEDESK_LOG" 2>&1 || fail "nativedesk-secret list failed."
+# The bridge is optional during setup: the foreground setup service starts it,
+# but a device that kills background services must not fail the whole install.
+if ! nativedesk-secret list >>"$NATIVEDESK_LOG" 2>&1; then
+    log "Secret bridge is not available yet; configure secrets after the desktop opens."
+fi
 log "Audio and rendering verification passed."
 
 touch "$HOME/.nativedesk-provisioned"
