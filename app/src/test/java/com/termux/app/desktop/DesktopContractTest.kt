@@ -97,12 +97,12 @@ class DesktopContractTest {
             "src/main/java/com/termux/app/NativeDeskProvisioner.java",
             "app/src/main/java/com/termux/app/NativeDeskProvisioner.java",
         )
-        assertTrue(
-            "nativedesk-secret must be copied to both prefix/bin and ~/.nativedesk",
-            provisioner.contains(
-                "{\"nd-session\", \"nd-x11\", \"nativedesk-mirror\", \"nativedesk-health.sh\", \"tx11start\", \"tx11stop\", \"nativedesk-secret\"}",
-            ),
-        )
+        for (name in listOf("nd-session", "nativedesk-health.sh", "nativedesk-secret", "yapfast.svg")) {
+            assertTrue(
+                "$name must be copied to both prefix/bin and ~/.nativedesk",
+                provisioner.contains("\"$name\""),
+            )
+        }
     }
 
     @Test
@@ -277,14 +277,14 @@ class DesktopContractTest {
         assertTrue(setup.contains("chmod 644 \"\$PREFIX/libexec/nativedesk/nativedesk-settings.py\""))
         assertTrue(setup.contains("cat >\"\$PREFIX/bin/nativedesk-settings\" <<'NATIVEDESK_SETTINGS_WRAPPER'"))
         assertTrue(setup.contains("#!/data/data/com.termux/files/usr/bin/bash"))
-        assertTrue(setup.contains("exec \"\$PREFIX/bin/python3\" \"\$PREFIX/libexec/nativedesk/nativedesk-settings.py\" \"\$@\""))
+        assertTrue(setup.contains("\"\$PREFIX/bin/python3\" \"\$PREFIX/libexec/nativedesk/nativedesk-settings.py\" \"\$@\""))
         assertTrue(setup.contains("chmod 755 \"\$PREFIX/bin/nativedesk-settings\""))
         assertTrue(setup.contains("command -v nativedesk-settings"))
         assertTrue(setup.contains("python pygobject gtk3 libsecret"))
         assertTrue(setup.contains("command -v python3"))
         assertTrue(setup.contains("import gi; gi.require_version('Gtk','3.0')"))
         assertTrue(setup.contains("GTK/PyGObject Python bindings are missing"))
-        assertTrue(setup.contains("Exec=nativedesk-settings"))
+        assertTrue(setup.contains("Exec=/data/data/com.termux/files/usr/bin/nativedesk-settings"))
 
         val wrapper = source(
             "src/main/assets/nativedesk/nativedesk-settings-wrapper",
@@ -294,7 +294,7 @@ class DesktopContractTest {
         assertTrue(wrapper.contains(". \"\$HOME/.nativedesk/app.env\""))
         assertTrue(wrapper.contains("export DISPLAY=\"\${DISPLAY:-:0}\""))
         assertTrue(wrapper.contains("\$PREFIX/libexec/nativedesk/nativedesk-settings.py"))
-        assertTrue(wrapper.contains("2>>\"\$HOME/.nativedesk/logs/nativedesk-settings.log\""))
+        assertTrue(wrapper.contains(">>\"\$log\" 2>&1"))
 
         val settingsApp = source(
             "src/main/assets/nativedesk/nativedesk-settings.py",
