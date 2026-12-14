@@ -114,6 +114,13 @@ public class TouchInputHandler {
 
     private static final int KEY_BACK = 158;
 
+    /**
+     * Carries the resolved preference value alongside the broadcast. Without
+     * it, LorieApp would ask this method for the action again and broadcast the
+     * same intent forever.
+     */
+    public static final String EXTRA_RESOLVED_ACTION = "resolved_action";
+
     private boolean keyIntercepting = false;
     private boolean ignoreGamepadEvents = false;
 
@@ -528,10 +535,34 @@ public class TouchInputHandler {
             case "send volume down": return (key, down) -> mActivity.getLorieView().sendKeyEvent(0, KEYCODE_VOLUME_DOWN, down);
             case "send media action": return (key, down) -> mActivity.getLorieView().sendKeyEvent(0, key, down);
             case "toggle soft keyboard":
-                return (key, down) -> { if (down) mActivity.toggleKeyboardVisibility(); };
             case "toggle additional key bar":
-                return (key, down) -> { if (down) mActivity.toggleAdditionalKeyBar(); };
+                return (key, down) -> {
+                    if (down) {
+                        Intent intent = new Intent(MainActivity.ACTION_CUSTOM);
+                        intent.putExtra("what", name);
+                        intent.putExtra(EXTRA_RESOLVED_ACTION, pref.asList().get());
+                        intent.putExtra(CmdEntryPoint.EXTRA_DOCUMENT_TAG, mActivity.getTag());
+                        intent.setPackage(mActivity.getPackageName());
+                        mActivity.sendBroadcast(intent);
+                    }
+                };
             default: return noAction;
+        }
+    }
+
+    /** Executes an ACTION_CUSTOM that already carries its resolved action. */
+    public boolean executeResolvedAction(String action) {
+        if (action == null)
+            return false;
+        switch (action) {
+            case "toggle soft keyboard":
+                mActivity.toggleKeyboardVisibility();
+                return true;
+            case "toggle additional key bar":
+                mActivity.toggleAdditionalKeyBar();
+                return true;
+            default:
+                return false;
         }
     }
 

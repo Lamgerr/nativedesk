@@ -171,22 +171,18 @@ class DesktopSupervisor(
             return@withContext publish(checks, "session", "The desktop session is not running.", degraded)
         }
         val dbus = run("pgrep -f '[d]bus-daemon'", 3_000)
-        if (!add("dbus", dbus.succeeded, if (dbus.succeeded) "D-Bus is running." else "D-Bus is not running.")) {
-            return@withContext publish(checks, "dbus", "The desktop session is not running.", degraded)
-        }
+        // A live session with a momentarily missing daemon is still usable.
+        add("dbus", dbus.succeeded, if (dbus.succeeded) "D-Bus is running." else "D-Bus is not running.", hard = false)
         val desktop = readConfigValue(paths.profile, "de_name", "xfce")
         if (desktop == "xfce") {
+            // Only the session process itself is authoritative. XFCE starts the
+            // window manager and panel a few seconds later; treating that normal
+            // startup window as FAILED caused a restart loop over a working X
+            // server. They now lower the result to DEGRADED.
             val coreOk = coreComponents.all(::isProcessRunning)
-            if (!add("core-components", coreOk,
-                    if (coreOk) "Core desktop components are running." else "A core desktop component is not running.")) {
-                return@withContext publish(
-                    checks,
-                    "core-components",
-                    "The desktop session is not running.",
-                    degraded,
-                    HealthStatus.FAILED,
-                )
-            }
+            add("core-components", coreOk,
+                if (coreOk) "Core desktop components are running." else "Desktop components are still starting.",
+                hard = false)
             val optionalOk = optionalComponents.all(::isProcessRunning)
             add("optional-components", optionalOk,
                 if (optionalOk) "Optional desktop components are running." else "Optional desktop components are not running.", hard = false)
@@ -207,9 +203,9 @@ class DesktopSupervisor(
                 else -> "[x]fwm4"
             }
             val wm = run("pgrep -f '$wmPattern'", 3_000)
-            if (!add("window-manager", wm.succeeded, if (wm.succeeded) "Window manager is running." else "Window manager is not running.")) {
-                return@withContext publish(checks, "window-manager", "The desktop session is not running.", degraded)
-            }
+            add("window-manager", wm.succeeded,
+                if (wm.succeeded) "Window manager is running." else "Window manager is still starting.",
+                hard = false)
             val panelPattern = when (desktop) {
                 "lxqt" -> "[l]xqt-panel"
                 "mate" -> "[m]ate-panel"
@@ -266,9 +262,12 @@ class DesktopSupervisor(
         if (requireSurface) {
             val attached = surface.isAttached()
             val age = if (attached) clock() - surface.lastFrameAt() else Long.MAX_VALUE
-            if (!add("surface", attached && age <= 5_000, "No frame arrived in the last 5 seconds.")) {
-                return@withContext publish(checks, "surface", "The display surface stopped drawing.", degraded)
-            }
+            // A freshly attached surface has no frame yet. Missing one frame is
+            // not a dead desktop; keep it informational so opening the display
+            // does not immediately show a failure or restart a healthy session.
+            add("surface", attached && age <= 5_000,
+                if (attached) "No frame arrived in the last 5 seconds." else "Display surface is not attached yet.",
+                hard = false)
         }
 
         return@withContext publish(checks, null, if (degraded) "Desktop is running with reduced performance." else "Desktop is healthy.", degraded)

@@ -143,11 +143,12 @@ class DesktopSupervisorTest {
     }
 
     @Test
-    fun missingCoreXfceComponentFails() = runBlocking {
+    fun coreXfceComponentsStillStartingIsDegradedNotFailed() = runBlocking {
         val f = fixture(windowManagerOk = false)
         val report = f.supervisor.check()
-        assertEquals(HealthStatus.FAILED, report.status)
-        assertEquals("core-components", report.failingCheck)
+        assertEquals(HealthStatus.DEGRADED, report.status)
+        assertTrue(report.checks.any { it.name == "core-components" && !it.ok })
+        assertEquals(null, report.failingCheck)
     }
 
     @Test
@@ -163,12 +164,13 @@ class DesktopSupervisorTest {
     }
 
     @Test
-    fun missingSurfaceFrameIsDownWhenSurfaceIsRequired() = runBlocking {
+    fun missingSurfaceFrameIsDegradedWhileTheSessionStillRuns() = runBlocking {
         val f = fixture()
         f.surface.detach()
         val report = f.supervisor.check(requireSurface = true)
-        assertEquals(HealthStatus.DOWN, report.status)
-        assertEquals("surface", report.failingCheck)
+        assertEquals(HealthStatus.DEGRADED, report.status)
+        assertTrue(report.checks.any { it.name == "surface" && !it.ok })
+        assertEquals(null, report.failingCheck)
     }
 
     @Test

@@ -59,10 +59,10 @@ class DesktopContractTest {
         assertTrue(script.contains("XDG_SESSION_TYPE=x11"))
         assertTrue(script.contains("start_audio"))
         assertTrue(script.contains("pulseaudio --start --exit-idle-time=-1"))
-        assertTrue(script.contains("module-native-protocol-tcp"))
-        assertTrue(script.contains("module-sles-source"))
+        assertTrue(script.contains("render.env"))
+        assertTrue(script.contains("pactl info"))
         assertTrue(script.contains("start_system_dbus"))
-        assertTrue(script.contains("PULSE_SERVER=\"unix:\$RUNTIME/pulse/native\""))
+        assertFalse(script.contains("PULSE_SERVER=\"unix:\$RUNTIME/pulse/native\""))
         assertTrue(script.contains("GALLIUM_DRIVER=zink"))
         assertTrue(script.contains("VK_ICD_FILENAMES"))
         assertTrue(script.contains("GALLIUM_DRIVER=virpipe"))
@@ -89,7 +89,7 @@ class DesktopContractTest {
     }
 
     @Test
-    fun keyboardTogglesCallTheActivityDirectlyInsteadOfRebroadcasting() {
+    fun keyboardTogglesBroadcastTheRequestedActionWithoutLooping() {
         val text = source(
             "../lorie/src/main/java/com/termux/x11/input/TouchInputHandler.java",
             "lorie/src/main/java/com/termux/x11/input/TouchInputHandler.java",
@@ -97,10 +97,25 @@ class DesktopContractTest {
         val action = text.substringAfter("public BiConsumer<Integer, Boolean> extractUserActionFromPreferences")
             .substringBefore("public static PendingIntent extractIntentFromPreferences")
         assertTrue(action.contains("case \"toggle soft keyboard\":"))
-        assertTrue(action.contains("mActivity.toggleKeyboardVisibility()"))
         assertTrue(action.contains("case \"toggle additional key bar\":"))
-        assertTrue(action.contains("mActivity.toggleAdditionalKeyBar()"))
-        assertFalse("a rebroadcast here loops ACTION_CUSTOM forever", action.contains("sendBroadcast"))
+        assertTrue(action.contains("new Intent(MainActivity.ACTION_CUSTOM)"))
+        assertTrue(action.contains("intent.putExtra(\"what\", name)"))
+        assertTrue(action.contains("EXTRA_RESOLVED_ACTION, pref.asList().get()"))
+        assertTrue(action.contains("CmdEntryPoint.EXTRA_DOCUMENT_TAG, mActivity.getTag()"))
+        assertTrue(action.contains("intent.setPackage(mActivity.getPackageName())"))
+        assertTrue(action.contains("mActivity.sendBroadcast(intent)"))
+        assertTrue(text.contains("List<String>") || text.contains("EXTRA_RESOLVED_ACTION"))
+
+        val app = source(
+            "../lorie/src/main/java/com/termux/x11/LorieApp.java",
+            "lorie/src/main/java/com/termux/x11/LorieApp.java",
+        )
+        val receive = app.substringAfter("case MainActivity.ACTION_CUSTOM:")
+            .substringBefore("break;")
+        assertTrue(receive.contains("intent.getStringExtra(TouchInputHandler.EXTRA_RESOLVED_ACTION)"))
+        assertTrue(receive.contains("executeResolvedAction(resolved)"))
+        assertTrue("the unresolved fallback must not re-broadcast a resolved toggle",
+            receive.indexOf("executeResolvedAction") < receive.indexOf("extractUserActionFromPreferences"))
         assertTrue(text.contains("public boolean handleBackButton()"))
         assertTrue(text.contains("backButtonAction.accept(KEYCODE_BACK, true)"))
     }
@@ -126,6 +141,25 @@ class DesktopContractTest {
         assertTrue(activity.contains("prefs.enforceCharBasedInput.put(false)"))
         assertTrue(activity.contains("prefs.showIMEWhileExternalConnected.put(true)"))
         assertTrue(activity.contains("putInt(\"capturedPointerSpeedFactor\", 120)"))
+        assertTrue(view.contains("EditorInfo.IME_FLAG_NO_EXTRACT_UI"))
+        assertTrue(view.contains("outAttrs.initialSelStart = 0"))
+        assertTrue(view.contains("keyboardRequested"))
+    }
+
+    @Test
+    fun notificationExitStopsTheDesktopAndTheWholeProcess() {
+        val service = source(
+            "src/main/java/com/termux/app/TermuxService.java",
+            "app/src/main/java/com/termux/app/TermuxService.java",
+        )
+        val stop = service.substringAfter("private void actionStopService()")
+            .substringBefore("private void stopDesktopAndDisplay()")
+        assertTrue(stop.contains("stopDesktopAndDisplay()"))
+        assertTrue(stop.contains("killProcess"))
+        val helper = service.substringAfter("private void stopDesktopAndDisplay()")
+            .substringBefore("\n    /** Kill all TermuxSessions")
+        assertTrue(helper.contains("DesktopSessionService.ACTION_STOP"))
+        assertTrue(helper.contains("com.termux.x11.ACTION_STOP"))
     }
 
     @Test
@@ -222,15 +256,45 @@ class DesktopContractTest {
             "app/src/main/assets/nativedesk/setup-termux-desktop-nativedesk",
         )
         assertTrue(setup.contains("source \"\$HOME/.nativedesk/app.env\""))
-        assertTrue(setup.contains("cp \"\$src\" \"\$PREFIX/bin/nativedesk-settings\""))
-        assertTrue(setup.contains("chmod +x \"\$PREFIX/bin/nativedesk-settings\""))
+        assertTrue(setup.contains("cp \"\$src\" \"\$PREFIX/libexec/nativedesk/nativedesk-settings.py\""))
+        assertTrue(setup.contains("chmod 644 \"\$PREFIX/libexec/nativedesk/nativedesk-settings.py\""))
+        assertTrue(setup.contains("cat >\"\$PREFIX/bin/nativedesk-settings\" <<'NATIVEDESK_SETTINGS_WRAPPER'"))
+        assertTrue(setup.contains("#!/data/data/com.termux/files/usr/bin/bash"))
+        assertTrue(setup.contains("exec \"\$PREFIX/bin/python3\" \"\$PREFIX/libexec/nativedesk/nativedesk-settings.py\" \"\$@\""))
+        assertTrue(setup.contains("chmod 755 \"\$PREFIX/bin/nativedesk-settings\""))
         assertTrue(setup.contains("command -v nativedesk-settings"))
+        assertTrue(setup.contains("python pygobject gtk3 libsecret"))
+        assertTrue(setup.contains("command -v python3"))
+        assertTrue(setup.contains("import gi; gi.require_version('Gtk','3.0')"))
+        assertTrue(setup.contains("GTK/PyGObject Python bindings are missing"))
+        assertTrue(setup.contains("Exec=nativedesk-settings"))
+
+        val wrapper = source(
+            "src/main/assets/nativedesk/nativedesk-settings-wrapper",
+            "app/src/main/assets/nativedesk/nativedesk-settings-wrapper",
+        )
+        assertTrue(wrapper.startsWith("#!/data/data/com.termux/files/usr/bin/bash\n"))
+        assertTrue(wrapper.contains(". \"\$HOME/.nativedesk/app.env\""))
+        assertTrue(wrapper.contains("export DISPLAY=\"\${DISPLAY:-:0}\""))
+        assertTrue(wrapper.contains("\$PREFIX/libexec/nativedesk/nativedesk-settings.py"))
+        assertTrue(wrapper.contains("2>>\"\$HOME/.nativedesk/logs/nativedesk-settings.log\""))
 
         val settingsApp = source(
             "src/main/assets/nativedesk/nativedesk-settings.py",
             "app/src/main/assets/nativedesk/nativedesk-settings.py",
         )
         assertTrue(settingsApp.contains("usage: nativedesk-settings [--help]"))
+        for (path in listOf(
+            "src/main/assets/nativedesk/nativedesk-settings.py",
+            "../provisioning/nativedesk-settings.py",
+        )) {
+            val file = File(path).takeIf(File::isFile) ?: File("app/$path")
+            assertTrue("$path is missing", file.isFile)
+            val head = String(file.readBytes().take(60).toByteArray(), Charsets.US_ASCII)
+            assertTrue("$path must start with the Termux python3 shebang", head.startsWith("#!/data/data/com.termux/files/usr/bin/python3\n"))
+            assertFalse("$path must not contain CRLF", head.contains("\r"))
+            assertFalse("$path must not contain a BOM", head.startsWith("\uFEFF"))
+        }
     }
 
     @Test

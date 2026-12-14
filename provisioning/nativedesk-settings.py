@@ -37,8 +37,8 @@ import gi
 gi.require_version("Gtk", "3.0")
 from gi.repository import GLib, Gtk  # noqa: E402
 
-HOME = Path.home()
-PREFIX = Path(os.environ.get("PREFIX", "/data/data/com.termux/files/usr"))
+HOME = Path(os.environ.get("HOME", "~")).expanduser()
+PREFIX = Path(os.environ.get("PREFIX") or (HOME.parent / "usr"))
 BRIDGE_DIR = HOME / ".nativedesk" / "bridge"
 STATE_DIR = HOME / ".nativedesk"
 PROFILE = STATE_DIR / "nativedesk-minimal.conf"
@@ -380,6 +380,18 @@ def pactl_default(kind):
     return ""
 
 
+def sync_android_audio_defaults():
+    """Point PulseAudio defaults at the AAudio sink/source after Android routing."""
+    changed = False
+    for kind, setter in (("sink", "set-default-sink"), ("source", "set-default-source")):
+        for row in pactl_rows(kind):
+            if "aaudio" in row["name"].lower():
+                rc, _ = run_cmd(["pactl", setter, row["name"]])
+                changed = changed or rc == 0
+                break
+    return changed
+
+
 # ------------------------------------------------------------------------- app
 
 
@@ -614,7 +626,7 @@ class SettingsWindow(Gtk.Window):
         auto_button = Gtk.Button(label="Use automatic routing")
         auto_button.get_style_context().add_class("nav-button")
         auto_button.connect("clicked", lambda _w: self.bridge.request(
-            {"action": "clear_audio_route"}, lambda resp: self._bridge_done(resp, refresh=True)))
+            {"action": "clear_audio_route"}, lambda resp: self._audio_route_done(resp)))
         bt_card.pack_start(auto_button, False, False, 0)
 
         android_card = self.card(page, "All Android audio devices")
@@ -714,7 +726,7 @@ class SettingsWindow(Gtk.Window):
                     "Use as microphone",
                     lambda _w, d=device: self.bridge.request(
                         {"action": "set_audio_input", "deviceId": d.get("id")},
-                        lambda resp: self._bridge_done(resp, refresh=True)),
+                        lambda resp: self._audio_route_done(resp)),
                 )
         if bt_outputs:
             self.bt_outputs_box.pack_start(self.label("Bluetooth speakers/headphones — tap Use to select"), False, False, 0)
@@ -725,7 +737,7 @@ class SettingsWindow(Gtk.Window):
                     "Use as output",
                     lambda _w, d=device: self.bridge.request(
                         {"action": "set_audio_output", "deviceId": d.get("id")},
-                        lambda resp: self._bridge_done(resp, refresh=True)),
+                        lambda resp: self._audio_route_done(resp)),
                 )
         if not bt_inputs and not bt_outputs:
             self.bt_inputs_box.pack_start(
@@ -743,7 +755,7 @@ class SettingsWindow(Gtk.Window):
                 "Use input",
                 lambda _w, d=device: self.bridge.request(
                     {"action": "set_audio_input", "deviceId": d.get("id")},
-                    lambda resp: self._bridge_done(resp, refresh=True)),
+                    lambda resp: self._audio_route_done(resp)),
             )
         for device in outputs:
             self._device_row(
@@ -752,7 +764,7 @@ class SettingsWindow(Gtk.Window):
                 "Use output",
                 lambda _w, d=device: self.bridge.request(
                     {"action": "set_audio_output", "deviceId": d.get("id")},
-                    lambda resp: self._bridge_done(resp, refresh=True)),
+                    lambda resp: self._audio_route_done(resp)),
             )
         if not inputs and not outputs:
             self.android_audio_box.pack_start(self.label("Device bridge offline — open the NativeDesk app once.", dim=True), False, False, 0)
@@ -1460,6 +1472,11 @@ class SettingsWindow(Gtk.Window):
         self.show_message("Desktop restart requested. If the display does not come back, reopen NativeDesk from the launcher.")
 
     # ------------------------------------------------------------------ shared
+
+    def _audio_route_done(self, response):
+        if response.get("ok"):
+            sync_android_audio_defaults()
+        self._bridge_done(response, refresh=True)
 
     def _bridge_done(self, response, refresh=False):
         if not response.get("ok"):

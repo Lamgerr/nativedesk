@@ -87,6 +87,7 @@ public class LorieView extends FrameLayout implements InputStub {
     private boolean dimensionsFrozen = false;
     private final InputMethodManager mIMM = (InputMethodManager) getContext().getSystemService(Context.INPUT_METHOD_SERVICE);
     private boolean committedText = false;
+    private boolean keyboardRequested = false;
     private final InputConnection mConnection = new BaseInputConnection(this, false) {
         private CharSequence currentComposingText = null;
 
@@ -430,9 +431,17 @@ public class LorieView extends FrameLayout implements InputStub {
 
     /** Shows or hides the soft keyboard as if an editable field had received focus. */
     public void setKeyboardVisible(boolean visible) {
+        keyboardRequested = visible;
         if (visible) {
             requestFocus();
             mIMM.showSoftInput(this, InputMethodManager.SHOW_IMPLICIT);
+            // Some IMEs ignore the first implicit request when the surface just
+            // gained focus. Retrying once with force makes Back reliable, but a
+            // hide request in between must cancel the retry.
+            post(() -> {
+                if (keyboardRequested)
+                    mIMM.showSoftInput(this, InputMethodManager.SHOW_FORCED);
+            });
         } else {
             mIMM.hideSoftInputFromWindow(getWindowToken(), 0);
         }
@@ -755,10 +764,13 @@ public class LorieView extends FrameLayout implements InputStub {
 
     @Override
     public InputConnection onCreateInputConnection(EditorInfo outAttrs) {
-        outAttrs.inputType = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS | InputType.TYPE_TEXT_VARIATION_NORMAL;
-        outAttrs.actionLabel = "↵";
-        // IME_ACTION_NONE prevents newlines from some TV soft keyboards.
-        outAttrs.imeOptions = EditorInfo.IME_FLAG_NO_FULLSCREEN;
+        outAttrs.inputType = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_NORMAL;
+        // The X11 surface has no real text selection, so a full-screen extract
+        // editor would hide the desktop and lose the insertion point.
+        outAttrs.imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI;
+        outAttrs.initialSelStart = 0;
+        outAttrs.initialSelEnd = 0;
+        outAttrs.initialCapsMode = 0;
         return mConnection;
     }
 

@@ -74,6 +74,7 @@ import com.termux.x11.R as LorieR
 import com.termux.x11.LorieApp
 import com.termux.x11.Prefs
 import com.termux.x11.utils.KeyInterceptor
+import java.io.File
 import kotlin.math.roundToInt
 
 /**
@@ -101,6 +102,8 @@ private fun NativeDeskX11SettingsScreen(prefs: Prefs, onBack: () -> Unit) {
     val context = LocalContext.current
     var epoch by remember { mutableIntStateOf(0) }
     var showA11yDialog by remember { mutableStateOf(false) }
+    var showTermuxProperties by remember { mutableStateOf(false) }
+    var showMirrorDialog by remember { mutableStateOf(false) }
     val scheme = MaterialTheme.colorScheme
 
     fun changed(key: String) {
@@ -204,6 +207,11 @@ private fun NativeDeskX11SettingsScreen(prefs: Prefs, onBack: () -> Unit) {
                         )
                     }
                 }
+                RegistryRows(prefs, PreferenceSection.DISPLAY, setOf(
+                    "displayResolutionMode", "displayScale", "displayResolutionExact",
+                    "displayResolutionCustom", "displayFilteringMode", "adjustResolution",
+                    "displayStretch", "Reseed", "PIP", "screenIdleTimeout",
+                ), ::changed)
             }
 
             Section(stringResource(LorieR.string.lorie_pref_pointer)) {
@@ -230,18 +238,19 @@ private fun NativeDeskX11SettingsScreen(prefs: Prefs, onBack: () -> Unit) {
                         prefs.putInt("capturedPointerSpeedFactor", it); changed("capturedPointerSpeedFactor")
                     }
                 }
-                SwitchRow(stringResource(LorieR.string.lorie_pref_showStylusClickOverride), stringResource(LorieR.string.lorie_pref_showStylusClickOverride_summary), prefs.showStylusClickOverride.get()) {
-                    prefs.showStylusClickOverride.put(it); changed("showStylusClickOverride")
-                }
-                SwitchRow(stringResource(LorieR.string.lorie_pref_stylusIsMouse), stringResource(LorieR.string.lorie_pref_stylusIsMouse_summary), prefs.stylusIsMouse.get()) {
-                    prefs.stylusIsMouse.put(it); changed("stylusIsMouse")
-                }
-                SwitchRow(stringResource(LorieR.string.lorie_pref_stylusButtonContactModifierMode), stringResource(LorieR.string.lorie_pref_stylusButtonContactModifierMode_summary), prefs.stylusButtonContactModifierMode.get()) {
-                    prefs.stylusButtonContactModifierMode.put(it); changed("stylusButtonContactModifierMode")
-                }
                 SwitchRow(stringResource(LorieR.string.lorie_pref_ignoreGamepadEvents), stringResource(LorieR.string.lorie_pref_ignoreGamepadEvents_summary), prefs.ignoreGamepadEvents.get()) {
                     prefs.ignoreGamepadEvents.put(it); changed("ignoreGamepadEvents")
                 }
+                RegistryRows(prefs, PreferenceSection.POINTER, setOf(
+                    "touchMode", "scaleTouchpad", "zoomFollowsCursor", "invertScrolling", "showMouseHelper",
+                    "pointerCapture", "transformCapturedPointer", "capturedPointerSpeedFactor",
+                    "showStylusClickOverride", "stylusIsMouse", "stylusButtonContactModifierMode",
+                    "ignoreGamepadEvents",
+                ), ::changed)
+            }
+
+            Section("Stylus") {
+                RegistryRows(prefs, PreferenceSection.STYLUS, emptySet(), ::changed)
             }
 
             Section(stringResource(LorieR.string.lorie_pref_kbd)) {
@@ -276,6 +285,12 @@ private fun NativeDeskX11SettingsScreen(prefs: Prefs, onBack: () -> Unit) {
                 SwitchRow(stringResource(LorieR.string.lorie_pref_filterOutWinkey), stringResource(LorieR.string.lorie_pref_filterOutWinkey_summary), prefs.filterOutWinkey.get(), autoA11y || KeyInterceptor.isLaunched()) {
                     prefs.filterOutWinkey.put(it); changed("filterOutWinkey")
                 }
+                RegistryRows(prefs, PreferenceSection.KEYBOARD, setOf(
+                    "onscreenKeyboard", "preferScancodes", "hardwareKbdScancodesWorkaround",
+                    "dexMetaKeyCapture", "enableAccessibilityService",
+                    "enableAccessibilityServiceAutomatically", "pauseKeyInterceptingWithEsc",
+                    "filterOutWinkey",
+                ), ::changed)
             }
 
             Section(stringResource(LorieR.string.lorie_pref_userActions)) {
@@ -283,10 +298,24 @@ private fun NativeDeskX11SettingsScreen(prefs: Prefs, onBack: () -> Unit) {
                 ChoiceRow(stringResource(LorieR.string.lorie_pref_volumeUpAction), prefs.volumeUpAction.getEntries(), prefs.volumeUpAction.getValues(), prefs.volumeUpAction.get()) { prefs.volumeUpAction.put(it); changed("volumeUpAction") }
                 ChoiceRow(stringResource(LorieR.string.lorie_pref_volumeDownAction), prefs.volumeDownAction.getEntries(), prefs.volumeDownAction.getValues(), prefs.volumeDownAction.get()) { prefs.volumeDownAction.put(it); changed("volumeDownAction") }
                 ChoiceRow(stringResource(LorieR.string.lorie_pref_backButtonAction), prefs.backButtonAction.getEntries(), prefs.backButtonAction.getValues(), prefs.backButtonAction.get()) { prefs.backButtonAction.put(it); changed("backButtonAction") }
-                ChoiceRow(stringResource(LorieR.string.lorie_pref_notificationTapAction), prefs.notificationTapAction.getEntries(), prefs.notificationTapAction.getValues(), prefs.notificationTapAction.get()) { prefs.notificationTapAction.put(it); changed("notificationTapAction") }
-                ChoiceRow(stringResource(LorieR.string.lorie_pref_notificationButton0Action), prefs.notificationButton0Action.getEntries(), prefs.notificationButton0Action.getValues(), prefs.notificationButton0Action.get()) { prefs.notificationButton0Action.put(it); changed("notificationButton0Action") }
-                ChoiceRow(stringResource(LorieR.string.lorie_pref_notificationButton1Action), prefs.notificationButton1Action.getEntries(), prefs.notificationButton1Action.getValues(), prefs.notificationButton1Action.get()) { prefs.notificationButton1Action.put(it); changed("notificationButton1Action") }
                 ChoiceRow(stringResource(LorieR.string.lorie_pref_mediaKeysAction), prefs.mediaKeysAction.getEntries(), prefs.mediaKeysAction.getValues(), prefs.mediaKeysAction.get()) { prefs.mediaKeysAction.put(it); changed("mediaKeysAction") }
+                RegistryRows(prefs, PreferenceSection.GESTURES, setOf(
+                    "swipeUpAction", "volumeUpAction", "volumeDownAction", "backButtonAction",
+                    "mediaKeysAction", "configureResponseToUserActions",
+                ), ::changed)
+            }
+
+            Section("Notifications") {
+                RegistryRows(prefs, PreferenceSection.NOTIFICATION, setOf("requestNotificationPermission"), ::changed)
+                if (notifPermissionDenied) {
+                    ActionRow(stringResource(LorieR.string.lorie_pref_requestNotificationPermission), null) {
+                        notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    }
+                }
+            }
+
+            Section("Secondary displays") {
+                RegistryRows(prefs, PreferenceSection.SECONDARY, emptySet(), ::changed)
             }
 
             Section(stringResource(LorieR.string.lorie_pref_other)) {
@@ -298,11 +327,18 @@ private fun NativeDeskX11SettingsScreen(prefs: Prefs, onBack: () -> Unit) {
                         notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                     }
                 }
-                SwitchRow(stringResource(LorieR.string.lorie_pref_storeSecondaryDisplayPreferencesSeparately), stringResource(LorieR.string.lorie_pref_storeSecondaryDisplayPreferencesSeparately_summary), prefs.storeSecondaryDisplayPreferencesSeparately.get()) {
-                    prefs.storeSecondaryDisplayPreferencesSeparately.put(it); changed("storeSecondaryDisplayPreferencesSeparately")
-                }
-                ActionRow("NativeDesk app settings", "Terminal, shell and app preferences.") {
+                RegistryRows(prefs, PreferenceSection.OTHER, emptySet(), ::changed)
+            }
+
+            Section(PreferenceSection.TERMUX.title) {
+                ActionRow("Termux app settings", "Terminal, shell and app preferences.") {
                     context.startActivity(Intent().setComponent(ComponentName(context, "com.termux.app.activities.SettingsActivity")))
+                }
+                ActionRow("Edit termux.properties", "Open the Termux properties editor.") {
+                    showTermuxProperties = true
+                }
+                ActionRow("Change package mirror", "Rewrite the Termux package mirror and refresh indexes.") {
+                    showMirrorDialog = true
                 }
             }
 
@@ -339,6 +375,13 @@ private fun NativeDeskX11SettingsScreen(prefs: Prefs, onBack: () -> Unit) {
         }
     }
 
+    if (showTermuxProperties) {
+        TermuxPropertiesDialog(context) { showTermuxProperties = false; epoch++ }
+    }
+    if (showMirrorDialog) {
+        MirrorDialog(context) { showMirrorDialog = false; epoch++ }
+    }
+
     if (showA11yDialog) {
         AlertDialog(
             onDismissRequest = { showA11yDialog = false },
@@ -353,6 +396,155 @@ private fun NativeDeskX11SettingsScreen(prefs: Prefs, onBack: () -> Unit) {
             confirmButton = { TextButton(onClick = { showA11yDialog = false }) { Text("OK") } },
         )
     }
+}
+
+
+@Composable
+private fun RegistryRows(
+    prefs: Prefs,
+    section: PreferenceSection,
+    exclude: Set<String>,
+    onChanged: (String) -> Unit,
+) {
+    PreferenceRegistry.forSection(section)
+        .filter { it.key !in exclude }
+        .forEach { spec ->
+            val title = spec.title ?: preferenceTitle(spec.key)
+            when (spec.kind) {
+                PreferenceKind.BOOLEAN -> {
+                    val current = prefs.getBoolean(spec.key, spec.defaultValue as? Boolean ?: false)
+                    SwitchRow(title, null, current) {
+                        prefs.putBoolean(spec.key, it)
+                        onChanged(spec.key)
+                    }
+                }
+                PreferenceKind.INT -> {
+                    val current = prefs.getInt(spec.key, spec.defaultValue as? Int ?: 0)
+                    SliderRow(title, current, spec.min, spec.max, spec.step) {
+                        prefs.putInt(spec.key, it)
+                        onChanged(spec.key)
+                    }
+                }
+                PreferenceKind.STRING -> {
+                    val current = prefs.getString(spec.key, spec.defaultValue as? String ?: "") ?: ""
+                    TextPrefRow(title, current, singleLine = false) { value ->
+                        prefs.putString(spec.key, value)
+                        onChanged(spec.key)
+                        true
+                    }
+                }
+                PreferenceKind.LIST -> {
+                    val preference = prefs.keys[spec.key]?.asList()
+                    val entries = preference?.getEntries() ?: emptyArray()
+                    val values = preference?.getValues() ?: emptyArray()
+                    val current = prefs.getString(spec.key, spec.defaultValue as? String ?: "") ?: ""
+                    if (entries.isNotEmpty() && values.isNotEmpty()) {
+                        ChoiceRow(title, entries, values, current) {
+                            prefs.putString(spec.key, it)
+                            onChanged(spec.key)
+                        }
+                    }
+                }
+                PreferenceKind.ACTION, PreferenceKind.INFO -> Unit
+            }
+        }
+}
+
+private fun preferenceTitle(key: String): String =
+    key.removeSuffix("Action")
+        .replace('_', ' ')
+        .replace(Regex("([a-z])([A-Z])"), "$1 $2")
+        .replaceFirstChar { it.titlecase() }
+
+@Composable
+private fun TermuxPropertiesDialog(context: Context, onDismiss: () -> Unit) {
+    val file = File(File(context.filesDir, "home"), ".termux/termux.properties")
+    var text by remember(file) {
+        mutableStateOf(runCatching { if (file.isFile) file.readText() else "" }.getOrDefault(""))
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("termux.properties") },
+        text = {
+            OutlinedTextField(
+                value = text,
+                onValueChange = { text = it },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = false,
+                maxLines = 12,
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                runCatching {
+                    file.parentFile?.mkdirs()
+                    file.writeText(text)
+                }.onSuccess {
+                    Toast.makeText(context, "Saved termux.properties", Toast.LENGTH_SHORT).show()
+                }.onFailure {
+                    Toast.makeText(context, "Could not save: ${it.message}", Toast.LENGTH_LONG).show()
+                }
+                onDismiss()
+            }) { Text("Save") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+@Composable
+private fun MirrorDialog(context: Context, onDismiss: () -> Unit) {
+    var selected by remember { mutableStateOf(currentMirror(context)) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Termux package mirror") },
+        text = {
+            Column {
+                listOf("grimler.se", "packages-cf.termux.dev").forEach { name ->
+                    Row(Modifier.fillMaxWidth().clickable { selected = name }, verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(selected = selected == name, onClick = { selected = name })
+                        Text(name)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                applyMirror(context, selected)
+                onDismiss()
+            }) { Text("Apply") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+private fun currentMirror(context: Context): String {
+    val chosen = File(File(context.filesDir, "usr"), "etc/termux/chosen_mirrors")
+    val target = runCatching { chosen.canonicalPath }.getOrDefault("")
+    return if (target.contains("packages-cf.termux.dev")) "packages-cf.termux.dev" else "grimler.se"
+}
+
+private fun applyMirror(context: Context, mirror: String) {
+    Thread {
+        val home = File(context.filesDir, "home")
+        val prefix = File(context.filesDir, "usr")
+        val script = File(prefix, "bin/nativedesk-mirror")
+        val log = File(home, ".nativedesk/logs/nativedesk-mirror.log")
+        runCatching {
+            log.parentFile?.mkdirs()
+            val process = ProcessBuilder(script.absolutePath, mirror, "--no-update", "--quiet")
+                .redirectErrorStream(true)
+                .apply {
+                    environment()["HOME"] = home.absolutePath
+                    environment()["PREFIX"] = prefix.absolutePath
+                    environment()["PATH"] = File(prefix, "bin").absolutePath
+                }
+                .start()
+            process.inputStream.bufferedReader().use { reader ->
+                log.appendText("${reader.readText()}\n")
+            }
+            process.waitFor()
+        }
+    }.start()
 }
 
 private fun formatTimeout(timeoutMs: Long): String =
