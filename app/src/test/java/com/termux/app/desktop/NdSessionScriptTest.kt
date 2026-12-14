@@ -49,6 +49,11 @@ class NdSessionScriptTest {
     }
 
     @Test
+    fun plasmaDoesNotRequireTheUnavailablePolkitAgent() {
+        assertFalse(script.contains("polkit-kde-authentication-agent-1"))
+    }
+
+    @Test
     fun oldMultiInstanceLaunchersAreGone() {
         assertFalse(script.contains("\$PREFIX/bin/tx11start"))
         assertFalse(script.contains("nativedesk-session \"$@\""))

@@ -143,7 +143,9 @@ desktop_required() {
         printf '%s\n' '[c]innamon-session' '[c]innamon' '[n]emo' '[c]innamon-settings-daemon' '[c]innamon-notification-daemon'
         ;;
     startplasma-x11)
-        printf '%s\n' '[s]tartplasma-x11|[k]win_x11' '[p]lasmashell' '[p]olkit-kde-authentication-agent-1'
+        # Termux has no polkit-kde-agent package. Plasma starts and is usable
+        # without it; privileged actions simply do not show an auth dialog.
+        printf '%s\n' '[s]tartplasma-x11|[k]win_x11' '[p]lasmashell'
         ;;
     gnome-session)
         printf '%s\n' '[g]nome-session' '[g]nome-shell' '[n]autilus' '[g]nome-settings-daemon'

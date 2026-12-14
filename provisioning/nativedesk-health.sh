@@ -126,7 +126,8 @@ for process in '[d]bus-daemon' "$wm_pattern"; do
         finish
     fi
 done
-for process in "$panel_pattern" "$fm_pattern" "$desktop_pattern" '[x]fsettingsd|[l]xqt-settings|[m]ate-settings-daemon|[c]innamon-settings-daemon|[g]nome-settings-daemon' '[x]fce4-notifyd|[c]innamon-notification-daemon|[m]ate-notification-daemon|[d]unst' '[p]olkit-kde-authentication-agent-1'; do
+for process in "$panel_pattern" "$fm_pattern" "$desktop_pattern" '[x]fsettingsd|[l]xqt-settings|[m]ate-settings-daemon|[c]innamon-settings-daemon|[g]nome-settings-daemon' '[x]fce4-notifyd|[c]innamon-notification-daemon|[m]ate-notification-daemon|[d]unst'; do
+    [ -n "$process" ] || continue
     if pgrep -f "$process" >/dev/null 2>&1; then
         add panel true "Session component is running: $process" false
     else

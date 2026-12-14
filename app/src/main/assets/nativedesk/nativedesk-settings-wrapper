@@ -1,7 +1,24 @@
 #!/data/data/com.termux/files/usr/bin/bash
-[ -f "$HOME/.nativedesk/app.env" ] && . "$HOME/.nativedesk/app.env"
+if [ -f "$HOME/.nativedesk/app.env" ]; then
+    set -a
+    . "$HOME/.nativedesk/app.env"
+    set +a
+fi
 export DISPLAY="${DISPLAY:-:0}" XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-$PREFIX/tmp}"
 export PATH="$PREFIX/bin:$PATH"
-mkdir -p "$HOME/.nativedesk/logs"
-exec "$PREFIX/bin/python3" "$PREFIX/libexec/nativedesk/nativedesk-settings.py" "$@" \
-  2>>"$HOME/.nativedesk/logs/nativedesk-settings.log"
+log="$HOME/.nativedesk/logs/nativedesk-settings.log"
+mkdir -p "$(dirname "$log")"
+{
+    printf -- '--- %s ---\n' "$(date '+%F %T')"
+    "$PREFIX/bin/python3" "$PREFIX/libexec/nativedesk/nativedesk-settings.py" "$@"
+} >>"$log" 2>&1
+rc=$?
+if [ "$rc" -ne 0 ]; then
+    detail=$(tail -n 12 "$log" 2>/dev/null)
+    printf 'NativeDesk Settings failed (exit %s).\n%s\n' "$rc" "$detail" >&2
+    if command -v zenity >/dev/null 2>&1; then
+        zenity --error --width=560 --title="NativeDesk Settings" \
+            --text="NativeDesk Settings could not start.\n\n$detail" 2>/dev/null || true
+    fi
+fi
+exit "$rc"

@@ -226,6 +226,7 @@ base_packages=(
     util-linux
     xdg-utils wmctrl
     xorg-xrdb xorg-xdpyinfo xorg-xauth zenity mesa-demos
+    zed desktop-file-utils proot-distro
 )
 case "$chosen_shell_name" in
 zsh) base_packages+=(zsh) ;;
@@ -373,12 +374,29 @@ install_desktop_settings() {
     chmod 644 "$PREFIX/libexec/nativedesk/nativedesk-settings.py"
     cat >"$PREFIX/bin/nativedesk-settings" <<'NATIVEDESK_SETTINGS_WRAPPER'
 #!/data/data/com.termux/files/usr/bin/bash
-[ -f "$HOME/.nativedesk/app.env" ] && . "$HOME/.nativedesk/app.env"
+if [ -f "$HOME/.nativedesk/app.env" ]; then
+    set -a
+    . "$HOME/.nativedesk/app.env"
+    set +a
+fi
 export DISPLAY="${DISPLAY:-:0}" XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-$PREFIX/tmp}"
 export PATH="$PREFIX/bin:$PATH"
-mkdir -p "$HOME/.nativedesk/logs"
-exec "$PREFIX/bin/python3" "$PREFIX/libexec/nativedesk/nativedesk-settings.py" "$@" \
-  2>>"$HOME/.nativedesk/logs/nativedesk-settings.log"
+log="$HOME/.nativedesk/logs/nativedesk-settings.log"
+mkdir -p "$(dirname "$log")"
+{
+    printf -- '--- %s ---\n' "$(date '+%F %T')"
+    "$PREFIX/bin/python3" "$PREFIX/libexec/nativedesk/nativedesk-settings.py" "$@"
+} >>"$log" 2>&1
+rc=$?
+if [ "$rc" -ne 0 ]; then
+    detail=$(tail -n 12 "$log" 2>/dev/null)
+    printf 'NativeDesk Settings failed (exit %s).\n%s\n' "$rc" "$detail" >&2
+    if command -v zenity >/dev/null 2>&1; then
+        zenity --error --width=560 --title="NativeDesk Settings" \
+            --text="NativeDesk Settings could not start.\n\n$detail" 2>/dev/null || true
+    fi
+fi
+exit "$rc"
 NATIVEDESK_SETTINGS_WRAPPER
     chmod 755 "$PREFIX/bin/nativedesk-settings"
     local secret_src="$NATIVEDESK_ASSET_DIR/nativedesk-secret"
@@ -402,7 +420,8 @@ Version=1.0
 Name=NativeDesk Settings
 GenericName=Settings
 Comment=Manage Termux, audio (incl. Bluetooth), Wi-Fi and camera for NativeDesk
-Exec=nativedesk-settings
+Exec=/data/data/com.termux/files/usr/bin/nativedesk-settings
+TryExec=/data/data/com.termux/files/usr/bin/nativedesk-settings
 Icon=preferences-system
 Terminal=false
 Categories=Settings;System;
@@ -412,6 +431,129 @@ SETTINGSOF
     log "NativeDesk Settings desktop app installed."
 }
 install_desktop_settings
+
+# Zed is always installed above. Give every DE an absolute-path menu entry so
+# launchers do not depend on the session PATH.
+install_zed_menu_entry() {
+    [ -x "$PREFIX/bin/zed" ] || fail "Zed is missing after installation."
+    cat >"$PREFIX/share/applications/dev.zed.Zed.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=Zed
+GenericName=Text Editor
+Comment=High-performance code editor
+Exec=$PREFIX/bin/zed %F
+TryExec=$PREFIX/bin/zed
+Icon=zed
+Terminal=false
+Categories=Development;TextEditor;IDE;
+MimeType=text/plain;inode/directory;
+StartupWMClass=zed
+EOF
+    update-desktop-database "$PREFIX/share/applications" 2>/dev/null || true
+}
+
+# Yapfast is a glibc binary. Keep the X11 display native and run only the app
+# in a minimal Debian proot container, as documented in README/CONCEPT.
+# The download is non-fatal: the launcher and menu entry always exist and
+# explain how to finish the install if the network fails.
+install_yapfast() {
+    local rootfs="$PREFIX/var/lib/proot-distro/containers/debian/rootfs"
+    local dest="$rootfs/usr/local/bin/yapfast"
+    local icon_dir="$PREFIX/share/icons/hicolor/scalable/apps"
+    mkdir -p "$PREFIX/share/applications" "$icon_dir"
+    if [ -s "$NATIVEDESK_ASSET_DIR/yapfast.svg" ]; then
+        cp "$NATIVEDESK_ASSET_DIR/yapfast.svg" "$icon_dir/yapfast.svg"
+    fi
+    cat >"$PREFIX/bin/yapfast" <<'YAPLAUNCHER'
+#!/data/data/com.termux/files/usr/bin/bash
+# Yapfast launcher: minimal Debian proot used only as an app container.
+# The X11 display and PulseAudio stay in Termux; only the app runs inside proot.
+set -e
+BIN="$PREFIX/var/lib/proot-distro/containers/debian/rootfs/usr/local/bin/yapfast"
+if [ ! -x "$BIN" ]; then
+    echo "Yapfast is not installed yet: its binary download during NativeDesk setup did not complete." >&2
+    echo "Re-run NativeDesk setup with network access, or set YAPFAST_BINARY_URL to a direct aarch64 yapfast binary URL and re-run setup." >&2
+    exit 127
+fi
+DISPLAY_NUM="${DISPLAY:-:0}"
+export DISPLAY="$DISPLAY_NUM"
+export XDG_RUNTIME_DIR="$PREFIX/tmp"
+exec proot-distro login debian --shared-x11 --shared-tmp \
+    --env "DISPLAY=$DISPLAY_NUM" \
+    --env "PULSE_SERVER=tcp:127.0.0.1:4712" \
+    --env "XDG_RUNTIME_DIR=/run/user/0" \
+    -- bash -c '
+        export XDG_RUNTIME_DIR=/run/user/0
+        mkdir -m 700 -p "$XDG_RUNTIME_DIR/keyring"
+        dbus-daemon --session --fork --address=unix:path=$XDG_RUNTIME_DIR/bus 2>&1 &
+        sleep 2
+        export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
+        gnome-keyring-daemon --start --components=secrets --foreground 2>&1 &
+        sleep 3
+        export GNOME_KEYRING_CONTROL="$XDG_RUNTIME_DIR/keyring"
+        export SSH_AUTH_SOCK="$XDG_RUNTIME_DIR/keyring/ssh"
+        export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
+        exec /usr/local/bin/yapfast "$@"
+    ' -- "$@"
+YAPLAUNCHER
+    chmod +x "$PREFIX/bin/yapfast"
+    cat >"$PREFIX/share/applications/yapfast.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Yapfast
+GenericName=Discord Client
+Comment=Lightweight Discord client (preinstalled by NativeDesk)
+Exec=$PREFIX/bin/yapfast --open-link %u
+TryExec=$PREFIX/bin/yapfast
+Icon=yapfast
+Terminal=false
+Categories=Network;InstantMessaging;Chat;
+MimeType=x-scheme-handler/yapfast;
+StartupWMClass=io.github.yapfast.Yapfast
+EOF
+    update-desktop-database "$PREFIX/share/applications" 2>/dev/null || true
+    if [ -x "$dest" ]; then
+        log "Yapfast already installed."
+        return 0
+    fi
+    if ! command -v proot-distro >/dev/null 2>&1; then
+        log "WARNING: proot-distro is unavailable; the Yapfast launcher is installed without the app."
+        return 0
+    fi
+    if [ ! -f "$rootfs/usr/bin/bash" ]; then
+        log "Installing minimal Debian container for Yapfast..."
+        if ! proot-distro install debian >>"$NATIVEDESK_LOG" 2>&1; then
+            log "WARNING: Debian container install failed; see $NATIVEDESK_LOG. The Yapfast launcher is installed without the app."
+            return 0
+        fi
+    fi
+    mkdir -p "$(dirname "$dest")"
+    proot-distro login debian --shared-tmp -- bash -c 'export DEBIAN_FRONTEND=noninteractive; apt-get update -qq && apt-get install -y -qq --no-install-recommends ca-certificates dbus gnome-keyring libx11-6 libxcb1 libxkbcommon0 libwayland-client0 libwayland-cursor0 libegl1 libgl1 libasound2 libpulse0 libglib2.0-0 libstdc++6 libdbus-1-3 libsndfile1' >>"$NATIVEDESK_LOG" 2>&1 || \
+        log "WARNING: some Yapfast runtime libraries could not be installed; see $NATIVEDESK_LOG."
+    local zip="$TMPDIR/yapfast-aarch64.zip"
+    rm -f "$zip"
+    if [ -n "${YAPFAST_BINARY_URL:-}" ]; then
+        curl -fLsS -o "$zip" "$YAPFAST_BINARY_URL" >>"$NATIVEDESK_LOG" 2>&1 || true
+    else
+        curl -fLsS -o "$zip" "https://github.com/Lamgerr/yapfast/releases/download/termux-aarch64/yapfast-aarch64.zip" >>"$NATIVEDESK_LOG" 2>&1 || true
+        if [ ! -s "$zip" ] && [ -n "${YAPFAST_GITHUB_TOKEN:-${GITHUB_TOKEN:-}}" ]; then
+            local token="${YAPFAST_GITHUB_TOKEN:-$GITHUB_TOKEN}"
+            curl -fLsS -H "Authorization: Bearer $token" -H "Accept: application/vnd.github+json" -o "$zip" \
+                "https://api.github.com/repos/Lamgerr/yapfast/actions/artifacts/15980536450/zip" >>"$NATIVEDESK_LOG" 2>&1 || true
+        fi
+    fi
+    if [ -s "$zip" ] && unzip -p "$zip" yapfast >"$dest.tmp" 2>>"$NATIVEDESK_LOG"; then
+        chmod +x "$dest.tmp"
+        mv "$dest.tmp" "$dest"
+        log "Yapfast installed."
+    else
+        rm -f "$dest.tmp"
+        log "WARNING: Yapfast binary download did not complete. The launcher and menu entry are installed; set YAPFAST_BINARY_URL and re-run setup to finish."
+    fi
+    rm -f "$zip"
+}
 
 XFCE_CONFIG="$HOME/.config/xfce4"
 mkdir -p "$XFCE_CONFIG"
@@ -429,6 +571,9 @@ fi
 
 # --------------------------------------------------------------------------
 progress "Configuring shell + theme + ${de_name} + rendering + session"
+log "Installing mandatory Zed and Yapfast menu entries."
+install_zed_menu_entry
+install_yapfast
 # Startup files must never download, install or block. Plugin clones happen
 # here, during setup, and the rc files only source files that already exist.
 remove_nativedesk_shell_block() {
@@ -528,6 +673,11 @@ chmod +x "$WELCOME_SCRIPT"
 # Setup never launches a display or a desktop component.
 progress "Verifying session"
 command -v kitty >/dev/null 2>&1 || fail "Kitty missing after installation."
+command -v zed >/dev/null 2>&1 || fail "Zed missing after installation."
+command -v yapfast >/dev/null 2>&1 || fail "Yapfast launcher missing after installation."
+if [ ! -x "$PREFIX/var/lib/proot-distro/containers/debian/rootfs/usr/local/bin/yapfast" ]; then
+    log "WARNING: Yapfast binary was not downloaded during setup (see warning above); its launcher is installed and explains how to finish."
+fi
 command -v python3 >/dev/null 2>&1 || fail "python3 is missing after installation."
 command -v nativedesk-settings >/dev/null 2>&1 || fail "NativeDesk Settings app missing after installation."
 command -v nativedesk-mirror >/dev/null 2>&1 || fail "nativedesk-mirror command missing after installation."
@@ -538,7 +688,8 @@ command -v tx11start >/dev/null 2>&1 || fail "tx11start compatibility launcher m
 command -v dbus-launch >/dev/null 2>&1 || fail "dbus-launch is missing after installing dbus."
 verify_de_commands() {
     case "$de_name" in
-    xfce) for program in xfce4-session xfwm4 xfce4-panel xfdesktop xfsettingsd xfce4-notifyd; do command -v "$program" >/dev/null 2>&1 || fail "$program is missing after installing XFCE."; done ;;
+    xfce) for program in xfce4-session xfwm4 xfce4-panel xfdesktop xfsettingsd; do command -v "$program" >/dev/null 2>&1 || fail "$program is missing after installing XFCE."; done
+        [ -x "$PREFIX/lib/xfce4/notifyd/xfce4-notifyd" ] || command -v xfce4-notifyd >/dev/null 2>&1 || fail "xfce4-notifyd is missing after installing XFCE." ;;
     lxqt) for program in lxqt-session lxqt-panel pcmanfm-qt; do command -v "$program" >/dev/null 2>&1 || fail "$program is missing after installing LXQt."; done ;;
     mate) for program in mate-session marco mate-panel caja mate-settings-daemon mate-notification-daemon; do command -v "$program" >/dev/null 2>&1 || fail "$program is missing after installing MATE."; done ;;
     cinnamon) for program in cinnamon-session cinnamon nemo cinnamon-settings-daemon cinnamon-notification-daemon; do command -v "$program" >/dev/null 2>&1 || fail "$program is missing after installing Cinnamon."; done ;;
