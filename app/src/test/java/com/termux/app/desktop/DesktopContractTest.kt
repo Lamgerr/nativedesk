@@ -267,7 +267,7 @@ class DesktopContractTest {
         assertTrue(text.contains("val optionalComponents = listOf(\"xfdesktop\", \"polkit-gnome-authentication-agent-1\", \"thunar\")"))
         assertTrue(text.contains("HealthStatus.FAILED"))
         assertTrue(text.contains("repairTimes.size >= 3"))
-        assertTrue(text.contains("Automatic repair is paused."))
+        assertTrue(text.contains("Safe mode: automatic repair paused."))
     }
 
     @Test
