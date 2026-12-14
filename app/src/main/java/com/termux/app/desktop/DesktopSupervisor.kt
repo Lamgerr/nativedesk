@@ -84,11 +84,38 @@ class DesktopSupervisor(
 
     private val repairLock = InstallLock(paths.repairLockFile)
     private val repairTimes = ArrayDeque<Long>()
+    private val healthFailureTimes = ArrayDeque<Long>()
     private var repairing = false
+    private var healthBackoff = false
     private var consecutiveFailures = 0
     private var nextRepairAt = 0L
 
-    suspend fun check(requireSurface: Boolean = false): HealthReport = withContext(Dispatchers.IO) {
+    suspend fun check(requireSurface: Boolean = false, recordFailures: Boolean = true): HealthReport {
+        val report = checkInternal(requireSurface)
+        if (!recordFailures) return report
+        if (report.status == HealthStatus.DOWN || report.status == HealthStatus.FAILED) {
+            val now = clock()
+            healthFailureTimes.removeAll { it < now - 60_000L }
+            healthFailureTimes.addLast(now)
+            if (healthFailureTimes.size >= 3) {
+                healthBackoff = true
+                log("health check failed three times in 60 seconds; automatic repair paused")
+                val paused = report.copy(
+                    status = HealthStatus.DEGRADED,
+                    message = "Desktop needs attention. Automatic repair is paused.",
+                )
+                _health.value = paused
+                store.write(paused)
+                return paused
+            }
+        } else {
+            healthFailureTimes.clear()
+            healthBackoff = false
+        }
+        return report
+    }
+
+    private suspend fun checkInternal(requireSurface: Boolean): HealthReport = withContext(Dispatchers.IO) {
         val checks = mutableListOf<HealthCheck>()
         var degraded = false
 
@@ -124,9 +151,9 @@ class DesktopSupervisor(
             return@withContext publish(checks, "display", "The display server is not answering.", degraded)
         }
 
-        // D-Bus and the window manager are required for an interactive desktop.
-        // The panel and file manager are useful but may start after the first
-        // frame, so their absence is degraded, not a reason to restart X.
+        // D-Bus is required for an interactive session. For XFCE the core
+        // components decide whether the desktop is usable; xfdesktop, polkit
+        // and thunar are informational and only lower the result to DEGRADED.
         var sessionPid = runCatching { paths.sessionPidFile.readText().trim().toInt() }.getOrNull()
         var sessionName = sessionPid?.let(processName)
         if (sessionName == null) {
@@ -148,57 +175,73 @@ class DesktopSupervisor(
             return@withContext publish(checks, "dbus", "The desktop session is not running.", degraded)
         }
         val desktop = readConfigValue(paths.profile, "de_name", "xfce")
-        val wmPattern = when (desktop) {
-            "lxqt", "plasma" -> "[o]penbox|[k]win_x11"
-            "mate" -> "[m]arco"
-            "cinnamon" -> "[c]innamon"
-            "gnome" -> "[g]nome-shell"
-            "openbox" -> "[o]penbox"
-            "i3wm" -> "[i]3"
-            "awesome" -> "[a]wesome"
-            "bspwm" -> "[b]spwm"
-            "dwm" -> "[d]wm"
-            "fluxbox" -> "[f]luxbox"
-            "icewm" -> "[i]cewm"
-            "wmaker" -> "[w]maker"
-            else -> "[x]fwm4"
-        }
-        val wm = run("pgrep -f '$wmPattern'", 3_000)
-        if (!add("window-manager", wm.succeeded, if (wm.succeeded) "Window manager is running." else "Window manager is not running.")) {
-            return@withContext publish(checks, "window-manager", "The desktop session is not running.", degraded)
-        }
-        val panelPattern = when (desktop) {
-            "lxqt" -> "[l]xqt-panel"
-            "mate" -> "[m]ate-panel"
-            "plasma" -> "[p]lasmashell"
-            "cinnamon" -> "[c]innamon"
-            else -> "[x]fce4-panel|[p]olybar"
-        }
-        val panel = run("pgrep -f '$panelPattern'", 3_000)
-        add("panel", panel.succeeded, if (panel.succeeded) "Panel is running." else "Panel is not running yet.", hard = false)
-        val fileManagerPattern = when (desktop) {
-            "lxqt" -> "[p]cmanfm-qt"
-            "mate" -> "[c]aja"
-            "plasma" -> "[d]olphin|[n]autilus"
-            "cinnamon" -> "[n]emo"
-            "gnome" -> "[n]autilus"
-            else -> "[t]hunar|[n]emo|[c]aja"
-        }
-        val fileManager = run("pgrep -f '$fileManagerPattern'", 3_000)
-        add("file-manager", fileManager.succeeded, if (fileManager.succeeded) "File manager is running." else "File manager is not running yet.", hard = false)
-        val desktopPattern = when (desktop) {
-            "lxqt" -> "[p]cmanfm-qt"
-            "mate" -> "[c]aja"
-            "plasma" -> "[p]lasmashell"
-            "cinnamon" -> "[n]emo"
-            "gnome" -> "[n]autilus"
-            "xfce" -> "[x]fdesktop"
-            else -> ""
-        }
-        if (desktopPattern.isNotEmpty()) {
-            val desktopProcess = run("pgrep -f '$desktopPattern'", 3_000)
-            add("desktop", desktopProcess.succeeded,
-                if (desktopProcess.succeeded) "Desktop window is running." else "Desktop window is not running yet.", hard = false)
+        if (desktop == "xfce") {
+            val coreOk = coreComponents.all(::isProcessRunning)
+            if (!add("core-components", coreOk,
+                    if (coreOk) "Core desktop components are running." else "A core desktop component is not running.")) {
+                return@withContext publish(
+                    checks,
+                    "core-components",
+                    "The desktop session is not running.",
+                    degraded,
+                    HealthStatus.FAILED,
+                )
+            }
+            val optionalOk = optionalComponents.all(::isProcessRunning)
+            add("optional-components", optionalOk,
+                if (optionalOk) "Optional desktop components are running." else "Optional desktop components are not running.", hard = false)
+        } else {
+            val wmPattern = when (desktop) {
+                "lxqt", "plasma" -> "[o]penbox|[k]win_x11"
+                "mate" -> "[m]arco"
+                "cinnamon" -> "[c]innamon"
+                "gnome" -> "[g]nome-shell"
+                "openbox" -> "[o]penbox"
+                "i3wm" -> "[i]3"
+                "awesome" -> "[a]wesome"
+                "bspwm" -> "[b]spwm"
+                "dwm" -> "[d]wm"
+                "fluxbox" -> "[f]luxbox"
+                "icewm" -> "[i]cewm"
+                "wmaker" -> "[w]maker"
+                else -> "[x]fwm4"
+            }
+            val wm = run("pgrep -f '$wmPattern'", 3_000)
+            if (!add("window-manager", wm.succeeded, if (wm.succeeded) "Window manager is running." else "Window manager is not running.")) {
+                return@withContext publish(checks, "window-manager", "The desktop session is not running.", degraded)
+            }
+            val panelPattern = when (desktop) {
+                "lxqt" -> "[l]xqt-panel"
+                "mate" -> "[m]ate-panel"
+                "plasma" -> "[p]lasmashell"
+                "cinnamon" -> "[c]innamon"
+                else -> "[x]fce4-panel|[p]olybar"
+            }
+            val panel = run("pgrep -f '$panelPattern'", 3_000)
+            add("panel", panel.succeeded, if (panel.succeeded) "Panel is running." else "Panel is not running yet.", hard = false)
+            val fileManagerPattern = when (desktop) {
+                "lxqt" -> "[p]cmanfm-qt"
+                "mate" -> "[c]aja"
+                "plasma" -> "[d]olphin|[n]autilus"
+                "cinnamon" -> "[n]emo"
+                "gnome" -> "[n]autilus"
+                else -> "[t]hunar|[n]emo|[c]aja"
+            }
+            val fileManager = run("pgrep -f '$fileManagerPattern'", 3_000)
+            add("file-manager", fileManager.succeeded, if (fileManager.succeeded) "File manager is running." else "File manager is not running yet.", hard = false)
+            val desktopPattern = when (desktop) {
+                "lxqt" -> "[p]cmanfm-qt"
+                "mate" -> "[c]aja"
+                "plasma" -> "[p]lasmashell"
+                "cinnamon" -> "[n]emo"
+                "gnome" -> "[n]autilus"
+                else -> ""
+            }
+            if (desktopPattern.isNotEmpty()) {
+                val desktopProcess = run("pgrep -f '$desktopPattern'", 3_000)
+                add("desktop", desktopProcess.succeeded,
+                    if (desktopProcess.succeeded) "Desktop window is running." else "Desktop window is not running yet.", hard = false)
+            }
         }
 
         val audio = run("pactl info", 4_000)
@@ -242,6 +285,10 @@ class DesktopSupervisor(
             return publish(listOf(HealthCheck("setup", false, "Setup is still running.")), "setup", "Finish setup first.", false)
         }
         if (repairing) return _health.value
+        if (healthBackoff) {
+            log("repair skipped: health checks failed three times in 60 seconds")
+            return _health.value
+        }
         val handle = repairLock.tryAcquire(now = clock()) ?: run {
             log("repair skipped: another repair owns the lock")
             return _health.value
@@ -259,7 +306,7 @@ class DesktopSupervisor(
                 return publish(listOf(HealthCheck("crash-loop", false, "Three repairs in five minutes.")), "crash-loop", "Safe mode: automatic repair paused.", false, HealthStatus.FAILED)
             }
             repairTimes.addLast(now)
-            val before = report ?: check()
+            val before = report ?: check(recordFailures = false)
             val failing = before.failingCheck ?: "session"
             _health.value = HealthReport(HealthStatus.REPAIRING, failing, "Repairing the desktop…", before.checks, now)
             log("repair start: failing=$failing")
@@ -275,7 +322,7 @@ class DesktopSupervisor(
             for ((name, action) in rungs) {
                 log("repair rung: $name")
                 action()
-                val after = check()
+                val after = check(recordFailures = false)
                 if (after.status == HealthStatus.HEALTHY || after.status == HealthStatus.DEGRADED) {
                     consecutiveFailures = 0
                     nextRepairAt = 0L
@@ -390,12 +437,24 @@ class DesktopSupervisor(
         log("safe mode enabled after repeated repairs")
     }
 
+    private fun isProcessRunning(name: String): Boolean {
+        if (name.isEmpty()) return false
+        val pattern = "[${name.first()}]${name.drop(1)}"
+        return run("pgrep -f '$pattern'", 3_000).succeeded
+    }
+
     private fun run(command: String, timeoutMs: Long): CommandResult {
         val shell = if (paths.bash.isFile) paths.bash.absolutePath else "/system/bin/sh"
         return runner.run(listOf(shell, "-lc", command), paths.environment(), paths.home, timeoutMs)
     }
 
     companion object {
+        /** XFCE needs these before the desktop can be considered usable. */
+        val coreComponents = listOf("xfce4-session", "xfwm4", "xfce4-panel")
+
+        /** Missing optional components only reduce the status to DEGRADED. */
+        val optionalComponents = listOf("xfdesktop", "polkit-gnome-authentication-agent-1", "thunar")
+
         /**
          * DEGRADED is still usable and DOWN is a failed check awaiting the
          * user. Only a FAILED report may trigger an automatic repair.

@@ -117,6 +117,13 @@ public final class NativeDeskProvisioner {
             for (String name : new String[]{"startup-zshrc", "startup-bashrc"}) {
                 copyAssetAtomic(appContext, ASSET_DIRECTORY + "/" + name, new File(nativeDeskDirectory, name));
             }
+            // Settings is a Python script, not a generated binary. Install it
+            // on every support refresh so existing installs and upgrades get
+            // the command even when the setup questionnaire is not re-run.
+            File settingsSource = new File(nativeDeskDirectory, "nativedesk-settings.py");
+            copyAssetAtomic(appContext, ASSET_DIRECTORY + "/nativedesk-settings.py", settingsSource);
+            copyAssetAtomic(appContext, ASSET_DIRECTORY + "/nativedesk-settings.py", new File(prefixBin, "nativedesk-settings"));
+            copyAssetAtomic(appContext, ASSET_DIRECTORY + "/nativedesk-settings.py", new File(prefixBin, "nativedesk-secret"));
             // Existing installs must pick up setup fixes too. Without this a
             // stale script with a removed package name keeps failing forever.
             for (String name : new String[]{"setup-nativedesk.sh", "setup-termux-desktop-nativedesk"}) {
@@ -139,7 +146,9 @@ public final class NativeDeskProvisioner {
     private static void writeAppEnv(Context context, File nativeDeskDirectory) throws IOException {
         ApplicationInfo info = context.getApplicationInfo();
         String nativeLibraryDir = info.nativeLibraryDir == null ? "" : info.nativeLibraryDir;
-        String env = "NATIVEDESK_APP_ID='" + shellQuote(com.termux.BuildConfig.APPLICATION_ID) + "'\n"
+        String env = "HOME='" + shellQuote(new File(context.getFilesDir(), "home").getAbsolutePath()) + "'\n"
+            + "PREFIX='" + shellQuote(new File(context.getFilesDir(), "usr").getAbsolutePath()) + "'\n"
+            + "NATIVEDESK_APP_ID='" + shellQuote(com.termux.BuildConfig.APPLICATION_ID) + "'\n"
             + "NATIVEDESK_APK_PATH='" + shellQuote(info.sourceDir) + "'\n"
             + "NATIVEDESK_NATIVE_LIB_DIR='" + shellQuote(nativeLibraryDir) + "'\n"
             + "NATIVEDESK_CLIENT_COMMIT='" + shellQuote(com.termux.x11.BuildConfig.COMMIT) + "'\n";

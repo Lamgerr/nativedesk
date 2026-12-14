@@ -26,6 +26,8 @@ class DesktopSupervisorTest {
         packagesOk: Boolean = true,
         fileManagerOk: Boolean = true,
         windowManagerOk: Boolean = true,
+        coreOk: Boolean = true,
+        optionalOk: Boolean = true,
         sessionPidAlive: Boolean = true,
         discoveredSessionPid: Int? = null,
         free: Long = 10L * 1024 * 1024 * 1024,
@@ -48,8 +50,11 @@ class DesktopSupervisorTest {
                 script.contains("xdpyinfo") && !displayOk() -> CommandResult(1, stderr = "display down")
                 script == "timeout 5 xset q" && !renderOk -> CommandResult(1, stderr = "no render")
                 script.contains("dpkg --audit") && !packagesOk -> CommandResult(1, stderr = "packages need repair")
-                script.contains("[t]hunar") && !fileManagerOk -> CommandResult(1)
-                script.contains("[x]fwm4") && !windowManagerOk -> CommandResult(1)
+                script.contains("[x]fce4-session") && !coreOk -> CommandResult(1)
+                script.contains("[x]fwm4") && (!coreOk || !windowManagerOk) -> CommandResult(1)
+                script.contains("[x]fce4-panel") && !coreOk -> CommandResult(1)
+                (script.contains("[x]fdesktop") || script.contains("[p]olkit-gnome")) && !optionalOk -> CommandResult(1)
+                script.contains("[t]hunar") && (!optionalOk || !fileManagerOk) -> CommandResult(1)
                 script.contains("[x]fce4-session") && discoveredSessionPid != null ->
                     CommandResult(0, stdout = "$discoveredSessionPid\n")
                 else -> CommandResult(0)
@@ -129,19 +134,32 @@ class DesktopSupervisorTest {
     }
 
     @Test
-    fun lateFileManagerIsDegradedNotDown() = runBlocking {
-        val f = fixture(fileManagerOk = false)
+    fun missingOptionalXfceComponentsIsDegradedNotFailed() = runBlocking {
+        val f = fixture(optionalOk = false)
         val report = f.supervisor.check()
         assertEquals(HealthStatus.DEGRADED, report.status)
-        assertTrue(report.checks.any { it.name == "file-manager" && !it.ok })
+        assertTrue(report.checks.any { it.name == "optional-components" && !it.ok })
+        assertFalse(report.status == HealthStatus.FAILED)
     }
 
     @Test
-    fun missingWindowManagerIsDown() = runBlocking {
+    fun missingCoreXfceComponentFails() = runBlocking {
         val f = fixture(windowManagerOk = false)
         val report = f.supervisor.check()
-        assertEquals(HealthStatus.DOWN, report.status)
-        assertEquals("window-manager", report.failingCheck)
+        assertEquals(HealthStatus.FAILED, report.status)
+        assertEquals("core-components", report.failingCheck)
+    }
+
+    @Test
+    fun threeFailedChecksInOneMinutePauseAutomaticRepair() = runBlocking {
+        val f = fixture(displayOk = { false })
+        assertEquals(HealthStatus.DOWN, f.supervisor.check().status)
+        assertEquals(HealthStatus.DOWN, f.supervisor.check().status)
+        assertEquals(HealthStatus.DEGRADED, f.supervisor.check().status)
+        val starts = f.runner.starts.size
+        val repair = f.supervisor.repair(HealthReport(HealthStatus.FAILED, "display"))
+        assertEquals(HealthStatus.DEGRADED, repair.status)
+        assertEquals(starts, f.runner.starts.size)
     }
 
     @Test

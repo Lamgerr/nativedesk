@@ -27,6 +27,11 @@ import time
 import uuid
 from pathlib import Path
 
+if __name__ == "__main__" and len(sys.argv) > 1 and sys.argv[1] in ("-h", "--help"):
+    print("usage: nativedesk-settings [--help]")
+    print("Open the NativeDesk control panel inside the desktop.")
+    raise SystemExit(0)
+
 import gi
 
 gi.require_version("Gtk", "3.0")
@@ -1589,6 +1594,10 @@ def cli_secret(argv):
 
 
 def main():
+    if len(sys.argv) > 1 and sys.argv[1] in ("-h", "--help"):
+        print("usage: nativedesk-settings [--help]")
+        print("Open the NativeDesk control panel inside the desktop.")
+        return
     invoked_as_secret = "secret" in Path(sys.argv[0]).name
     if len(sys.argv) > 1 and sys.argv[1] == "secret":
         raise SystemExit(cli_secret(sys.argv[2:]))
