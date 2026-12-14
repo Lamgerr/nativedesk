@@ -32,6 +32,12 @@ class ScriptLintTest {
     }
 
     @Test
+    fun compatibilityLaunchersParseWithBash() {
+        assertEquals(0, run(listOf("bash", "-n", asset("tx11start").absolutePath)))
+        assertEquals(0, run(listOf("bash", "-n", asset("tx11stop").absolutePath)))
+    }
+
+    @Test
     fun ndSessionPassesShellcheckWhenInstalled() {
         val shellcheck = ProcessBuilder("sh", "-c", "command -v shellcheck").start()
         val available = shellcheck.waitFor(5, TimeUnit.SECONDS) && shellcheck.exitValue() == 0

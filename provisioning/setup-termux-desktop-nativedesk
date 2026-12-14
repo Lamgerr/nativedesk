@@ -435,6 +435,14 @@ fi
 cp "$NATIVEDESK_ASSET_DIR/nd-session" "$ND_SESSION"
 chmod 755 "$ND_SESSION"
 
+for launcher in tx11start tx11stop; do
+    src="$NATIVEDESK_ASSET_DIR/$launcher"
+    if [ -f "$src" ]; then
+        cp "$src" "$PREFIX/bin/$launcher"
+        chmod 755 "$PREFIX/bin/$launcher"
+    fi
+done
+
 # First-boot welcome window. It is installed but only launched once by the session.
 WELCOME_SCRIPT="$HOME/.local/bin/nativedesk-welcome"
 cat >"$WELCOME_SCRIPT" <<'EOF'
@@ -469,6 +477,7 @@ command -v nativedesk-mirror >/dev/null 2>&1 || fail "nativedesk-mirror command 
 command -v nativedesk-secret >/dev/null 2>&1 || fail "nativedesk-secret CLI missing after installation."
 command -v "${de_startup:-xfce4-session}" >/dev/null 2>&1 || fail "Selected desktop startup ${de_startup:-xfce4-session} missing after installation."
 command -v nd-session >/dev/null 2>&1 || fail "Desktop session launcher missing after installation."
+command -v tx11start >/dev/null 2>&1 || fail "tx11start compatibility launcher missing after installation."
 command -v dbus-launch >/dev/null 2>&1 || fail "dbus-launch is missing after installing dbus."
 verify_de_commands() {
     case "$de_name" in

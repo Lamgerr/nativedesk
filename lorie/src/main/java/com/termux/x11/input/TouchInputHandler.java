@@ -528,13 +528,9 @@ public class TouchInputHandler {
             case "send volume down": return (key, down) -> mActivity.getLorieView().sendKeyEvent(0, KEYCODE_VOLUME_DOWN, down);
             case "send media action": return (key, down) -> mActivity.getLorieView().sendKeyEvent(0, key, down);
             case "toggle soft keyboard":
+                return (key, down) -> { if (down) mActivity.toggleKeyboardVisibility(); };
             case "toggle additional key bar":
-                return (key, down) -> {
-                    if (down) mActivity.sendBroadcast(new Intent(MainActivity.ACTION_CUSTOM)
-                        .putExtra("what", name)
-                        .putExtra(CmdEntryPoint.EXTRA_DOCUMENT_TAG, mActivity.getTag())
-                        .setPackage(mActivity.getPackageName()));
-                };
+                return (key, down) -> { if (down) mActivity.toggleAdditionalKeyBar(); };
             default: return noAction;
         }
     }
@@ -943,6 +939,22 @@ public class TouchInputHandler {
                 return true;
         }
         return false;
+    }
+
+    /**
+     * Applies the configured Back action. Called by both the key listener and
+     * the Android 13+ predictive-back callback, never by a rebroadcast loop.
+     */
+    public boolean handleBackButton() {
+        if (!mActivity.getLorieView().connected()) {
+            mActivity.finish();
+            return true;
+        }
+        if (backButtonAction == null || backButtonAction == noAction)
+            return false;
+        backButtonAction.accept(KEYCODE_BACK, true);
+        backButtonAction.accept(KEYCODE_BACK, false);
+        return true;
     }
 
     public boolean sendKeyEvent(KeyEvent e) {

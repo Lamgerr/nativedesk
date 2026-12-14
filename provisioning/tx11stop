@@ -1,0 +1,10 @@
+#!/data/data/com.termux/files/usr/bin/bash
+# Stop the NativeDesk X server, audio, keyring and desktop session.
+set -u
+export HOME="${HOME:-/data/data/com.termux/files/home}"
+export PREFIX="${PREFIX:-/data/data/com.termux/files/usr}"
+export TMPDIR="${TMPDIR:-$PREFIX/tmp}"
+export PATH="$PREFIX/bin:$HOME/.local/bin:$PATH"
+pkill -f '[p]ulseaudio' >/dev/null 2>&1 || true
+pkill -f '[g]nome-keyring-daemon' >/dev/null 2>&1 || true
+nd-session stop "tx11stop" || true

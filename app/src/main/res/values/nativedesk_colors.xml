@@ -1,3 +1,11 @@
 <resources>
     <color name="nativedesk_icon_background">#8BB8F4</color>
+    <color name="nd_bg">#05080D</color>
+    <color name="nd_card">#121A25</color>
+    <color name="nd_hi">#1A2433</color>
+    <color name="nd_text">#E4EBF6</color>
+    <color name="nd_text2">#A3B2C7</color>
+    <color name="nd_primary">#9ECAFF</color>
+    <color name="nd_on_primary">#00315A</color>
+    <color name="nd_line">#2A384C</color>
 </resources>

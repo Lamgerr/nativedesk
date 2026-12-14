@@ -51,11 +51,13 @@ jobs:
           bash -n app/src/main/assets/nativedesk/nd-session
           bash -n app/src/main/assets/nativedesk/nd-x11
           bash -n app/src/main/assets/nativedesk/nativedesk-health.sh
+          bash -n app/src/main/assets/nativedesk/tx11start
+          bash -n app/src/main/assets/nativedesk/tx11stop
           bash -n provisioning/nd-session
           bash -n provisioning/nd-x11
           bash -n tools/nd-x11-selftest.sh
           bash -n tools/nd-collect.sh
-          shellcheck -S warning app/src/main/assets/nativedesk/nd-session app/src/main/assets/nativedesk/nd-x11 app/src/main/assets/nativedesk/nativedesk-health.sh provisioning/nd-session provisioning/nd-x11 tools/nd-x11-selftest.sh tools/nd-collect.sh
+          shellcheck -S warning app/src/main/assets/nativedesk/nd-session app/src/main/assets/nativedesk/nd-x11 app/src/main/assets/nativedesk/nativedesk-health.sh app/src/main/assets/nativedesk/tx11start app/src/main/assets/nativedesk/tx11stop provisioning/nd-session provisioning/nd-x11 tools/nd-x11-selftest.sh tools/nd-collect.sh
 
       - name: Resolve app version and release tag
         env:
