@@ -53,7 +53,9 @@ No Linux VM or managed rootfs is required. (Yapfast, a glibc binary, runs in a m
 - `arm64-v8a` recommended
 
 > [!WARNING]
-> NativeDesk uses the `com.termux` package identity. **Uninstall stock Termux, Termux:X11, and any Termux plugins before installing** — Android cannot co-install them, and mixed signatures will fail with `INSTALL_FAILED_SHARED_USER_INCOMPATIBLE`. Back up `$HOME` contents you need first.
+> NativeDesk uses the `com.termux` package identity. **Uninstall stock Termux and Termux:X11 before installing** — Android cannot co-install two apps with the same package name, and a different signature fails with `INSTALL_FAILED_SHARED_USER_INCOMPATIBLE`. Back up `$HOME` contents you need first.
+>
+> On Android 13+, NativeDesk no longer joins the `com.termux` shared UID for new installs (`sharedUserMaxSdkVersion="32"`), so Termux plugins do not block installation. On Android 12 and older, uninstall Termux plugins too.
 
 ## Installation
 
@@ -69,7 +71,8 @@ No Linux VM or managed rootfs is required. (Yapfast, a glibc binary, runs in a m
 - Uninstall stock Termux, Termux:X11, and all Termux plugins. NativeDesk uses the `com.termux` identity and cannot co-install with them.
 - If an older NativeDesk build was signed by another builder, uninstall it first. Android will not replace an app with a different signing key.
 - Keep at least 1 GB free for the APK download and package staging. Setup then needs 5 GB free.
-- Releases from v0.11.13 are non-debuggable and signed with both v1 and v2 schemes. Re-download the APK from the latest GitHub release instead of reusing an older file.
+- Releases from v0.11.21 are non-debuggable and signed with v1, v2, and v3 schemes. Re-download the APK from the latest GitHub release instead of reusing an older file.
+- If the APK still says "App not installed", check for a leftover `com.termux` package or a Termux plugin signed with another key. Uninstall every Termux-family app, reboot, then install again.
 
 ## First launch
 
