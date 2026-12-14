@@ -16,8 +16,8 @@ class NdSessionScriptTest {
         assertTrue(script.contains("setsid"))
         assertTrue(script.contains("kill -TERM -\"\$g\""))
         assertTrue(script.contains("PGIDFILE"))
-        assertTrue(script.contains("CmdEntryPoint"))
-        assertFalse(script.contains("command -v termux-x11"))
+        assertFalse(script.contains("CmdEntryPoint"))
+        assertTrue(script.contains("\"\$PREFIX/bin/termux-x11\""))
     }
 
     @Test

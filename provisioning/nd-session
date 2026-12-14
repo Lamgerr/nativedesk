@@ -53,10 +53,10 @@ x_alive() {
     p=$(x_pid)
     [ -n "$p" ] && kill -0 "$p" 2>/dev/null || return 1
     [ -r "/proc/$p/comm" ] || return 1
-    grep -Eq 'app_process|Xwayland|nd-x11' "/proc/$p/comm" 2>/dev/null
+    grep -Eq 'termux-x11|app_process|Xwayland|nd-x11' "/proc/$p/comm" 2>/dev/null
 }
 x_discover_pid() {
-    pgrep -f '[c]om.termux.x11.CmdEntryPoint :0' 2>/dev/null | head -n 1
+    pgrep -f '[t]ermux-x11 :0' 2>/dev/null | head -n 1
 }
 x_repair_pidfile() {
     local p
@@ -121,22 +121,22 @@ desktop_current() {
 desktop_required() {
     case "$(desktop_session)" in
     xfce4-session)
-        printf '%s\n' '[x]fce4-session' '[x]fwm4' '[x]fce4-panel' '[x]fdesktop' '[x]fsettingsd' '[x]fce4-notifyd' '[p]olkit-gnome-authentication-agent-1'
+        printf '%s\n' '[x]fce4-session' '[x]fwm4' '[x]fce4-panel' '[x]fdesktop' '[x]fsettingsd' '[x]fce4-notifyd'
         ;;
     lxqt-session)
-        printf '%s\n' '[l]xqt-session' '[o]penbox|[k]win_x11' '[l]xqt-panel' '[p]cmanfm-qt' '[l]xqt-settings' '[p]olkit-gnome-authentication-agent-1'
+        printf '%s\n' '[l]xqt-session' '[o]penbox|[k]win_x11' '[l]xqt-panel' '[p]cmanfm-qt' '[l]xqt-settings'
         ;;
     mate-session)
-        printf '%s\n' '[m]ate-session' '[m]arco' '[m]ate-panel' '[c]aja' '[m]ate-settings-daemon' '[m]ate-notification-daemon' '[p]olkit-gnome-authentication-agent-1'
+        printf '%s\n' '[m]ate-session' '[m]arco' '[m]ate-panel' '[c]aja' '[m]ate-settings-daemon' '[m]ate-notification-daemon'
         ;;
     cinnamon-session)
-        printf '%s\n' '[c]innamon-session' '[c]innamon' '[n]emo' '[c]innamon-settings-daemon' '[c]innamon-notification-daemon' '[p]olkit-gnome-authentication-agent-1'
+        printf '%s\n' '[c]innamon-session' '[c]innamon' '[n]emo' '[c]innamon-settings-daemon' '[c]innamon-notification-daemon'
         ;;
     startplasma-x11)
         printf '%s\n' '[s]tartplasma-x11|[k]win_x11' '[p]lasmashell' '[p]olkit-kde-authentication-agent-1'
         ;;
     gnome-session)
-        printf '%s\n' '[g]nome-session' '[g]nome-shell' '[n]autilus' '[g]nome-settings-daemon' '[p]olkit-gnome-authentication-agent-1'
+        printf '%s\n' '[g]nome-session' '[g]nome-shell' '[n]autilus' '[g]nome-settings-daemon'
         ;;
     openbox-session)
         printf '%s\n' '[o]penbox-session|[o]penbox' '[p]olybar|[t]int2'
@@ -277,12 +277,20 @@ start_x() {
         echo "NativeDesk display environment is incomplete; run setup again." >&2
         return 1
     fi
+    if [ ! -x "$PREFIX/bin/termux-x11" ]; then
+        log_reason "X start refused: $PREFIX/bin/termux-x11 is missing or not executable"
+        echo "NativeDesk display loader is missing; run setup again." >&2
+        return 1
+    fi
     log_reason "X start: $reason"
     setsid env -u LD_PRELOAD \
+        NATIVEDESK_APK_PATH="$NATIVEDESK_APK_PATH" \
+        NATIVEDESK_NATIVE_LIB_DIR="$NATIVEDESK_NATIVE_LIB_DIR" \
+        NATIVEDESK_CLIENT_COMMIT="${NATIVEDESK_CLIENT_COMMIT:-}" \
         ND_X11_NATIVE_DIR="$NATIVEDESK_NATIVE_LIB_DIR" \
         NATIVEDESK_GPU_BACKEND="${NATIVEDESK_GPU_BACKEND:-virgl}" \
         CLASSPATH="$NATIVEDESK_APK_PATH" \
-        /system/bin/app_process -Xnoimage-dex2oat / com.termux.x11.CmdEntryPoint "$DISPLAY" \
+        "$PREFIX/bin/termux-x11" "$DISPLAY" \
         </dev/null >>"$LOG" 2>&1 &
     echo $! >"$X_PIDFILE"
     for _ in $(seq 1 100); do

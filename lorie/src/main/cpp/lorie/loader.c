@@ -20,6 +20,9 @@
 #include "IRemoteCmdImterface.h"
 #include LOADER
 
+static const char *entryPointClass(void);
+static const char *preferenceReceiver(void);
+
 /* Runs `CmdEntryPoint --client-info` in app_process; returns its output: the APK path line and the recordings */
 static bool askClientInfo(const char *apk, char *output, size_t size) {
     int out[2];
@@ -29,7 +32,7 @@ static bool askClientInfo(const char *apk, char *output, size_t size) {
     if (pid == 0) {
         dup2(out[1], 1);
         setenv("CLASSPATH", apk, 1);
-        execl("/system/bin/app_process", "app_process", "-Xnoimage-dex2oat", "/", ENTRY_POINT, "--client-info", NULL);
+        execl("/system/bin/app_process", "app_process", "-Xnoimage-dex2oat", "/", entryPointClass(), "--client-info", NULL);
         _exit(127);
     }
     close(out[1]);
@@ -360,7 +363,7 @@ __attribute__((visibility("default"))) int lorieMain(int argc, char **argv, cons
     const char *entryPoint = getenv("TERMUX_X11_LOADER_OVERRIDE_CMDENTRYPOINT_CLASS");
     if (!entryPoint && argc == 2 && !strcmp(argv[1], "--probe"))
         return probe(apk);
-    if (entryPoint && !strcmp(entryPoint, "com.termux.x11.LoriePreferences$Receiver"))
+    if (entryPoint && !strcmp(entryPoint, preferenceReceiver()))
         return preferences(argc, argv, apk);
     return startAppProcess(argc, argv, apk);
 }

@@ -29,6 +29,7 @@ import com.termux.app.desktop.HealthStatus
 import com.termux.app.desktop.DiagnosticsReader
 import com.termux.app.desktop.ProcessCommandRunner
 import com.termux.app.desktop.StateStore
+import com.termux.app.desktop.TermuxX11Loader
 import com.termux.app.desktop.StorageRequirements
 import com.termux.app.desktop.checkStorage
 import com.termux.app.desktop.formatBytes
@@ -69,6 +70,15 @@ class DesktopSessionService : Service() {
             paths = paths,
             runner = runner,
             machine = machine,
+            ensureLoader = {
+                TermuxX11Loader.ensureInstalled(
+                    this@DesktopSessionService,
+                    paths,
+                    runner,
+                    com.termux.x11.BuildConfig.COMMIT,
+                    log = { DesktopLog.append(paths.desktopLogFile, it) },
+                )
+            },
             log = { DesktopLog.append(paths.desktopLogFile, it) },
         )
         supervisor = DesktopSupervisor(

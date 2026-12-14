@@ -18,6 +18,7 @@ class DesktopSessionTest {
     private fun fixture(
         processAlive: (Int) -> Boolean = { true },
         socketCheck: (java.io.File, Long) -> Boolean = { _, _ -> true },
+        ensureLoader: () -> Boolean = { true },
         handler: (List<String>, Map<String, String>) -> CommandResult = { _, _ -> CommandResult(0) },
     ): Fixture {
         val root = Files.createTempDirectory("nativedesk-session").toFile()
@@ -33,6 +34,7 @@ class DesktopSessionTest {
             socketCheck = socketCheck,
             processAlive = processAlive,
             clock = { 1_000L },
+            ensureLoader = ensureLoader,
         )
         return Fixture(paths, runner, machine, session)
     }
@@ -64,6 +66,15 @@ class DesktopSessionTest {
         val state = f.session.ensureRunning()
         assertEquals(DesktopPhase.FAILED, state.status)
         assertEquals("session", state.failingCheck)
+    }
+
+    @Test
+    fun loaderFailureStopsBeforeStartingTheSession() = runBlocking {
+        val f = fixture(ensureLoader = { false })
+        val state = f.session.ensureRunning()
+        assertEquals(DesktopPhase.FAILED, state.status)
+        assertEquals("loader", state.failingCheck)
+        assertTrue(f.runner.calls.none { it.command.getOrNull(1) == "start" })
     }
 
     @Test

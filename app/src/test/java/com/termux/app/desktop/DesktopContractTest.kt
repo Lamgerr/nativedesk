@@ -73,13 +73,72 @@ class DesktopContractTest {
         )
         for (packageName in listOf(
             "xfce4-session", "xfwm4", "xfce4-panel", "xfdesktop", "xfsettingsd",
-            "xfce4-notifyd", "polkit-gnome", "pulseaudio-utils", "procps", "polkit",
+            "xfce4-notifyd", "pulseaudio-utils", "procps", "polkit",
         )) {
             assertTrue("missing package $packageName", script.contains(packageName))
         }
         assertTrue(script.contains("verify_de_commands"))
         assertTrue("setup must require 5 GiB", script.contains("5242880"))
         assertTrue(script.contains("at least 5 GB free storage"))
+        assertFalse("the removed companion package must not be installed", script.contains("polkit-gnome"))
+    }
+
+    @Test
+    fun backAndSwipePreferencesBroadcastTheKeyboardToggle() {
+        val text = source(
+            "../lorie/src/main/java/com/termux/x11/input/TouchInputHandler.java",
+            "lorie/src/main/java/com/termux/x11/input/TouchInputHandler.java",
+        )
+        val action = text.substringAfter("public BiConsumer<Integer, Boolean> extractUserActionFromPreferences")
+            .substringBefore("public static PendingIntent extractIntentFromPreferences")
+        assertTrue(action.contains("case \"toggle soft keyboard\":"))
+        assertTrue(action.contains("case \"toggle additional key bar\":"))
+        assertTrue(action.contains("mActivity.sendBroadcast(new Intent(MainActivity.ACTION_CUSTOM)"))
+        assertTrue(action.contains("putExtra(CmdEntryPoint.EXTRA_DOCUMENT_TAG, mActivity.getTag())"))
+    }
+
+    @Test
+    fun desktopScriptsNoLongerDependOnPolkitGnome() {
+        for (name in listOf(
+            "src/main/assets/nativedesk/nd-session",
+            "src/main/assets/nativedesk/nativedesk-health.sh",
+            "src/main/assets/nativedesk/setup-termux-desktop-nativedesk",
+        )) {
+            val text = source(name, "app/$name")
+            assertFalse("$name still references polkit-gnome", text.contains("polkit-gnome"))
+        }
+        val health = source("src/main/assets/nativedesk/nativedesk-health.sh", "app/src/main/assets/nativedesk/nativedesk-health.sh")
+        assertTrue(health.contains("[x]fdesktop"))
+        val session = source("src/main/assets/nativedesk/nd-session", "app/src/main/assets/nativedesk/nd-session")
+        assertTrue(session.contains("[x]fdesktop"))
+    }
+
+    @Test
+    fun bundledX11LoaderHasNoStandalonePackageLookup() {
+        val loader = File("src/main/assets/nativedesk/termux-x11-loader").takeIf(File::isFile)
+            ?: File("app/src/main/assets/nativedesk/termux-x11-loader")
+        assertTrue("bundled termux-x11 loader is missing", loader.isFile)
+        val bytes = String(loader.readBytes(), Charsets.ISO_8859_1)
+        assertTrue("loader must honor NATIVEDESK_APK_PATH", bytes.contains("NATIVEDESK_APK_PATH"))
+        assertFalse("loader must not target the standalone package", bytes.contains("com.termux.x11"))
+
+        val provisioner = source(
+            "src/main/java/com/termux/app/NativeDeskProvisioner.java",
+            "app/src/main/java/com/termux/app/NativeDeskProvisioner.java",
+        )
+        assertTrue(provisioner.contains("ensureX11Loader"))
+        assertTrue(provisioner.contains("termux-x11-loader"))
+        assertTrue(provisioner.contains("Os.chmod"))
+        assertTrue(provisioner.contains("0700"))
+
+        val guard = source(
+            "src/main/java/com/termux/app/desktop/TermuxX11Loader.kt",
+            "app/src/main/java/com/termux/app/desktop/TermuxX11Loader.kt",
+        )
+        assertTrue(guard.contains("--loader-commit"))
+        assertTrue(guard.contains("ensureX11Loader"))
+        val script = source("src/main/assets/nativedesk/nd-session", "app/src/main/assets/nativedesk/nd-session")
+        assertTrue(script.contains("\"\$PREFIX/bin/termux-x11\""))
     }
 
     @Test

@@ -34,5 +34,13 @@ unset LD_LIBRARY_PATH
 export CLASSPATH="$APK"
 export ND_X11_NATIVE_DIR="$NATIVE_DIR"
 export ND_X11_LOG="$LOG"
+export NATIVEDESK_APK_PATH="$APK"
+export NATIVEDESK_NATIVE_LIB_DIR="$NATIVE_DIR"
+export NATIVEDESK_CLIENT_COMMIT="${NATIVEDESK_CLIENT_COMMIT:-}"
 
-exec /system/bin/app_process -Xnoimage-dex2oat / com.termux.x11.CmdEntryPoint "$DISPLAY_NAME" >>"$LOG" 2>&1
+if [ ! -x "$PREFIX/bin/termux-x11" ]; then
+    echo "nd-x11: $PREFIX/bin/termux-x11 is missing or not executable; run setup again" | tee -a "$LOG" >&2
+    exit 2
+fi
+
+exec "$PREFIX/bin/termux-x11" "$DISPLAY_NAME" >>"$LOG" 2>&1

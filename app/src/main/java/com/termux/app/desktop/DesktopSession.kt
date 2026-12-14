@@ -13,6 +13,7 @@ class DesktopSession(
     private val socketCheck: (File, Long) -> Boolean = { socket, timeout -> UnixSocketProbe.canConnect(socket, timeout) },
     private val processAlive: (Int) -> Boolean = { File("/proc/$it").exists() },
     private val clock: () -> Long = System::currentTimeMillis,
+    private val ensureLoader: () -> Boolean = { true },
     private val log: (String) -> Unit = {},
 ) {
     private val mutex = Mutex()
@@ -102,6 +103,16 @@ class DesktopSession(
     }
 
     private suspend fun startLocked(reason: String): DesktopState {
+        if (!ensureLoader()) {
+            return machine.transition(
+                DesktopPhase.FAILED,
+                "The bundled display launcher could not be installed.",
+                "loader",
+                machine.current().timings,
+                isSoftware(),
+                thermal,
+            )
+        }
         machine.transition(DesktopPhase.STARTING, "Starting desktop…", software = isSoftware())
         val started = clock()
         val result = run("start", 75_000, reason)

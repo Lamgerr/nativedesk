@@ -99,9 +99,9 @@ class DesktopSupervisor(
         }
 
         val state = stateStore.load()
-        val prefixProbe = run("command -v bash apt dpkg nd-x11 nd-session >/dev/null 2>&1", 4_000)
+        val prefixProbe = run("command -v bash apt dpkg nd-x11 nd-session termux-x11 >/dev/null 2>&1", 4_000)
         val prefixOk = paths.bash.isFile && paths.apt.isFile && paths.dpkg.isFile &&
-            paths.xServer.isFile && paths.ndSession.isFile && prefixProbe.succeeded
+            paths.xServer.isFile && paths.ndSession.isFile && paths.termuxX11.isFile && prefixProbe.succeeded
         if (!add("prefix", prefixOk, if (prefixOk) "Required binaries are present." else "A required desktop binary is missing.")) {
             return@withContext publish(checks, "prefix", "Desktop files are incomplete.", degraded)
         }
@@ -186,6 +186,20 @@ class DesktopSupervisor(
         }
         val fileManager = run("pgrep -f '$fileManagerPattern'", 3_000)
         add("file-manager", fileManager.succeeded, if (fileManager.succeeded) "File manager is running." else "File manager is not running yet.", hard = false)
+        val desktopPattern = when (desktop) {
+            "lxqt" -> "[p]cmanfm-qt"
+            "mate" -> "[c]aja"
+            "plasma" -> "[p]lasmashell"
+            "cinnamon" -> "[n]emo"
+            "gnome" -> "[n]autilus"
+            "xfce" -> "[x]fdesktop"
+            else -> ""
+        }
+        if (desktopPattern.isNotEmpty()) {
+            val desktopProcess = run("pgrep -f '$desktopPattern'", 3_000)
+            add("desktop", desktopProcess.succeeded,
+                if (desktopProcess.succeeded) "Desktop window is running." else "Desktop window is not running yet.", hard = false)
+        }
 
         val audio = run("pactl info", 4_000)
         if (!add("audio", audio.succeeded, audio.combined().ifBlank { "Audio is not answering." }, hard = false)) {
@@ -315,13 +329,13 @@ class DesktopSupervisor(
             }
         }
         if (pid == null || name == null) return false to "The X pid file is missing."
-        if (!name.contains("app_process") && !name.contains("Xwayland") && !name.contains("nd-x11"))
+        if (!name.contains("termux-x11") && !name.contains("app_process") && !name.contains("Xwayland") && !name.contains("nd-x11"))
             return false to "The X pid belongs to another process."
         return true to "The X server answers on :0."
     }
 
     private fun discoverXpid(): Int? {
-        val result = run("pgrep -f '[c]om.termux.x11.CmdEntryPoint :0' | head -n 1", 3_000)
+        val result = run("pgrep -f '[t]ermux-x11 :0' | head -n 1", 3_000)
         return result.stdout.trim().toIntOrNull()
     }
 

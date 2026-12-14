@@ -33,7 +33,7 @@ class DesktopSupervisorTest {
         val root = Files.createTempDirectory("nativedesk-health").toFile()
         val paths = DesktopPaths(root, root.resolve("usr"))
         paths.ensureDirectories()
-        listOf(paths.bash, paths.apt, paths.dpkg, paths.xServer, paths.ndSession).forEach { it.writeText("") }
+        listOf(paths.bash, paths.apt, paths.dpkg, paths.xServer, paths.ndSession, paths.termuxX11).forEach { it.writeText("") }
         paths.xSocket.writeText("")
         paths.xPidFile.writeText("123\n")
         paths.sessionPidFile.writeText("124\n")

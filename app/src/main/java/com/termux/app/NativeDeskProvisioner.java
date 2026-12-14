@@ -2,6 +2,7 @@ package com.termux.app;
 
 import android.content.Context;
 import android.content.pm.ApplicationInfo;
+import android.system.Os;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -121,6 +122,8 @@ public final class NativeDeskProvisioner {
             for (String name : new String[]{"setup-nativedesk.sh", "setup-termux-desktop-nativedesk"}) {
                 copyAssetAtomic(appContext, ASSET_DIRECTORY + "/" + name, new File(nativeDeskDirectory, name));
             }
+            if (!ensureX11Loader(appContext))
+                throw new IOException("Cannot install the termux-x11 loader");
             return true;
         } catch (Exception exception) {
             android.util.Log.e("NativeDesk", "Failed to install support scripts", exception);
@@ -181,6 +184,30 @@ public final class NativeDeskProvisioner {
         File prefixBin = new File(appContext.getFilesDir(), "usr/bin");
         if (com.termux.app.desktop.LoginShellRepair.repair(home, prefixBin)) {
             android.util.Log.i("NativeDesk", "Repaired a broken Termux login shell link");
+        }
+    }
+
+
+    /**
+     * The X server is the loader built from shell-loader in this APK. A stale
+     * prebuilt termux-x11 from an old companion package searches for
+     * com.termux.x11 and cannot start the merged display. Copy our loader every
+     * time support files are installed, including repair and app upgrades.
+     */
+    public static boolean ensureX11Loader(Context context) {
+        if (context == null) return false;
+        Context appContext = context.getApplicationContext();
+        File destination = new File(new File(appContext.getFilesDir(), "usr/bin"), "termux-x11");
+        try {
+            File parent = destination.getParentFile();
+            if (parent != null && !parent.isDirectory() && !parent.mkdirs())
+                throw new IOException("Cannot create " + parent);
+            copyAssetAtomic(appContext, ASSET_DIRECTORY + "/termux-x11-loader", destination);
+            Os.chmod(destination.getAbsolutePath(), 0700);
+            return destination.isFile() && destination.canExecute();
+        } catch (Exception exception) {
+            android.util.Log.e("NativeDesk", "Failed to install termux-x11 loader", exception);
+            return false;
         }
     }
 
