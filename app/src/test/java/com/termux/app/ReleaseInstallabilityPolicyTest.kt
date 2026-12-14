@@ -23,6 +23,7 @@ class ReleaseInstallabilityPolicyTest {
     fun packageIdentityStaysCompatibleWithExistingInstalls() {
         assertTrue(build.contains("applicationId \"com.termux\""))
         assertTrue(manifest.contains("android:sharedUserId=\"\${TERMUX_PACKAGE_NAME}\""))
+        assertTrue(manifest.contains("android:sharedUserMaxSdkVersion=\"32\""))
     }
 
     @Test

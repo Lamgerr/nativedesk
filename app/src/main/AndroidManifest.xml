@@ -3,7 +3,8 @@
     xmlns:tools="http://schemas.android.com/tools"
     android:installLocation="internalOnly"
     android:sharedUserId="${TERMUX_PACKAGE_NAME}"
-    android:sharedUserLabel="@string/shared_user_label">
+    android:sharedUserLabel="@string/shared_user_label"
+    android:sharedUserMaxSdkVersion="32">
 
     <uses-feature
         android:name="android.hardware.touchscreen"
