@@ -297,7 +297,7 @@ class NativeDeskSetupActivity : ComponentActivity() {
     private val paths by lazy { DesktopPaths.fromFilesDir(filesDir) }
     private val stateStore by lazy { StateStore(paths.stateFile) }
 
-    private fun gateOpen(): Boolean = InstallGate.isOpen(stateStore.load(), paths.installComplete)
+    private fun gateOpen(): Boolean = InstallGate.isOpen(stateStore.peek(), paths.installComplete)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -398,17 +398,22 @@ class NativeDeskSetupActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         lifecycleScope.launch {
+            val cachedGate = InstallGate.isOpen(stateStore.peek(), paths.installComplete)
             val storage = withContext(Dispatchers.IO) { checkStorage(paths.usableSpace()) }
+            val gate = withContext(Dispatchers.IO) {
+                InstallGate.isOpen(stateStore.load(), paths.installComplete)
+            }
             storageMessage = storage.message
             if (!storage.ok && !showStorageDialog) showStorageDialog = true
             // The desktop health service must not run (or load its native display
             // dependencies) before setup has completed. Setup has its own service.
-            if (gateOpen()) DesktopSessionService.setVisible(applicationContext, true)
+            if (cachedGate || gate) DesktopSessionService.setVisible(applicationContext, true)
         }
     }
 
     override fun onPause() {
-        if (gateOpen()) DesktopSessionService.setVisible(applicationContext, false)
+        val gate = InstallGate.isOpen(stateStore.peek(), paths.installComplete)
+        if (gate) DesktopSessionService.setVisible(applicationContext, false)
         super.onPause()
     }
 
