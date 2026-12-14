@@ -28,6 +28,12 @@ class AudioPipelineContractTest {
     private val secret by lazy {
         source("src/main/assets/nativedesk/nativedesk-secret", "app/src/main/assets/nativedesk/nativedesk-secret")
     }
+    private val setupService by lazy {
+        source(
+            "src/main/java/com/termux/app/NativeDeskSetupService.kt",
+            "app/src/main/java/com/termux/app/NativeDeskSetupService.kt",
+        )
+    }
 
     @Test
     fun setupHasExactlyElevenStages() {
@@ -107,7 +113,14 @@ class AudioPipelineContractTest {
         assertFalse(setup.contains("load-module module-aaudio-source"))
         assertTrue(setup.contains("\"action\":\"request_permissions\""))
         assertTrue(setup.contains("android.permission.RECORD_AUDIO"))
-        assertTrue(setup.contains("nativedesk-secret list"))
+        assertTrue(setup.contains("if ! nativedesk-secret list"))
+        assertFalse(setup.contains("|| fail \"nativedesk-secret list failed.\""))
+    }
+
+    @Test
+    fun setupServiceStartsTheSecretBridge() {
+        assertTrue(setupService.contains("NativeDeskDeviceBridge.start(this)"))
+        assertTrue(setup.contains("if ! nativedesk-secret list"))
     }
 
     @Test
