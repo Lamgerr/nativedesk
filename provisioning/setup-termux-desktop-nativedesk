@@ -212,24 +212,25 @@ progress "Enabling X11 and TUR package repositories"
 if [ "${NATIVEDESK_SKIP_PACKAGES:-0}" != 1 ]; then
     repository_packages=(x11-repo tur-repo)
     pkg_install "${repository_packages[@]}"
+    run_quiet "Update package indexes after repositories" apt-get update
 fi
 progress "Installing minimal base system, display, audio, and keyring"
 base_packages=(
     termux-am termux-api
     kitty
     xkeyboard-config
-    pulseaudio pulseaudio-utils dbus gnome-keyring
+    pulseaudio dbus gnome-keyring
     python pygobject gtk3 libsecret
     fontconfig freetype
     otf-noto-sans-cjk
     unzip
     util-linux
     xdg-utils wmctrl
-    xorg-xrdb xorg-xdpyinfo xorg-xauth zenity mesa-utils
+    xorg-xrdb xorg-xdpyinfo xorg-xauth zenity mesa-demos
 )
 case "$chosen_shell_name" in
 zsh) base_packages+=(zsh) ;;
-bash|bash_with_ble) base_packages+=(bash ble.sh) ;;
+bash|bash_with_ble) base_packages+=(bash) ;;
 termux_bash) ;;
 esac
 desktop_packages=()
@@ -266,20 +267,19 @@ install_rendering_packages() {
 install_desktop_packages() {
     local selected_packages=()
     case "$de_name" in
-    xfce) selected_packages=(xfce4 xfce4-session xfwm4 xfce4-panel xfce4-settings xfdesktop thunar xfce4-notifyd-static xfce4-pulseaudio-plugin gvfs pulseaudio-utils dbus xorg-xdpyinfo procps) ;;
-    lxqt) selected_packages=(lxqt lxqt-session openbox lxqt-panel pcmanfm-qt lxqt-settings gtk3 papirus-icon-theme xorg-xsetroot gvfs pulseaudio-utils dbus xorg-xdpyinfo procps) ;;
-    openbox) selected_packages=(openbox openbox-session polybar xorg-xsetroot xorg-xprop lxappearance wmctrl feh rofi bmon xcompmgr gtk3 gedit libxml2-utils gvfs pulseaudio-utils dbus xorg-xdpyinfo procps) ;;
-    mate) selected_packages=(mate mate-session marco mate-panel caja mate-settings-daemon mate-notification-daemon mate-calc mate-netbook mate-terminal mate-tweak mate-utils mate-system-monitor mate-applet-brisk-menu mate-media engrampa eom mozo pluma caja-actions caja-extensions gvfs pulseaudio-utils dbus xorg-xdpyinfo procps) ;;
-    i3wm) selected_packages=(i3 rofi mpv polybar xcompmgr feh gvfs pulseaudio-utils dbus xorg-xdpyinfo procps) ;;
-    dwm) selected_packages=(dwm gvfs pulseaudio-utils dbus xorg-xdpyinfo procps) ;;
-    bspwm) selected_packages=(bspwm lxappearance xorg-xsetroot rofi feh st nemo gvfs pulseaudio-utils dbus xorg-xdpyinfo procps) ;;
-    wmaker) selected_packages=(wmaker lxappearance xterm nemo gvfs pulseaudio-utils dbus xorg-xdpyinfo procps) ;;
-    awesome) selected_packages=(awesome gvfs pulseaudio-utils dbus xorg-xdpyinfo procps) ;;
-    fluxbox) selected_packages=(fluxbox xorg-xsetroot xorg-xprop lxappearance wmctrl feh firefox rofi bmon xcompmgr gtk3 gedit libxml2-utils gvfs pulseaudio-utils dbus xorg-xdpyinfo procps) ;;
-    icewm) selected_packages=(icewm xdg-menu gvfs pulseaudio-utils dbus xorg-xdpyinfo procps) ;;
-    gnome) selected_packages=(gnome-session gnome-shell gnome-control-center nautilus gvfs pulseaudio-utils dbus xorg-xdpyinfo procps gnome-terminal eog libgtop) ;;
-    cinnamon) selected_packages=(cinnamon cinnamon-session cinnamon-settings-daemon nemo gnome-terminal gnome-screenshot eog gvfs pulseaudio-utils dbus xorg-xdpyinfo procps) ;;
-    plasma) selected_packages=(plasma plasma-workspace kwin polkit-kde-agent gvfs pulseaudio-utils dbus xorg-xdpyinfo procps) ;;
+    xfce) selected_packages=(xfce4 xfce4-session xfwm4 xfce4-panel xfce4-settings xfdesktop thunar xfce4-notifyd-static xfce4-pulseaudio-plugin gvfs dbus xorg-xdpyinfo procps) ;;
+    lxqt) selected_packages=(lxqt lxqt-session openbox lxqt-panel pcmanfm-qt lxqt-config gtk3 papirus-icon-theme xorg-xsetroot gvfs dbus xorg-xdpyinfo procps) ;;
+    openbox) selected_packages=(openbox polybar xorg-xsetroot xorg-xprop lxappearance wmctrl feh rofi bmon xcompmgr gtk3 gedit libxml2-utils gvfs dbus xorg-xdpyinfo procps) ;;
+    mate) selected_packages=(mate mate-session-manager marco mate-panel caja mate-settings-daemon mate-notification-daemon mate-calc mate-netbook mate-terminal mate-tweak mate-utils mate-system-monitor mate-applet-brisk-menu mate-media engrampa eom mozo pluma caja-actions caja-extensions gvfs dbus xorg-xdpyinfo procps) ;;
+    i3wm) selected_packages=(i3 rofi mpv polybar xcompmgr feh gvfs dbus xorg-xdpyinfo procps) ;;
+    dwm) selected_packages=(dwm gvfs dbus xorg-xdpyinfo procps) ;;
+    bspwm) selected_packages=(bspwm lxappearance xorg-xsetroot rofi feh st nemo gvfs dbus xorg-xdpyinfo procps) ;;
+    wmaker) selected_packages=(wmaker lxappearance lxterminal nemo gvfs dbus xorg-xdpyinfo procps) ;;
+    awesome) selected_packages=(awesome gvfs dbus xorg-xdpyinfo procps) ;;
+    fluxbox) selected_packages=(fluxbox xorg-xsetroot xorg-xprop lxappearance wmctrl feh firefox rofi bmon xcompmgr gtk3 gedit libxml2-utils gvfs dbus xorg-xdpyinfo procps) ;;
+    icewm) selected_packages=(icewm xdg-menu gvfs dbus xorg-xdpyinfo procps) ;;
+    cinnamon) selected_packages=(cinnamon cinnamon-session cinnamon-settings-daemon nemo gnome-terminal gnome-screenshot eog gvfs dbus xorg-xdpyinfo procps) ;;
+    plasma) selected_packages=(plasma plasma-workspace kwin-x11 gvfs dbus xorg-xdpyinfo procps) ;;
     *) fail "Unsupported desktop environment: $de_name" ;;
     esac
     desktop_packages+=("${selected_packages[@]}")
@@ -537,7 +537,7 @@ verify_de_commands() {
     lxqt) for program in lxqt-session lxqt-panel pcmanfm-qt; do command -v "$program" >/dev/null 2>&1 || fail "$program is missing after installing LXQt."; done ;;
     mate) for program in mate-session marco mate-panel caja mate-settings-daemon mate-notification-daemon; do command -v "$program" >/dev/null 2>&1 || fail "$program is missing after installing MATE."; done ;;
     cinnamon) for program in cinnamon-session cinnamon nemo cinnamon-settings-daemon cinnamon-notification-daemon; do command -v "$program" >/dev/null 2>&1 || fail "$program is missing after installing Cinnamon."; done ;;
-    plasma) for program in startplasma-x11 plasmashell polkit-kde-authentication-agent-1; do command -v "$program" >/dev/null 2>&1 || fail "$program is missing after installing Plasma."; done ;;
+    plasma) for program in startplasma-x11 plasmashell; do command -v "$program" >/dev/null 2>&1 || fail "$program is missing after installing Plasma."; done ;;
     gnome) for program in gnome-session gnome-shell nautilus gnome-settings-daemon; do command -v "$program" >/dev/null 2>&1 || fail "$program is missing after installing GNOME."; done ;;
     openbox) for program in openbox-session openbox; do command -v "$program" >/dev/null 2>&1 || fail "$program is missing after installing Openbox."; done ;;
     i3wm) command -v i3 >/dev/null 2>&1 || fail "i3 is missing after installation." ;;
@@ -644,7 +644,7 @@ pactl info | awk '/Server String/{found=1} END{exit !found}' || fail "PulseAudio
 pactl list short sinks | awk '/aaudio/{found=1} END{exit !found}' || fail "aaudio sink disappeared after setup."
 pactl list short sources | awk '/aaudio/{found=1} END{exit !found}' || fail "aaudio source disappeared after setup."
 if [ "${enable_hw_acc:-y}" = y ]; then
-    command -v glxinfo >/dev/null 2>&1 || fail "glxinfo is missing; install mesa-utils."
+    command -v glxinfo >/dev/null 2>&1 || fail "glxinfo is missing; install mesa-demos."
     if [ -S "${TMPDIR:-$PREFIX/tmp}/.X11-unix/X0" ]; then
         renderer=$(DISPLAY="${DISPLAY:-:0}" timeout 5 glxinfo -B 2>/dev/null | awk -F': ' '/OpenGL renderer string/{print $2; exit}')
         [ -n "$renderer" ] || fail "glxinfo did not report a renderer."

@@ -62,6 +62,18 @@ class AudioPipelineContractTest {
     }
 
     @Test
+    fun repositoryIndexesAreRefreshedBeforeThePlanExits() {
+        val refresh = setup.indexOf("Update package indexes after repositories")
+        val planExit = setup.indexOf("NATIVEDESK_PLAN_ONLY")
+        assertTrue("repository index refresh missing", refresh >= 0)
+        assertTrue("refresh must happen before plan-only exits", refresh < planExit)
+        assertTrue(setup.contains("mesa-demos"))
+        assertTrue(setup.contains("kwin-x11"))
+        assertFalse(setup.contains("pulseaudio-utils"))
+        assertFalse(setup.contains("polkit-kde-agent"))
+    }
+
+    @Test
     fun packageListsDoNotContainMissingPolkitPackage() {
         val desktopLines = setup.lineSequence().filter { it.contains("selected_packages=(") }.toList()
         assertTrue(desktopLines.isNotEmpty())
@@ -72,7 +84,7 @@ class AudioPipelineContractTest {
         }
         assertTrue(setup.contains("xorg-xauth"))
         assertTrue(setup.contains("zenity"))
-        assertTrue(setup.contains("mesa-utils"))
+        assertTrue(setup.contains("mesa-demos"))
     }
 
     @Test

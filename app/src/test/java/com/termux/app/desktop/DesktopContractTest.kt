@@ -78,7 +78,7 @@ class DesktopContractTest {
         )
         for (packageName in listOf(
             "xfce4-session", "xfwm4", "xfce4-panel", "xfdesktop", "xfsettingsd",
-            "xfce4-notifyd", "pulseaudio-utils", "procps", "polkit",
+            "xfce4-notifyd", "pulseaudio", "procps", "mesa-demos",
         )) {
             assertTrue("missing package $packageName", script.contains(packageName))
         }
@@ -86,6 +86,9 @@ class DesktopContractTest {
         assertTrue("setup must require 5 GiB", script.contains("5242880"))
         assertTrue(script.contains("at least 5 GB free storage"))
         assertFalse("the removed companion package must not be installed", script.contains("polkit-gnome"))
+        for (removed in listOf("pulseaudio-utils", "mesa-utils", "polkit-kde-agent", "lxqt-settings")) {
+            assertFalse("$removed is not available in the Termux repositories", script.contains(removed))
+        }
     }
 
     @Test

@@ -207,7 +207,7 @@ private data class Recommendations(
 
 private val DesktopEnvironments = listOf(
     Option("XFCE", "xfce"), Option("LXQt", "lxqt"), Option("Openbox", "openbox"),
-    Option("MATE", "mate"), Option("GNOME", "gnome"), Option("Cinnamon", "cinnamon"),
+    Option("MATE", "mate"), Option("Cinnamon", "cinnamon"),
     Option("KDE Plasma", "plasma"), Option("i3", "i3wm"), Option("dwm", "dwm"),
     Option("bspwm", "bspwm"), Option("Awesome", "awesome"), Option("Fluxbox", "fluxbox"),
     Option("IceWM", "icewm"), Option("Window Maker", "wmaker"),
