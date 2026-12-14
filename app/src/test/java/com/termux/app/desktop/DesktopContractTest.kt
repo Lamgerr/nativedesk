@@ -92,6 +92,20 @@ class DesktopContractTest {
     }
 
     @Test
+    fun provisionerStagesTheSecretCliForTheSetupScript() {
+        val provisioner = source(
+            "src/main/java/com/termux/app/NativeDeskProvisioner.java",
+            "app/src/main/java/com/termux/app/NativeDeskProvisioner.java",
+        )
+        assertTrue(
+            "nativedesk-secret must be copied to both prefix/bin and ~/.nativedesk",
+            provisioner.contains(
+                "{\"nd-session\", \"nd-x11\", \"nativedesk-mirror\", \"nativedesk-health.sh\", \"tx11start\", \"tx11stop\", \"nativedesk-secret\"}",
+            ),
+        )
+    }
+
+    @Test
     fun keyboardTogglesBroadcastTheRequestedActionWithoutLooping() {
         val text = source(
             "../lorie/src/main/java/com/termux/x11/input/TouchInputHandler.java",
