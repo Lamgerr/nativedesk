@@ -29,6 +29,8 @@ import android.util.Log;
 import android.view.Display;
 import android.view.WindowManager;
 
+import com.termux.x11.input.TouchInputHandler;
+
 import java.lang.ref.WeakReference;
 import java.nio.ByteOrder;
 import java.util.HashMap;
@@ -193,8 +195,11 @@ public class LorieApp extends Application {
                 break;
             case MainActivity.ACTION_CUSTOM:
                 Log.d("ACTION_CUSTOM", "action " + intent.getStringExtra("what"));
-                if (activity != null)
-                    activity.mInputHandler.extractUserActionFromPreferences(activity.prefs, intent.getStringExtra("what")).accept(0, true);
+                if (activity != null) {
+                    String resolved = intent.getStringExtra(TouchInputHandler.EXTRA_RESOLVED_ACTION);
+                    if (resolved == null || !activity.mInputHandler.executeResolvedAction(resolved))
+                        activity.mInputHandler.extractUserActionFromPreferences(activity.prefs, intent.getStringExtra("what")).accept(0, true);
+                }
                 break;
         }
 

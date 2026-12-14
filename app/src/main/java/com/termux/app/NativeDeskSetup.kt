@@ -1032,8 +1032,11 @@ private fun themeFolder(de: String): String = if (de == "xfce" || de == "mate") 
         if (showHealthDetails || health.status == DesktopPhase.FAILED) {
             Spacer(Modifier.height(8.dp))
             Text(
-                health.failingCheckTitle
-                    ?: if (health.status == DesktopPhase.RUNNING) "Desktop is healthy" else "Desktop needs attention",
+                health.failingCheckTitle ?: when (health.status) {
+                    DesktopPhase.RUNNING -> "Desktop is healthy"
+                    DesktopPhase.DEGRADED -> "Desktop is running"
+                    else -> "Desktop needs attention"
+                },
                 style = TextStyle(fontFamily = Poppins, fontSize = 14.sp, fontWeight = FontWeight.Medium),
                 color = tokens.text,
                 textAlign = TextAlign.Center,

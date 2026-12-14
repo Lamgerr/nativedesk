@@ -4,7 +4,7 @@
 # NativeDesk retains com.termux packaging and $PREFIX. No prompts, extra desktops,
 # optional apps, distro containers, or mid-install questions are used.
 set -Eeuo pipefail
-trap 'echo "[NativeDesk::ERROR] line $LINENO: $BASH_COMMAND exited $?" >&2' ERR
+trap 'printf "[%s] [NativeDesk::ERROR] line %s: %s exited %s\n" "$(date "+%F %T")" "$LINENO" "$BASH_COMMAND" "$?" >>"$NATIVEDESK_LOG" >&2' ERR
 
 export HOME="${HOME:-/data/data/com.termux/files/home}"
 export PREFIX="${PREFIX:-/data/data/com.termux/files/usr}"
@@ -71,6 +71,19 @@ progress() {
 }
 log() { printf '[NativeDesk] %s\n' "$*"; }
 fail() { printf '[NativeDesk::ERROR] %s\n' "$*" >&2; exit 1; }
+
+# Update one key in the render/audio environment without clobbering the other
+# stage's values. nd-session sources this file before starting the desktop.
+render_env_set() {
+    local key="$1" value="${2:-}" file="$HOME/.nativedesk/render.env" tmp
+    mkdir -p "$(dirname "$file")"
+    tmp=$(mktemp "$file.XXXXXX") || return 1
+    if [ -f "$file" ]; then
+        grep -v -E "^${key}=" "$file" >"$tmp" || true
+    fi
+    printf '%s=%s\n' "$key" "$value" >>"$tmp"
+    mv "$tmp" "$file"
+}
 
 # The desktop is several GB, and a failed apt transaction is hard to undo.
 # Keep the same 5 GiB contract as the Kotlin preflight, even when this script
@@ -203,22 +216,19 @@ if [ "${NATIVEDESK_SKIP_PACKAGES:-0}" != 1 ]; then
     repository_packages=(x11-repo tur-repo)
     pkg_install "${repository_packages[@]}"
 fi
-use_grimler_mirror
-run_quiet "Update package indexes after repositories" apt-get update
-
 progress "Installing minimal base system, display, audio, and keyring"
 base_packages=(
     termux-am termux-api
     kitty
     xkeyboard-config
-    pulseaudio dbus gnome-keyring
+    pulseaudio pulseaudio-utils dbus gnome-keyring
     python pygobject gtk3 libsecret
     fontconfig fontconfig-utils freetype
     otf-noto-sans-cjk
     unzip
     util-linux
     xdg-utils wmctrl
-    xorg-xrdb xorg-xdpyinfo
+    xorg-xrdb xorg-xdpyinfo xorg-xauth zenity mesa-utils
 )
 case "$chosen_shell_name" in
 zsh) base_packages+=(zsh) ;;
@@ -259,20 +269,20 @@ install_rendering_packages() {
 install_desktop_packages() {
     local selected_packages=()
     case "$de_name" in
-    xfce) selected_packages=(xfce4 xfce4-session xfwm4 xfce4-panel xfce4-settings xfdesktop thunar xfce4-notifyd-static xfce4-pulseaudio-plugin gvfs pulseaudio-utils dbus xorg-xdpyinfo procps polkit) ;;
-    lxqt) selected_packages=(lxqt lxqt-session openbox lxqt-panel pcmanfm-qt lxqt-settings gtk3 papirus-icon-theme xorg-xsetroot gvfs pulseaudio-utils dbus xorg-xdpyinfo procps polkit) ;;
-    openbox) selected_packages=(openbox openbox-session polybar xorg-xsetroot xorg-xprop lxappearance wmctrl feh rofi bmon xcompmgr gtk3 gedit libxml2-utils gvfs pulseaudio-utils dbus xorg-xdpyinfo procps polkit) ;;
-    mate) selected_packages=(mate mate-session marco mate-panel caja mate-settings-daemon mate-notification-daemon mate-calc mate-netbook mate-terminal mate-tweak mate-utils mate-system-monitor mate-applet-brisk-menu mate-media engrampa eom mozo pluma caja-actions caja-extensions gvfs pulseaudio-utils dbus xorg-xdpyinfo procps polkit) ;;
-    i3wm) selected_packages=(i3 rofi mpv polybar xcompmgr feh gvfs pulseaudio-utils dbus xorg-xdpyinfo procps polkit) ;;
-    dwm) selected_packages=(dwm gvfs pulseaudio-utils dbus xorg-xdpyinfo procps polkit) ;;
-    bspwm) selected_packages=(bspwm lxappearance xorg-xsetroot rofi feh st nemo gvfs pulseaudio-utils dbus xorg-xdpyinfo procps polkit) ;;
-    wmaker) selected_packages=(wmaker lxappearance xterm nemo gvfs pulseaudio-utils dbus xorg-xdpyinfo procps polkit) ;;
-    awesome) selected_packages=(awesome gvfs pulseaudio-utils dbus xorg-xdpyinfo procps polkit) ;;
-    fluxbox) selected_packages=(fluxbox xorg-xsetroot xorg-xprop lxappearance wmctrl feh firefox rofi bmon xcompmgr gtk3 gedit libxml2-utils gvfs pulseaudio-utils dbus xorg-xdpyinfo procps polkit) ;;
-    icewm) selected_packages=(icewm xdg-menu gvfs pulseaudio-utils dbus xorg-xdpyinfo procps polkit) ;;
-    gnome) selected_packages=(gnome-session gnome-shell gnome-control-center nautilus gvfs pulseaudio-utils dbus xorg-xdpyinfo procps polkit gnome-terminal eog libgtop) ;;
-    cinnamon) selected_packages=(cinnamon cinnamon-session cinnamon-settings-daemon nemo gnome-terminal gnome-screenshot eog gvfs pulseaudio-utils dbus xorg-xdpyinfo procps polkit) ;;
-    plasma) selected_packages=(plasma plasma-workspace kwin polkit-kde-agent gvfs pulseaudio-utils dbus xorg-xdpyinfo procps polkit) ;;
+    xfce) selected_packages=(xfce4 xfce4-session xfwm4 xfce4-panel xfce4-settings xfdesktop thunar xfce4-notifyd-static xfce4-pulseaudio-plugin gvfs pulseaudio-utils dbus xorg-xdpyinfo procps) ;;
+    lxqt) selected_packages=(lxqt lxqt-session openbox lxqt-panel pcmanfm-qt lxqt-settings gtk3 papirus-icon-theme xorg-xsetroot gvfs pulseaudio-utils dbus xorg-xdpyinfo procps) ;;
+    openbox) selected_packages=(openbox openbox-session polybar xorg-xsetroot xorg-xprop lxappearance wmctrl feh rofi bmon xcompmgr gtk3 gedit libxml2-utils gvfs pulseaudio-utils dbus xorg-xdpyinfo procps) ;;
+    mate) selected_packages=(mate mate-session marco mate-panel caja mate-settings-daemon mate-notification-daemon mate-calc mate-netbook mate-terminal mate-tweak mate-utils mate-system-monitor mate-applet-brisk-menu mate-media engrampa eom mozo pluma caja-actions caja-extensions gvfs pulseaudio-utils dbus xorg-xdpyinfo procps) ;;
+    i3wm) selected_packages=(i3 rofi mpv polybar xcompmgr feh gvfs pulseaudio-utils dbus xorg-xdpyinfo procps) ;;
+    dwm) selected_packages=(dwm gvfs pulseaudio-utils dbus xorg-xdpyinfo procps) ;;
+    bspwm) selected_packages=(bspwm lxappearance xorg-xsetroot rofi feh st nemo gvfs pulseaudio-utils dbus xorg-xdpyinfo procps) ;;
+    wmaker) selected_packages=(wmaker lxappearance xterm nemo gvfs pulseaudio-utils dbus xorg-xdpyinfo procps) ;;
+    awesome) selected_packages=(awesome gvfs pulseaudio-utils dbus xorg-xdpyinfo procps) ;;
+    fluxbox) selected_packages=(fluxbox xorg-xsetroot xorg-xprop lxappearance wmctrl feh firefox rofi bmon xcompmgr gtk3 gedit libxml2-utils gvfs pulseaudio-utils dbus xorg-xdpyinfo procps) ;;
+    icewm) selected_packages=(icewm xdg-menu gvfs pulseaudio-utils dbus xorg-xdpyinfo procps) ;;
+    gnome) selected_packages=(gnome-session gnome-shell gnome-control-center nautilus gvfs pulseaudio-utils dbus xorg-xdpyinfo procps gnome-terminal eog libgtop) ;;
+    cinnamon) selected_packages=(cinnamon cinnamon-session cinnamon-settings-daemon nemo gnome-terminal gnome-screenshot eog gvfs pulseaudio-utils dbus xorg-xdpyinfo procps) ;;
+    plasma) selected_packages=(plasma plasma-workspace kwin polkit-kde-agent gvfs pulseaudio-utils dbus xorg-xdpyinfo procps) ;;
     *) fail "Unsupported desktop environment: $de_name" ;;
     esac
     desktop_packages+=("${selected_packages[@]}")
@@ -308,6 +318,8 @@ if [ "${NATIVEDESK_PLAN_ONLY:-0}" = 1 ]; then
 fi
 
 if [ "${NATIVEDESK_SKIP_PACKAGES:-0}" != 1 ]; then
+    use_grimler_mirror
+    run_quiet "Update package indexes after repositories" apt-get update
     pkg_install "${base_packages[@]}"
     clean_apt_cache
     pkg_install "${desktop_packages[@]}" "${rendering_packages[@]}"
@@ -315,6 +327,11 @@ if [ "${NATIVEDESK_SKIP_PACKAGES:-0}" != 1 ]; then
     pkg_install "${extras_packages[@]}"
     clean_apt_cache
 fi
+# GTK and PyGObject are not optional: the settings app is the desktop's only
+# control panel. Fail loudly here instead of silently installing a command
+# that crashes on import.
+python3 -c "import gi; gi.require_version('Gtk','3.0'); from gi.repository import Gtk, GLib" \
+    >>"$NATIVEDESK_LOG" 2>&1 || fail "GTK/PyGObject Python bindings are missing; install python, pygobject, gtk3 and libsecret."
 
 # --------------------------------------------------------------------------
 progress "Configuring Kitty translucent primary terminal + fonts"
@@ -336,11 +353,24 @@ install_desktop_settings() {
     if [ ! -s "$src" ]; then
         fail "NativeDesk Settings source missing in $NATIVEDESK_ASSET_DIR."
     fi
-    mkdir -p "$PREFIX/bin"
-    cp "$src" "$PREFIX/bin/nativedesk-settings"
-    chmod +x "$PREFIX/bin/nativedesk-settings"
-    cp "$src" "$PREFIX/bin/nativedesk-secret"
-    chmod +x "$PREFIX/bin/nativedesk-secret"
+    mkdir -p "$PREFIX/bin" "$PREFIX/libexec/nativedesk"
+    cp "$src" "$PREFIX/libexec/nativedesk/nativedesk-settings.py"
+    chmod 644 "$PREFIX/libexec/nativedesk/nativedesk-settings.py"
+    cat >"$PREFIX/bin/nativedesk-settings" <<'NATIVEDESK_SETTINGS_WRAPPER'
+#!/data/data/com.termux/files/usr/bin/bash
+[ -f "$HOME/.nativedesk/app.env" ] && . "$HOME/.nativedesk/app.env"
+export DISPLAY="${DISPLAY:-:0}" XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-$PREFIX/tmp}"
+export PATH="$PREFIX/bin:$PATH"
+mkdir -p "$HOME/.nativedesk/logs"
+exec "$PREFIX/bin/python3" "$PREFIX/libexec/nativedesk/nativedesk-settings.py" "$@" \
+  2>>"$HOME/.nativedesk/logs/nativedesk-settings.log"
+NATIVEDESK_SETTINGS_WRAPPER
+    chmod 755 "$PREFIX/bin/nativedesk-settings"
+    if [ ! -s "$NATIVEDESK_ASSET_DIR/nativedesk-secret" ]; then
+        fail "nativedesk-secret CLI source missing in $NATIVEDESK_ASSET_DIR."
+    fi
+    cp "$NATIVEDESK_ASSET_DIR/nativedesk-secret" "$PREFIX/bin/nativedesk-secret"
+    chmod 755 "$PREFIX/bin/nativedesk-secret"
     [ -x "$PREFIX/bin/nativedesk-settings" ] || fail "nativedesk-settings is not executable in $PREFIX/bin."
     command -v nativedesk-settings >/dev/null 2>&1 || fail "nativedesk-settings is not in PATH ($PREFIX/bin)."
     mkdir -p "$PREFIX/share/applications"
@@ -357,6 +387,7 @@ Terminal=false
 Categories=Settings;System;
 StartupWMClass=nativedesk-settings
 SETTINGSOF
+    update-desktop-database "$PREFIX/share/applications" 2>/dev/null || true
     log "NativeDesk Settings desktop app installed."
 }
 install_desktop_settings
@@ -476,6 +507,7 @@ chmod +x "$WELCOME_SCRIPT"
 # Setup never launches a display or a desktop component.
 progress "Verifying session"
 command -v kitty >/dev/null 2>&1 || fail "Kitty missing after installation."
+command -v python3 >/dev/null 2>&1 || fail "python3 is missing after installation."
 command -v nativedesk-settings >/dev/null 2>&1 || fail "NativeDesk Settings app missing after installation."
 command -v nativedesk-mirror >/dev/null 2>&1 || fail "nativedesk-mirror command missing after installation."
 command -v nativedesk-secret >/dev/null 2>&1 || fail "nativedesk-secret CLI missing after installation."
@@ -503,6 +535,115 @@ verify_de_commands() {
 }
 verify_de_commands
 command -v fc-cache >/dev/null 2>&1 || fail "fc-cache is missing after installing fontconfig-utils."
+
+# --------------------------------------------------------------------------
+progress "Configuring PulseAudio input/output"
+mkdir -p "$PREFIX/etc/pulse" "$HOME/.nativedesk"
+cat >"$PREFIX/etc/pulse/default.pa" <<'NATIVEDESK_PULSE'
+load-module module-aaudio-sink
+load-module module-aaudio-source
+load-module module-native-protocol-unix
+load-module module-native-protocol-tcp auth-anonymous=1 port=4712
+load-module module-default-device-restore
+load-module module-rescue-stream
+NATIVEDESK_PULSE
+pulseaudio --kill >/dev/null 2>&1 || true
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+    pulseaudio --check >/dev/null 2>&1 || break
+    sleep 0.3
+done
+pulseaudio --check 2>/dev/null || pulseaudio --start --exit-idle-time=-1 || fail "PulseAudio did not start."
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+    pactl info >/dev/null 2>&1 && break
+    sleep 0.5
+done
+pactl list short sinks | awk '/aaudio/{found=1} END{exit !found}' || fail "no aaudio sink"
+pactl list short sources | awk '/aaudio/{found=1} END{exit !found}' || fail "no aaudio source"
+PULSE_SERVER="$(pactl info 2>/dev/null | awk -F': ' '/Server String/{print $2; exit}')"
+export PULSE_SERVER
+[ -n "$PULSE_SERVER" ] && render_env_set PULSE_SERVER "$PULSE_SERVER"
+render_env_set PULSE_TCP "127.0.0.1:4712"
+if [ "${enable_mic:-n}" = y ]; then
+    bridge_dir="$HOME/.nativedesk/bridge"
+    mkdir -p "$bridge_dir"
+    request_id="setup-mic-$$-$RANDOM"
+    printf '{"id":"%s","action":"request_permissions","permissions":["android.permission.RECORD_AUDIO"]}\n' "$request_id" >"$bridge_dir/request.json.tmp"
+    mv "$bridge_dir/request.json.tmp" "$bridge_dir/request.json"
+    for _ in $(seq 1 30); do
+        if [ -f "$bridge_dir/response.json" ] && grep -q "$request_id" "$bridge_dir/response.json"; then
+            break
+        fi
+        sleep 0.5
+    done
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+        pactl list short sources | awk '/aaudio/{found=1} END{exit !found}' && break
+        sleep 0.5
+    done
+    pactl list short sources | awk '/aaudio/{found=1} END{exit !found}' || fail "no aaudio source after microphone permission request"
+fi
+log "PulseAudio ready: ${PULSE_SERVER:-no server string}, tcp=127.0.0.1:4712, mic=${enable_mic:-n}"
+
+progress "Generating rendering backend environment"
+case "${termux_hw_answer:-}" in
+virgl|virgl_angle|virgl_vulkan)
+    render_env_set NATIVEDESK_GPU_BACKEND virgl
+    render_env_set NATIVEDESK_VIRGL 1
+    render_env_set GALLIUM_DRIVER virpipe
+    render_env_set VK_ICD_FILENAMES ""
+    virgl_pidfile="${TMPDIR:-$PREFIX/tmp}/virgl.pid"
+    virgl_pid=$(cat "$virgl_pidfile" 2>/dev/null || true)
+    if [ -n "$virgl_pid" ] && [ "$virgl_pid" != 0 ] && kill -0 "$virgl_pid" 2>/dev/null; then
+        log "virgl server already running: pid=$virgl_pid"
+    elif command -v virgl_test_server_android >/dev/null 2>&1; then
+        nohup virgl_test_server_android --angle-gl >>"$NATIVEDESK_LOG" 2>&1 &
+        echo $! >"$virgl_pidfile"
+        log "virgl server started: pid=$(cat "$virgl_pidfile")"
+    else
+        fail "virgl_test_server_android is missing for the selected renderer."
+    fi
+    ;;
+zink|zink_virgl|zink_with_mesa*)
+    render_env_set NATIVEDESK_GPU_BACKEND adreno
+    render_env_set NATIVEDESK_VIRGL 0
+    render_env_set GALLIUM_DRIVER zink
+    render_env_set VK_ICD_FILENAMES "$PREFIX/share/vulkan/icd.d/freedreno_icd.aarch64.json"
+    ;;
+*)
+    render_env_set NATIVEDESK_GPU_BACKEND software
+    render_env_set NATIVEDESK_VIRGL 0
+    render_env_set GALLIUM_DRIVER llvmpipe
+    render_env_set VK_ICD_FILENAMES ""
+    ;;
+esac
+if [ "${enable_hw_acc:-y}" != y ]; then
+    render_env_set NATIVEDESK_GPU_BACKEND software
+    render_env_set NATIVEDESK_VIRGL 0
+    render_env_set GALLIUM_DRIVER llvmpipe
+    render_env_set VK_ICD_FILENAMES ""
+fi
+chmod 600 "$HOME/.nativedesk/render.env" 2>/dev/null || true
+log "render.env generated: backend=${termux_hw_answer:-unset} hw=${enable_hw_acc:-y}"
+
+progress "Verifying audio and rendering"
+pactl info | awk '/Server String/{found=1} END{exit !found}' || fail "PulseAudio has no Server String."
+pactl list short sinks | awk '/aaudio/{found=1} END{exit !found}' || fail "aaudio sink disappeared after setup."
+pactl list short sources | awk '/aaudio/{found=1} END{exit !found}' || fail "aaudio source disappeared after setup."
+if [ "${enable_hw_acc:-y}" = y ]; then
+    command -v glxinfo >/dev/null 2>&1 || fail "glxinfo is missing; install mesa-utils."
+    if [ -S "${TMPDIR:-$PREFIX/tmp}/.X11-unix/X0" ]; then
+        renderer=$(DISPLAY="${DISPLAY:-:0}" timeout 5 glxinfo -B 2>/dev/null | awk -F': ' '/OpenGL renderer string/{print $2; exit}')
+        [ -n "$renderer" ] || fail "glxinfo did not report a renderer."
+        case "$renderer" in
+        *llvmpipe*) fail "Hardware acceleration requested but glxinfo reports llvmpipe." ;;
+        esac
+        log "renderer verified: $renderer"
+    else
+        log "X is not running during setup; the accelerated renderer is verified when the desktop starts."
+    fi
+fi
+command -v nativedesk-secret >/dev/null 2>&1 || fail "nativedesk-secret CLI is missing."
+nativedesk-secret list >>"$NATIVEDESK_LOG" 2>&1 || fail "nativedesk-secret list failed."
+log "Audio and rendering verification passed."
 
 touch "$HOME/.nativedesk-provisioned"
 log "Provisioning complete; no further questions will be asked."

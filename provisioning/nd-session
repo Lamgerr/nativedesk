@@ -8,6 +8,7 @@ export TMPDIR="${TMPDIR:-$PREFIX/tmp}"
 export PATH="$PREFIX/bin:$HOME/.local/bin:$PATH"
 [ -f "$HOME/.nativedesk/app.env" ] && . "$HOME/.nativedesk/app.env"
 [ -f "$HOME/.nativedesk/nativedesk-minimal.conf" ] && . "$HOME/.nativedesk/nativedesk-minimal.conf"
+[ -f "$HOME/.nativedesk/render.env" ] && . "$HOME/.nativedesk/render.env"
 
 STATE="$HOME/.nativedesk"
 RUNTIME="$PREFIX/tmp"
@@ -29,6 +30,16 @@ unset WAYLAND_DISPLAY
 unset DBUS_SESSION_BUS_ADDRESS
 
 log_reason() { printf '[%s] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >>"$LOG"; }
+render_env_set() {
+    local key="$1" value="${2:-}" file="$STATE/render.env" tmp
+    mkdir -p "$STATE"
+    tmp=$(mktemp "$file.XXXXXX") || return 1
+    if [ -f "$file" ]; then
+        grep -v -E "^${key}=" "$file" >"$tmp" || true
+    fi
+    printf '%s=%s\n' "$key" "$value" >>"$tmp"
+    mv "$tmp" "$file"
+}
 pgid() { cat "$PGIDFILE" 2>/dev/null || true; }
 alive() {
     local g
@@ -210,15 +221,12 @@ start_audio() {
         return 1
     fi
     if command -v pactl >/dev/null 2>&1; then
-        pactl load-module module-native-protocol-tcp auth-ip-acl=127.0.0.1 auth-anonymous=1 >>"$LOG" 2>&1 || true
-        if [ "${enable_mic:-n}" = y ]; then
-            pactl load-module module-sles-source >>"$LOG" 2>&1 || log_reason "microphone module unavailable"
-        fi
+        PULSE_SERVER="$(pactl info 2>/dev/null | awk -F': ' '/Server String/{print $2; exit}')"
+        export PULSE_SERVER
+        [ -n "$PULSE_SERVER" ] && render_env_set PULSE_SERVER "$PULSE_SERVER"
+        render_env_set PULSE_TCP "127.0.0.1:4712"
     fi
-    if [ -S "$RUNTIME/pulse/native" ]; then
-        export PULSE_SERVER="unix:$RUNTIME/pulse/native"
-    fi
-    log_reason "audio ready: pulseaudio tcp=127.0.0.1:4713 mic=${enable_mic:-n}"
+    log_reason "audio ready: ${PULSE_SERVER:-no server string} tcp=127.0.0.1:4712 mic=${enable_mic:-n}"
 }
 
 ensure_audio() {
@@ -282,7 +290,30 @@ gpu_backend() {
     esac
 }
 
+start_virgl_server() {
+    local pidfile="$TMPDIR/virgl.pid" pid
+    pid=$(cat "$pidfile" 2>/dev/null || true)
+    if [ -n "$pid" ] && [ "$pid" != 0 ] && kill -0 "$pid" 2>/dev/null; then
+        log_reason "virgl server already running: pid=$pid"
+        return 0
+    fi
+    command -v virgl_test_server_android >/dev/null 2>&1 || return 1
+    virgl_test_server_android --angle-gl >>"$LOG" 2>&1 &
+    echo $! >"$pidfile"
+    log_reason "virgl server started: pid=$(cat "$pidfile")"
+}
+
 apply_gpu_environment() {
+    if [ -n "${NATIVEDESK_GPU_BACKEND:-}" ] && [ -n "${GALLIUM_DRIVER:-}" ]; then
+        GPU_BACKEND="$NATIVEDESK_GPU_BACKEND"
+        export NATIVEDESK_GPU_BACKEND
+        if [ "${NATIVEDESK_VIRGL:-0}" = 1 ]; then
+            export VIRGL_RENDERER_THREAD_SAFETY=0 ANGLE_DEFAULT_PLATFORM=vulkan
+            start_virgl_server || log_reason "virgl server unavailable"
+        fi
+        log_reason "graphics backend from render.env: $GPU_BACKEND driver=$GALLIUM_DRIVER"
+        return 0
+    fi
     GPU_BACKEND=$(gpu_backend)
     export NATIVEDESK_GPU_BACKEND="$GPU_BACKEND"
     case "$GPU_BACKEND" in
@@ -295,10 +326,7 @@ apply_gpu_environment() {
         export GALLIUM_DRIVER=virpipe
         export VIRGL_RENDERER_THREAD_SAFETY=0
         export ANGLE_DEFAULT_PLATFORM=vulkan
-        if command -v virgl_test_server_android >/dev/null 2>&1 &&
-            ! pgrep -f '[v]irgl_test_server_android' >/dev/null 2>&1; then
-            virgl_test_server_android --use-egl-surfaceless --use-gles >>"$LOG" 2>&1 &
-        fi
+        start_virgl_server || log_reason "virgl server unavailable"
         ;;
     software)
         export GALLIUM_DRIVER=llvmpipe
@@ -404,10 +432,16 @@ verify_session() {
         echo "desktop session components missing:$missing" >&2
         return 1
     fi
-    if command -v glxinfo >/dev/null 2>&1; then
-        if ! timeout 5 glxinfo -B 2>/dev/null | grep -qi 'renderer'; then
+    if [ "${enable_hw_acc:-n}" = y ] && command -v glxinfo >/dev/null 2>&1; then
+        renderer=$(timeout 5 glxinfo -B 2>/dev/null | awk -F': ' '/OpenGL renderer string/{print $2; exit}')
+        if [ -z "$renderer" ]; then
             log_reason "glxinfo did not report a renderer"
+            return 1
         fi
+        case "$renderer" in
+        *llvmpipe*) log_reason "hardware acceleration requested but renderer is llvmpipe"; return 1 ;;
+        esac
+        log_reason "renderer verified: $renderer"
     fi
     log_reason "session verified: $reason backend=${NATIVEDESK_GPU_BACKEND:-unknown}"
 }

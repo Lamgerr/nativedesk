@@ -100,12 +100,15 @@ public final class NativeDeskProvisioner {
 
         Context appContext = context.getApplicationContext();
         File prefixBin = new File(appContext.getFilesDir(), "usr/bin");
+        File libexecDirectory = new File(appContext.getFilesDir(), "usr/libexec/nativedesk");
         File nativeDeskDirectory = new File(new File(appContext.getFilesDir(), "home"), ".nativedesk");
         ensureLoginShell(appContext);
 
         try {
             if (!prefixBin.isDirectory() && !prefixBin.mkdirs())
                 throw new IOException("Cannot create " + prefixBin);
+            if (!libexecDirectory.isDirectory() && !libexecDirectory.mkdirs())
+                throw new IOException("Cannot create " + libexecDirectory);
             if (!nativeDeskDirectory.isDirectory() && !nativeDeskDirectory.mkdirs())
                 throw new IOException("Cannot create " + nativeDeskDirectory);
             writeAppEnv(appContext, nativeDeskDirectory);
@@ -117,13 +120,17 @@ public final class NativeDeskProvisioner {
             for (String name : new String[]{"startup-zshrc", "startup-bashrc"}) {
                 copyAssetAtomic(appContext, ASSET_DIRECTORY + "/" + name, new File(nativeDeskDirectory, name));
             }
-            // Settings is a Python script, not a generated binary. Install it
-            // on every support refresh so existing installs and upgrades get
-            // the command even when the setup questionnaire is not re-run.
+            // Settings is a Python script, not a generated binary. Install the
+            // script in libexec and a tiny bash wrapper in PATH so the Termux
+            // python3 shebang and app.env are always honored, even when the
+            // desktop is launched from XFCE instead of a login shell.
             File settingsSource = new File(nativeDeskDirectory, "nativedesk-settings.py");
             copyAssetAtomic(appContext, ASSET_DIRECTORY + "/nativedesk-settings.py", settingsSource);
-            copyAssetAtomic(appContext, ASSET_DIRECTORY + "/nativedesk-settings.py", new File(prefixBin, "nativedesk-settings"));
-            copyAssetAtomic(appContext, ASSET_DIRECTORY + "/nativedesk-settings.py", new File(prefixBin, "nativedesk-secret"));
+            File installedSettings = new File(libexecDirectory, "nativedesk-settings.py");
+            copyAssetAtomic(appContext, ASSET_DIRECTORY + "/nativedesk-settings.py", installedSettings);
+            installedSettings.setExecutable(false, false);
+            copyAssetAtomic(appContext, ASSET_DIRECTORY + "/nativedesk-settings-wrapper", new File(prefixBin, "nativedesk-settings"));
+            copyAssetAtomic(appContext, ASSET_DIRECTORY + "/nativedesk-secret", new File(prefixBin, "nativedesk-secret"));
             // Existing installs must pick up setup fixes too. Without this a
             // stale script with a removed package name keeps failing forever.
             for (String name : new String[]{"setup-nativedesk.sh", "setup-termux-desktop-nativedesk"}) {

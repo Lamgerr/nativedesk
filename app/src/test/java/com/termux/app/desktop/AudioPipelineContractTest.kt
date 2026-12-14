@@ -1,0 +1,123 @@
+package com.termux.app.desktop
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+
+class AudioPipelineContractTest {
+    private fun source(vararg candidates: String): String {
+        val file = candidates.map(::File).firstOrNull(File::isFile)
+        assertTrue("source missing: ${candidates.first()}", file != null)
+        return file!!.readText()
+    }
+
+    private val setup by lazy {
+        source(
+            "src/main/assets/nativedesk/setup-termux-desktop-nativedesk",
+            "app/src/main/assets/nativedesk/setup-termux-desktop-nativedesk",
+        )
+    }
+    private val session by lazy {
+        source("src/main/assets/nativedesk/nd-session", "app/src/main/assets/nativedesk/nd-session")
+    }
+    private val settings by lazy {
+        source("src/main/assets/nativedesk/nativedesk-settings.py", "app/src/main/assets/nativedesk/nativedesk-settings.py")
+    }
+    private val secret by lazy {
+        source("src/main/assets/nativedesk/nativedesk-secret", "app/src/main/assets/nativedesk/nativedesk-secret")
+    }
+
+    @Test
+    fun setupHasExactlyElevenStages() {
+        assertTrue(setup.contains("ND_TOTAL=11"))
+        val progress = Regex("(?m)^progress \"").findAll(setup).count()
+        assertEquals(11, progress)
+        assertTrue(setup.contains("progress \"Configuring PulseAudio input/output\""))
+        assertTrue(setup.contains("progress \"Generating rendering backend environment\""))
+        assertTrue(setup.contains("progress \"Verifying audio and rendering\""))
+    }
+
+    @Test
+    fun errorTrapIsPersistedToSetupLog() {
+        assertTrue(setup.contains("[NativeDesk::ERROR]"))
+        assertTrue(setup.contains("trap "))
+        assertTrue(setup.contains(">>\"\$NATIVEDESK_LOG\""))
+        assertTrue(setup.contains("\$LINENO"))
+        assertTrue(setup.contains("\$BASH_COMMAND"))
+    }
+
+    @Test
+    fun packageListsDoNotContainMissingPolkitPackage() {
+        val desktopLines = setup.lineSequence().filter { it.contains("selected_packages=(") }.toList()
+        assertTrue(desktopLines.isNotEmpty())
+        assertTrue(desktopLines.any { it.contains("procps") })
+        desktopLines.forEach { line ->
+            val packages = line.substringAfter("=(").substringBeforeLast(")").split(" ").filter(String::isNotBlank)
+            assertFalse("polkit is not in Termux repos: $line", packages.contains("polkit"))
+        }
+        assertTrue(setup.contains("xorg-xauth"))
+        assertTrue(setup.contains("zenity"))
+        assertTrue(setup.contains("mesa-utils"))
+    }
+
+    @Test
+    fun pulseConfigurationAndValidationMatchThePipeline() {
+        for (module in listOf(
+            "load-module module-aaudio-sink",
+            "load-module module-aaudio-source",
+            "load-module module-native-protocol-unix",
+            "load-module module-native-protocol-tcp auth-anonymous=1 port=4712",
+            "load-module module-default-device-restore",
+            "load-module module-rescue-stream",
+        )) assertTrue("missing $module", setup.contains(module))
+        assertTrue(setup.contains("pulseaudio --check 2>/dev/null || pulseaudio --start --exit-idle-time=-1"))
+        assertTrue(setup.contains("pactl list short sinks"))
+        assertTrue(setup.contains("pactl list short sources"))
+        assertTrue(setup.contains("\"action\":\"request_permissions\""))
+        assertTrue(setup.contains("android.permission.RECORD_AUDIO"))
+        assertTrue(setup.contains("nativedesk-secret list"))
+    }
+
+    @Test
+    fun renderingEnvironmentMapsEveryBackend() {
+        assertTrue(setup.contains("GALLIUM_DRIVER virpipe"))
+        assertTrue(setup.contains("NATIVEDESK_VIRGL 1"))
+        assertTrue(setup.contains("virgl_test_server_android --angle-gl"))
+        assertTrue(setup.contains("GALLIUM_DRIVER zink"))
+        assertTrue(setup.contains("freedreno_icd.aarch64.json"))
+        assertTrue(setup.contains("GALLIUM_DRIVER llvmpipe"))
+        assertTrue(setup.contains("render_env_set PULSE_TCP \"127.0.0.1:4712\""))
+    }
+
+    @Test
+    fun sessionSourcesRenderEnvAndDerivesPulseServer() {
+        assertTrue(session.contains("[ -f \"\$HOME/.nativedesk/render.env\" ] && . \"\$HOME/.nativedesk/render.env\""))
+        assertTrue(session.contains("pactl info 2>/dev/null | awk -F': ' '/Server String/"))
+        assertFalse(session.contains("export PULSE_SERVER=auto"))
+        assertFalse(session.contains("export PULSE_SERVER=\"unix:\$RUNTIME/pulse/native\""))
+        assertTrue(session.contains("start_virgl_server"))
+        assertTrue(session.contains("NATIVEDESK_VIRGL"))
+    }
+
+    @Test
+    fun settingsSyncsPulseDefaultsAfterAndroidRouteChange() {
+        assertTrue(settings.contains("def sync_android_audio_defaults"))
+        assertTrue(settings.contains("\"pactl\", setter"))
+        assertTrue(settings.contains("set-default-sink"))
+        assertTrue(settings.contains("set-default-source"))
+        assertTrue(settings.contains("def _audio_route_done"))
+        assertEquals(5, Regex("""_audio_route_done\(resp\)""").findAll(settings).count())
+    }
+
+    @Test
+    fun secretCliIsHeadlessAndDispatchesList() {
+        assertTrue(secret.startsWith("#!/data/data/com.termux/files/usr/bin/python3\n"))
+        assertFalse(secret.contains("import gi"))
+        assertTrue(secret.contains("\"action\": \"secret_list\""))
+        assertTrue(secret.contains("if command == \"list\""))
+        assertTrue(File("../provisioning/test-nativedesk-secret.sh").isFile ||
+            File("provisioning/test-nativedesk-secret.sh").isFile)
+    }
+}

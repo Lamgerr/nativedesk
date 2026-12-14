@@ -20,6 +20,7 @@ import androidx.annotation.Nullable;
 import androidx.core.app.NotificationCompat;
 
 import com.termux.R;
+import com.termux.app.DesktopSessionService;
 import com.termux.app.desktop.DesktopRuntime;
 import com.termux.app.event.SystemEventReceiver;
 import com.termux.app.terminal.TermuxTerminalSessionActivityClient;
@@ -249,7 +250,29 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
     private void actionStopService() {
         mWantsToStop = true;
         killAllTermuxExecutionCommands();
+        stopDesktopAndDisplay();
         requestStopService();
+        // The notification Exit action means the whole app, not just the
+        // terminal service. Give nd-session a moment to stop X/session, then
+        // terminate the process so no activity or foreground service survives.
+        mHandler.postDelayed(() -> android.os.Process.killProcess(android.os.Process.myPid()), 2_000L);
+    }
+
+    private void stopDesktopAndDisplay() {
+        try {
+            Intent stopDesktop = new Intent(this, DesktopSessionService.class)
+                .setAction(DesktopSessionService.ACTION_STOP);
+            startService(stopDesktop);
+        } catch (Throwable throwable) {
+            Logger.logError(LOG_TAG, "Could not stop the desktop service: " + throwable);
+        }
+        try {
+            Intent stopDisplay = new Intent("com.termux.x11.ACTION_STOP")
+                .setPackage(getPackageName());
+            sendBroadcast(stopDisplay);
+        } catch (Throwable throwable) {
+            Logger.logError(LOG_TAG, "Could not finish the display activities: " + throwable);
+        }
     }
 
     /** Kill all TermuxSessions and TermuxTasks by sending SIGKILL to their processes.

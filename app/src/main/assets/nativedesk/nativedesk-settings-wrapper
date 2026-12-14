@@ -1,0 +1,7 @@
+#!/data/data/com.termux/files/usr/bin/bash
+[ -f "$HOME/.nativedesk/app.env" ] && . "$HOME/.nativedesk/app.env"
+export DISPLAY="${DISPLAY:-:0}" XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-$PREFIX/tmp}"
+export PATH="$PREFIX/bin:$PATH"
+mkdir -p "$HOME/.nativedesk/logs"
+exec "$PREFIX/bin/python3" "$PREFIX/libexec/nativedesk/nativedesk-settings.py" "$@" \
+  2>>"$HOME/.nativedesk/logs/nativedesk-settings.log"

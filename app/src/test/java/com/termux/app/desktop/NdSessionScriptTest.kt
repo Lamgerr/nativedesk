@@ -39,8 +39,8 @@ class NdSessionScriptTest {
     fun audioKeyringAndSystemDbusStartBeforeTheSession() {
         assertTrue(script.contains("post-frame"))
         assertTrue(script.contains("pulseaudio --start --exit-idle-time=-1"))
-        assertTrue(script.contains("module-native-protocol-tcp"))
-        assertTrue(script.contains("module-sles-source"))
+        assertTrue(script.contains("render.env"))
+        assertTrue(script.contains("pactl info"))
         assertTrue(script.contains("start_system_dbus"))
         assertTrue(script.contains("gnome-keyring-daemon"))
         val start = script.substringAfter("start)\n    reason=")
