@@ -46,6 +46,19 @@ class AudioPipelineContractTest {
         assertTrue(setup.contains(">>\"\$NATIVEDESK_LOG\""))
         assertTrue(setup.contains("\$LINENO"))
         assertTrue(setup.contains("\$BASH_COMMAND"))
+        assertTrue(setup.contains("rc=\$?"))
+        assertTrue(setup.contains("\"\$rc\""))
+    }
+
+
+    @Test
+    fun planOnlyExitsBeforeAnyFullUpgrade() {
+        val planExit = setup.indexOf("if [ \"\${NATIVEDESK_PLAN_ONLY:-0}\" = 1 ]; then")
+        val upgrade = setup.indexOf("Full upgrade before installs")
+        assertTrue(planExit >= 0)
+        assertTrue(upgrade > planExit)
+        assertTrue(setup.contains("--force-confold"))
+        assertTrue(setup.contains("dpkg --configure -a"))
     }
 
     @Test

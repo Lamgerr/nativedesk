@@ -96,6 +96,8 @@ data class DesktopPaths(val home: File, val prefix: File) {
         put("XAUTHORITY", File(home, ".Xauthority").absolutePath)
         put("XDG_RUNTIME_DIR", runtimeDir.absolutePath)
         put("PULSE_SERVER", "auto")
+        put("DEBIAN_FRONTEND", "noninteractive")
+        put("APT_LISTCHANGES_FRONTEND", "none")
         putAll(extra)
     }
 }
