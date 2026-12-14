@@ -60,6 +60,18 @@ class SetupScriptTest {
     }
 
     @Test
+    fun yapfastProotAllowsDpkgHardlinksAndRepairsRuntimeLibraries() {
+        assertTrue(script.contains("--link2symlink"))
+        assertTrue(script.contains(".nativedesk-runtime-ok"))
+    }
+
+    @Test
+    fun microphonePermissionDoesNotAbortSetup() {
+        assertFalse(script.contains("|| fail \"no microphone source after permission request\""))
+        assertTrue(script.contains("microphone source is not available yet"))
+    }
+
+    @Test
     fun stylePackagesAndThemeApplierAreInstalledForEveryDesktop() {
         assertTrue(script.contains("style_profile"))
         assertTrue(script.contains("theme.env"))
