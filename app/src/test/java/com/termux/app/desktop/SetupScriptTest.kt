@@ -66,6 +66,17 @@ class SetupScriptTest {
     }
 
     @Test
+    fun configureResumeDoesNotTouchPackageIndexes() {
+        assertTrue(script.contains("if [ \"\${NATIVEDESK_SKIP_PACKAGES:-0}\" != 1 ]; then\n    refresh_package_indexes"))
+    }
+
+    @Test
+    fun setupScriptLogsItsVersionSoStaleCopiesAreVisible() {
+        assertTrue(script.contains("NATIVEDESK_SETUP_VERSION"))
+        assertTrue(script.contains("NativeDesk setup script \$NATIVEDESK_SETUP_VERSION"))
+    }
+
+    @Test
     fun packageIndexRefreshRetriesAndFallsBackToCachedIndexes() {
         assertTrue(script.contains("refresh_package_indexes()"))
         assertTrue(script.contains("attempt \$attempt/3"))

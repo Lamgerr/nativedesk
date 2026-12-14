@@ -4,6 +4,10 @@ import android.content.Context;
 import android.content.pm.ApplicationInfo;
 import android.system.Os;
 
+import com.termux.app.desktop.DesktopPaths;
+import com.termux.app.desktop.InstallLock;
+import com.termux.app.desktop.SetupScriptCheck;
+
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
@@ -35,20 +39,53 @@ public final class NativeDeskProvisioner {
         File configWriter = new File(nativeDeskDirectory, CONFIG_WRITER_NAME);
         File provisioningScript = new File(nativeDeskDirectory, "setup-termux-desktop-nativedesk");
         File packages = new File(nativeDeskDirectory, "packages.list");
-        copyAsset(appContext, ASSET_DIRECTORY + "/" + SETUP_SCRIPT_NAME, setupScript);
-        copyAsset(appContext, ASSET_DIRECTORY + "/" + CONFIG_WRITER_NAME, configWriter);
-        copyAsset(appContext, ASSET_DIRECTORY + "/setup-termux-desktop-nativedesk", provisioningScript);
-        copyAsset(appContext, ASSET_DIRECTORY + "/nativedesk-settings.py", new File(nativeDeskDirectory, "nativedesk-settings.py"));
-        if (!ensureSupportScripts(appContext))
-            throw new IOException("Cannot install support scripts");
-        writeConfig(appContext, configWriter, profile, generatedProfile == null ? "" : generatedProfile);
-        writeFile(packages, generatedPackages == null ? "" : generatedPackages);
-        return setupScript;
+
+        // A retry must never rewrite the script a previous setup process is
+        // still reading. Bash reads scripts lazily, so an in-place copy can
+        // splice two versions and fail with a random syntax error.
+        DesktopPaths paths = DesktopPaths.Companion.fromFilesDir(appContext.getFilesDir());
+        InstallLock.Handle installLock = new InstallLock(paths.getInstallLockFile()).tryAcquire();
+        if (installLock == null)
+            throw new IOException("Setup is already running. Wait for it to finish, then try again.");
+        try {
+            copyAssetAtomic(appContext, ASSET_DIRECTORY + "/" + SETUP_SCRIPT_NAME, setupScript);
+            copyAssetAtomic(appContext, ASSET_DIRECTORY + "/" + CONFIG_WRITER_NAME, configWriter);
+            copyAssetAtomic(appContext, ASSET_DIRECTORY + "/setup-termux-desktop-nativedesk", provisioningScript);
+            copyAssetAtomic(appContext, ASSET_DIRECTORY + "/nativedesk-settings.py", new File(nativeDeskDirectory, "nativedesk-settings.py"));
+            if (!ensureSupportScripts(appContext))
+                throw new IOException("Cannot install support scripts");
+            File bash = new File(appContext.getFilesDir(), "usr/bin/bash");
+            if (bash.isFile()) {
+                String error = SetupScriptCheck.INSTANCE.validate(bash, setupScript);
+                if (error != null) throw new IOException("Setup wrapper is invalid: " + error);
+                error = SetupScriptCheck.INSTANCE.validate(bash, provisioningScript);
+                if (error != null) throw new IOException("Setup script is invalid: " + error);
+            }
+            writeConfig(appContext, configWriter, profile, generatedProfile == null ? "" : generatedProfile);
+            writeFileAtomic(packages, generatedPackages == null ? "" : generatedPackages);
+            return setupScript;
+        } finally {
+            installLock.close();
+        }
     }
 
     private static void writeFile(File destination, String contents) throws IOException {
         try (OutputStream output = new FileOutputStream(destination, false)) {
             output.write(contents.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        }
+    }
+
+    private static void writeFileAtomic(File destination, String contents) throws IOException {
+        File parent = destination.getParentFile();
+        File temp = File.createTempFile(destination.getName() + ".", ".tmp", parent);
+        try {
+            writeFile(temp, contents);
+            if (!temp.renameTo(destination)) {
+                throw new IOException("Cannot replace " + destination);
+            }
+        } finally {
+            //noinspection ResultOfMethodCallIgnored
+            temp.delete();
         }
     }
 
@@ -228,12 +265,16 @@ public final class NativeDeskProvisioner {
 
     /** Replaces the launcher atomically so a running session never reads a truncated script. */
     private static void copyAssetAtomic(Context context, String assetName, File destination) throws IOException {
-        File temp = new File(destination.getParentFile(), destination.getName() + ".tmp");
-        copyAsset(context, assetName, temp);
-        temp.setExecutable(true, false);
-        if (!temp.renameTo(destination)) {
-            copyAsset(context, assetName, destination);
-            destination.setExecutable(true, false);
+        File parent = destination.getParentFile();
+        if (parent != null && !parent.isDirectory() && !parent.mkdirs())
+            throw new IOException("Cannot create " + parent);
+        File temp = File.createTempFile(destination.getName() + ".", ".tmp", parent);
+        try {
+            copyAsset(context, assetName, temp);
+            temp.setExecutable(true, false);
+            if (!temp.renameTo(destination))
+                throw new IOException("Cannot replace " + destination);
+        } finally {
             //noinspection ResultOfMethodCallIgnored
             temp.delete();
         }
