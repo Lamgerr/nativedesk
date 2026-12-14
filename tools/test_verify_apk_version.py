@@ -1,6 +1,6 @@
 import unittest
 
-from verify_apk_version import parse_badging, version_code_from_name
+from verify_apk_version import is_debuggable, parse_badging, version_code_from_name
 
 
 class VerifyApkVersionTest(unittest.TestCase):
@@ -18,6 +18,10 @@ class VerifyApkVersionTest(unittest.TestCase):
     def test_parse_badging_rejects_missing_version(self):
         with self.assertRaises(ValueError):
             parse_badging("package: name='com.termux'\n")
+
+    def test_debuggable_release_is_rejected(self):
+        self.assertTrue(is_debuggable("application-debuggable\n"))
+        self.assertFalse(is_debuggable("application-label:'NativeDesk'\n"))
 
 
 if __name__ == "__main__":

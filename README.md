@@ -57,12 +57,19 @@ No Linux VM or managed rootfs is required. (Yapfast, a glibc binary, runs in a m
 
 ## Installation
 
-1. Download `NativeDesk-v0.1.0.apk` (or the latest) from [GitHub Releases](https://github.com/Lamgerr/nativedesk/releases).
+1. Download the latest `NativeDesk-vX.Y.Z.apk` from [GitHub Releases](https://github.com/Lamgerr/nativedesk/releases).
 2. Uninstall any existing Termux-family apps (see warning above).
 3. Install the APK and open **NativeDesk**.
 
 > [!NOTE]
 > Builds are signed with the shared Termux test key, as upstream Termux GitHub builds are. Only install APKs obtained from this repository.
+
+### If Android says "App not installed"
+
+- Uninstall stock Termux, Termux:X11, and all Termux plugins. NativeDesk uses the `com.termux` identity and cannot co-install with them.
+- If an older NativeDesk build was signed by another builder, uninstall it first. Android will not replace an app with a different signing key.
+- Keep at least 1 GB free for the APK download and package staging. Setup then needs 5 GB free.
+- Releases from v0.11.13 are non-debuggable and signed with both v1 and v2 schemes. Re-download the APK from the latest GitHub release instead of reusing an older file.
 
 ## First launch
 

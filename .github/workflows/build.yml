@@ -84,17 +84,17 @@ jobs:
       - name: Reject old Termux:X11 package targets
         run: python3 tools/check-package-targets.py
 
-      - name: Run unit tests and assemble debug APK
+      - name: Run unit tests and assemble release APK
         env:
           TERMUX_PACKAGE_VARIANT: apt-android-7
-          TERMUX_SPLIT_APKS_FOR_DEBUG_BUILDS: "0"
-        run: ./gradlew testDebugUnitTest assembleDebug --stacktrace
+          TERMUX_SPLIT_APKS_FOR_RELEASE_BUILDS: "0"
+        run: ./gradlew testDebugUnitTest assembleRelease --stacktrace
 
-      - name: Verify debug APK was produced
+      - name: Verify release APK was produced
         run: |
-          find app/build/outputs/apk/debug -maxdepth 1 -name '*.apk' -type f -print -exec ls -lh {} +
-          find app/build/outputs/apk/debug -maxdepth 1 -name '*.apk' -type f -print0 | xargs -0 sha256sum
-          test -n "$(find app/build/outputs/apk/debug -maxdepth 1 -name '*.apk' -type f -print -quit)"
+          find app/build/outputs/apk/release -maxdepth 1 -name '*.apk' -type f -print -exec ls -lh {} +
+          find app/build/outputs/apk/release -maxdepth 1 -name '*.apk' -type f -print0 | xargs -0 sha256sum
+          test -n "$(find app/build/outputs/apk/release -maxdepth 1 -name '*.apk' -type f -print -quit)"
 
       - name: Test release version guard
         run: python3 -m unittest discover -s tools -p 'test_*.py'
@@ -102,22 +102,23 @@ jobs:
       - name: Verify release APK version matches the tag
         if: env.RELEASE_TAG != ''
         run: |
-          apk="$(find app/build/outputs/apk/debug -maxdepth 1 -name '*.apk' -type f -print -quit)"
+          apk="$(find app/build/outputs/apk/release -maxdepth 1 -name '*.apk' -type f -print -quit)"
           python3 tools/verify_apk_version.py "$apk" \
             --version-name "$TERMUX_APP_VERSION_NAME" \
+            --require-not-debuggable \
             --aapt2 "$ANDROID_SDK_ROOT/build-tools/36.0.0/aapt2"
 
       - name: Verify JNI registrations match compiled Java
-        run: python3 tools/verify-jni-registration.py app/build/outputs/apk/debug/*.apk
+        run: python3 tools/verify-jni-registration.py app/build/outputs/apk/release/*.apk
 
       - name: Verify libXlorie packaging and load strategy
-        run: python3 tools/verify-x11-loader.py app/build/outputs/apk/debug/*.apk
+        run: python3 tools/verify-x11-loader.py app/build/outputs/apk/release/*.apk
 
       - name: Prepare release APK
         if: env.RELEASE_TAG != ''
         run: |
           mkdir -p release
-          cp app/build/outputs/apk/debug/*.apk "release/NativeDesk-${RELEASE_TAG}.apk"
+          cp app/build/outputs/apk/release/*.apk "release/NativeDesk-${RELEASE_TAG}.apk"
           ls -lh release/
 
       - name: Publish GitHub release
