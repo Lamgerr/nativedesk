@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/data/data/com.termux/files/usr/bin/python3
 """NativeDesk Settings — the desktop control panel for NativeDesk.
 
 Runs inside the X11 desktop (XFCE & friends) and manages everything from

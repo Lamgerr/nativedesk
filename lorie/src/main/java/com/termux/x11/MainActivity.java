@@ -59,6 +59,8 @@ import android.widget.FrameLayout;
 import android.widget.ImageButton;
 import android.widget.LinearLayout;
 import android.widget.Toast;
+import android.window.OnBackInvokedCallback;
+import android.window.OnBackInvokedDispatcher;
 
 import androidx.annotation.Keep;
 import androidx.annotation.NonNull;
@@ -123,6 +125,7 @@ public class MainActivity extends AppCompatActivity {
     private long lastRenderedFrames = -1;
     private long lastNativeCursorNanos = -1;
     private NativeDeskKeyboardOverlay keyboardOverlay;
+    private OnBackInvokedCallback backCallback;
     private long lastServerWatchdogRun;
     /** Aspect ratios outside of the range the device is configured with are rejected by the system. */
     private static final float MIN_PIP_ASPECT_RATIO = getSystemDimenFloat("config_pictureInPictureMinAspectRatio", 1.f / 2.39f);
@@ -272,8 +275,14 @@ public class MainActivity extends AppCompatActivity {
         prefs.hideCutout.put(true);
         prefs.showAdditionalKbd.put(false);
         prefs.additionalKbdVisible.put(false);
-        prefs.showIMEWhileExternalConnected.put(false);
-        prefs.enforceCharBasedInput.put(true);
+        prefs.showIMEWhileExternalConnected.put(true);
+        // The old default was 100%. Keep custom values, but lift untouched
+        // installs to the NativeDesk pointer speed.
+        if (prefs.capturedPointerSpeedFactor.get() == 100)
+            prefs.putInt("capturedPointerSpeedFactor", 120);
+        // The display still uses an InputConnection for the system IME. Char
+        // based input would set TYPE_NULL and make the IME refuse to open.
+        prefs.enforceCharBasedInput.put(false);
         // Must be set before LorieView is inflated, because the view decides
         // whether to create the separate cursor SurfaceView.
         CmdEntryPoint.setCursorOverlayEnabled(prefs.cursorOverlay.get());
@@ -357,6 +366,7 @@ public class MainActivity extends AppCompatActivity {
         });
 
         ImeHeightProvider.assistActivity(this);
+        registerBackCallback();
 
         IBinder pendingConnection = app.pendingConnections.remove(tag);
         if (pendingConnection != null)
@@ -397,8 +407,24 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
+    private void registerBackCallback() {
+        if (SDK_INT < VERSION_CODES.TIRAMISU)
+            return;
+        backCallback = () -> handleBackAction();
+        getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                OnBackInvokedDispatcher.PRIORITY_DEFAULT, backCallback);
+    }
+
+    private boolean handleBackAction() {
+        return mInputHandler != null && mInputHandler.handleBackButton();
+    }
+
     @Override
     protected void onDestroy() {
+        if (SDK_INT >= VERSION_CODES.TIRAMISU && backCallback != null) {
+            getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(backCallback);
+            backCallback = null;
+        }
         handler.removeCallbacks(connectRetry);
         handler.removeCallbacks(screenIdleTimeoutCheck);
         handler.removeCallbacks(serverWatchdog);
@@ -944,19 +970,41 @@ public class MainActivity extends AppCompatActivity {
         app.refreshNotificationIfShown();
     }
 
-    /** Adds or removes the opt-in app-owned keyboard. No system IME is involved. */
+    /** Adds or removes the opt-in app-owned keyboard overlay. */
     private void applyKeyboardOverlay() {
         boolean enabled = prefs.onscreenKeyboard.get();
-        if (enabled && keyboardOverlay == null) {
-            keyboardOverlay = new NativeDeskKeyboardOverlay(this, getLorieView());
-            FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                Gravity.BOTTOM);
-            frm.addView(keyboardOverlay, params);
-        }
+        if (enabled)
+            ensureKeyboardOverlay();
         if (keyboardOverlay != null)
             keyboardOverlay.setVisible(enabled);
+    }
+
+    private void ensureKeyboardOverlay() {
+        if (keyboardOverlay != null)
+            return;
+        keyboardOverlay = new NativeDeskKeyboardOverlay(this, getLorieView());
+        FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            Gravity.BOTTOM);
+        frm.addView(keyboardOverlay, params);
+    }
+
+    /** Toggles the Android soft keyboard, the same way Back does by default. */
+    public void toggleKeyboardVisibility() {
+        LorieView view = getLorieView();
+        if (view == null)
+            return;
+        if (!externalKeyboardConnected || prefs.showIMEWhileExternalConnected.get())
+            view.toggleKeyboardVisible();
+        else
+            view.setKeyboardVisible(false);
+    }
+
+    /** Toggles the optional app-owned key bar without touching the system IME. */
+    public void toggleAdditionalKeyBar() {
+        ensureKeyboardOverlay();
+        keyboardOverlay.setVisible(keyboardOverlay.getVisibility() != View.VISIBLE);
     }
 
     @Override
@@ -1300,6 +1348,7 @@ public class MainActivity extends AppCompatActivity {
 
     @Override
     public void onBackPressed() {
+        handleBackAction();
     }
 
     private static float getSystemDimenFloat(String name, float fallback) {

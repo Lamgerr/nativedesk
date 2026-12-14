@@ -4,122 +4,277 @@
     xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@android:color/black">
+    android:background="@color/nd_bg"
+    tools:ignore="HardcodedText">
 
     <FrameLayout
         android:id="@+id/frame"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
+        android:background="@color/nd_bg"
         android:clipToPadding="false"
-        android:layoutDirection="ltr"
-        android:paddingLeft="0dp"
-        android:paddingTop="0dp"
-        android:paddingRight="0dp"
-        android:paddingBottom="0dp"
-        android:background="@android:color/black">
+        android:layoutDirection="ltr">
 
         <com.termux.x11.LorieView
             android:id="@+id/lorieView"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:visibility="visible"
-            android:layout_gravity="center" />
+            android:layout_gravity="center"
+            android:visibility="visible" />
 
-        <LinearLayout
+        <FrameLayout
             android:id="@+id/stub"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:background="@android:color/black"
-            android:gravity="center_horizontal|center_vertical"
-            android:orientation="vertical"
+            android:background="@color/nd_bg"
             android:visibility="visible">
 
-            <ImageView
-                android:id="@+id/x11_image"
-                android:layout_width="130dp"
-                android:layout_height="130dp"
-                android:scaleType="fitCenter"
-                app:srcCompat="@drawable/ic_x11_icon"
-                android:contentDescription="X Logo"
-                tools:ignore="HardcodedText" />
-
-            <Space
+            <ScrollView
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:minHeight="20dp" />
+                android:layout_height="match_parent"
+                android:fillViewport="true"
+                android:scrollbars="none">
 
-            <TextView
-                android:id="@+id/textView"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:gravity="center_horizontal|center_vertical"
-                android:text="@string/not_connected"
-                android:textColor="#FFFFFF"
-                android:textSize="20sp" />
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_horizontal"
+                    android:orientation="vertical"
+                    android:paddingStart="24dp"
+                    android:paddingTop="48dp"
+                    android:paddingEnd="24dp"
+                    android:paddingBottom="32dp">
 
-            <Space
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:minHeight="20dp" />
+                    <ImageView
+                        android:id="@+id/x11_image"
+                        android:layout_width="112dp"
+                        android:layout_height="112dp"
+                        android:contentDescription="@string/lorie_app_name"
+                        android:scaleType="fitCenter"
+                        app:srcCompat="@drawable/ic_nativedesk" />
 
-            <Button
-                android:id="@+id/start_desktop_button"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="@string/start_desktop"
-                android:visibility="gone" />
+                    <Space
+                        android:layout_width="match_parent"
+                        android:layout_height="24dp" />
 
-            <Space
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:minHeight="12dp" />
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:fontFamily="@font/nd_poppins_semibold"
+                        android:text="NativeDesk"
+                        android:textColor="@color/nd_text"
+                        android:textSize="34sp"
+                        tools:ignore="HardcodedText" />
 
-            <LinearLayout
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:orientation="horizontal">
+                    <Space
+                        android:layout_width="match_parent"
+                        android:layout_height="12dp" />
 
-                <ImageButton
-                    android:id="@+id/preferences_button"
-                    style="@style/Widget.AppCompat.Button"
-                    android:layout_width="56dp"
-                    android:layout_height="56dp"
-                    android:padding="12dp"
-                    android:src="@drawable/ic_extra_key_settings"
-                    android:tint="?attr/colorControlNormal"
-                    android:contentDescription="@string/preferences_button_text" />
+                    <LinearLayout
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
 
-                <Space
-                    android:layout_width="4dp"
-                    android:layout_height="wrap_content" />
+                        <View
+                            android:layout_width="10dp"
+                            android:layout_height="10dp"
+                            android:background="@drawable/nd_fallback_dot" />
 
-                <ImageButton
-                    android:id="@+id/help_button"
-                    style="@style/Widget.AppCompat.Button"
-                    android:layout_width="56dp"
-                    android:layout_height="56dp"
-                    android:padding="12dp"
-                    android:src="@drawable/lorie_ic_help"
-                    android:tint="?attr/colorControlNormal"
-                    android:contentDescription="@string/help_button_text" />
+                        <Space
+                            android:layout_width="8dp"
+                            android:layout_height="wrap_content" />
 
-                <Space
-                    android:layout_width="4dp"
-                    android:layout_height="wrap_content" />
+                        <TextView
+                            android:id="@+id/textView"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:fontFamily="@font/nd_poppins_medium"
+                            android:text="@string/not_connected"
+                            android:textColor="@color/nd_text2"
+                            android:textSize="20sp" />
+                    </LinearLayout>
 
-                <ImageButton
-                    android:id="@+id/exit_button"
-                    style="@style/Widget.AppCompat.Button"
-                    android:layout_width="56dp"
-                    android:layout_height="56dp"
-                    android:padding="12dp"
-                    android:src="@drawable/lorie_ic_exit"
-                    android:tint="?attr/colorControlNormal"
-                    android:contentDescription="@string/exit_button_text" />
-            </LinearLayout>
-        </LinearLayout>
+                    <Space
+                        android:layout_width="match_parent"
+                        android:layout_height="12dp" />
 
+                    <TextView
+                        android:id="@+id/fallback_detail"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:fontFamily="@font/nd_poppins_regular"
+                        android:gravity="center_horizontal"
+                        android:lineSpacingExtra="3dp"
+                        android:maxWidth="420dp"
+                        android:text="@string/fallback_detail"
+                        android:textColor="@color/nd_text2"
+                        android:textSize="14sp" />
 
+                    <Space
+                        android:layout_width="match_parent"
+                        android:layout_height="24dp" />
+
+                    <Button
+                        android:id="@+id/start_desktop_button"
+                        android:layout_width="match_parent"
+                        android:layout_height="64dp"
+                        android:background="@drawable/nd_fallback_primary"
+                        android:fontFamily="@font/nd_poppins_medium"
+                        android:stateListAnimator="@null"
+                        android:text="@string/start_desktop"
+                        android:textAllCaps="false"
+                        android:textColor="@color/nd_on_primary"
+                        android:textSize="17sp"
+                        android:visibility="gone" />
+
+                    <Space
+                        android:layout_width="match_parent"
+                        android:layout_height="20dp" />
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:background="@drawable/nd_fallback_card"
+                        android:orientation="vertical"
+                        android:padding="16dp">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:fontFamily="@font/nd_poppins_medium"
+                            android:letterSpacing="0.04"
+                            android:text="@string/fallback_actions"
+                            android:textColor="@color/nd_primary"
+                            android:textSize="13sp" />
+
+                        <Space
+                            android:layout_width="match_parent"
+                            android:layout_height="12dp" />
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:orientation="horizontal">
+
+                            <LinearLayout
+                                android:id="@+id/preferences_button"
+                                android:layout_width="0dp"
+                                android:layout_height="88dp"
+                                android:layout_weight="1"
+                                android:background="@drawable/nd_fallback_secondary"
+                                android:clickable="true"
+                                android:contentDescription="@string/preferences_button_text"
+                                android:focusable="true"
+                                android:gravity="center"
+                                android:orientation="vertical"
+                                android:padding="8dp">
+
+                                <ImageView
+                                    android:layout_width="24dp"
+                                    android:layout_height="24dp"
+                                    android:contentDescription="@string/preferences_button_text"
+                                    android:src="@drawable/ic_extra_key_settings"
+                                    app:tint="@color/nd_primary" />
+
+                                <Space
+                                    android:layout_width="match_parent"
+                                    android:layout_height="6dp" />
+
+                                <TextView
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:fontFamily="@font/nd_poppins_medium"
+                                    android:text="@string/preferences_button_text"
+                                    android:textColor="@color/nd_text"
+                                    android:textSize="13sp" />
+                            </LinearLayout>
+
+                            <LinearLayout
+                                android:id="@+id/help_button"
+                                android:layout_width="0dp"
+                                android:layout_height="88dp"
+                                android:layout_marginStart="10dp"
+                                android:layout_weight="1"
+                                android:background="@drawable/nd_fallback_secondary"
+                                android:clickable="true"
+                                android:contentDescription="@string/help_button_text"
+                                android:focusable="true"
+                                android:gravity="center"
+                                android:orientation="vertical"
+                                android:padding="8dp">
+
+                                <ImageView
+                                    android:layout_width="24dp"
+                                    android:layout_height="24dp"
+                                    android:contentDescription="@string/help_button_text"
+                                    android:src="@drawable/lorie_ic_help"
+                                    app:tint="@color/nd_primary" />
+
+                                <Space
+                                    android:layout_width="match_parent"
+                                    android:layout_height="6dp" />
+
+                                <TextView
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:fontFamily="@font/nd_poppins_medium"
+                                    android:text="@string/help_button_text"
+                                    android:textColor="@color/nd_text"
+                                    android:textSize="13sp" />
+                            </LinearLayout>
+
+                            <LinearLayout
+                                android:id="@+id/exit_button"
+                                android:layout_width="0dp"
+                                android:layout_height="88dp"
+                                android:layout_marginStart="10dp"
+                                android:layout_weight="1"
+                                android:background="@drawable/nd_fallback_secondary"
+                                android:clickable="true"
+                                android:contentDescription="@string/exit_button_text"
+                                android:focusable="true"
+                                android:gravity="center"
+                                android:orientation="vertical"
+                                android:padding="8dp">
+
+                                <ImageView
+                                    android:layout_width="24dp"
+                                    android:layout_height="24dp"
+                                    android:contentDescription="@string/exit_button_text"
+                                    android:src="@drawable/lorie_ic_exit"
+                                    app:tint="@color/nd_primary" />
+
+                                <Space
+                                    android:layout_width="match_parent"
+                                    android:layout_height="6dp" />
+
+                                <TextView
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:fontFamily="@font/nd_poppins_medium"
+                                    android:text="@string/exit_button_text"
+                                    android:textColor="@color/nd_text"
+                                    android:textSize="13sp" />
+                            </LinearLayout>
+                        </LinearLayout>
+                    </LinearLayout>
+
+                    <Space
+                        android:layout_width="match_parent"
+                        android:layout_height="16dp" />
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:fontFamily="@font/nd_poppins_regular"
+                        android:gravity="center_horizontal"
+                        android:text="@string/fallback_tip"
+                        android:textColor="@color/nd_text2"
+                        android:textSize="12sp" />
+                </LinearLayout>
+            </ScrollView>
+        </FrameLayout>
     </FrameLayout>
 
     <LinearLayout

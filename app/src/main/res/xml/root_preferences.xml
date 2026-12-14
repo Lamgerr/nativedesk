@@ -1,11 +1,20 @@
 <PreferenceScreen xmlns:app="http://schemas.android.com/apk/res-auto">
 
     <Preference
+        app:key="nativedesk_header"
+        app:layout="@layout/nd_settings_header"
+        app:persistent="false"
+        app:selectable="false" />
+
+    <PreferenceCategory app:title="Desktop">
+    <Preference
         app:key="termux"
         app:title="@string/termux_preferences_title"
         app:summary="@string/termux_preferences_summary"
         app:fragment="com.termux.app.fragments.settings.TermuxPreferencesFragment"/>
+    </PreferenceCategory>
 
+    <PreferenceCategory app:title="Companion apps">
     <Preference
         app:key="termux_api"
         app:title="@string/termux_api_preferences_title"
@@ -33,7 +42,9 @@
         app:summary="@string/termux_widget_preferences_summary"
         app:isPreferenceVisible="false"
         app:fragment="com.termux.app.fragments.settings.TermuxWidgetPreferencesFragment"/>
+    </PreferenceCategory>
 
+    <PreferenceCategory app:title="About">
     <Preference
         app:key="about"
         app:title="@string/about_preference_title"
@@ -45,5 +56,6 @@
         app:title="@string/donate_preference_title"
         app:persistent="false"
         app:isPreferenceVisible="false"/>
+    </PreferenceCategory>
 
 </PreferenceScreen>

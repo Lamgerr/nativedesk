@@ -57,7 +57,12 @@ class DesktopContractTest {
         }
         assertTrue(script.contains("XDG_RUNTIME_DIR"))
         assertTrue(script.contains("XDG_SESSION_TYPE=x11"))
-        assertTrue(script.contains("PULSE_SERVER=auto"))
+        assertTrue(script.contains("start_audio"))
+        assertTrue(script.contains("pulseaudio --start --exit-idle-time=-1"))
+        assertTrue(script.contains("module-native-protocol-tcp"))
+        assertTrue(script.contains("module-sles-source"))
+        assertTrue(script.contains("start_system_dbus"))
+        assertTrue(script.contains("PULSE_SERVER=\"unix:\$RUNTIME/pulse/native\""))
         assertTrue(script.contains("GALLIUM_DRIVER=zink"))
         assertTrue(script.contains("VK_ICD_FILENAMES"))
         assertTrue(script.contains("GALLIUM_DRIVER=virpipe"))
@@ -84,7 +89,7 @@ class DesktopContractTest {
     }
 
     @Test
-    fun backAndSwipePreferencesBroadcastTheKeyboardToggle() {
+    fun keyboardTogglesCallTheActivityDirectlyInsteadOfRebroadcasting() {
         val text = source(
             "../lorie/src/main/java/com/termux/x11/input/TouchInputHandler.java",
             "lorie/src/main/java/com/termux/x11/input/TouchInputHandler.java",
@@ -92,9 +97,86 @@ class DesktopContractTest {
         val action = text.substringAfter("public BiConsumer<Integer, Boolean> extractUserActionFromPreferences")
             .substringBefore("public static PendingIntent extractIntentFromPreferences")
         assertTrue(action.contains("case \"toggle soft keyboard\":"))
+        assertTrue(action.contains("mActivity.toggleKeyboardVisibility()"))
         assertTrue(action.contains("case \"toggle additional key bar\":"))
-        assertTrue(action.contains("mActivity.sendBroadcast(new Intent(MainActivity.ACTION_CUSTOM)"))
-        assertTrue(action.contains("putExtra(CmdEntryPoint.EXTRA_DOCUMENT_TAG, mActivity.getTag())"))
+        assertTrue(action.contains("mActivity.toggleAdditionalKeyBar()"))
+        assertFalse("a rebroadcast here loops ACTION_CUSTOM forever", action.contains("sendBroadcast"))
+        assertTrue(text.contains("public boolean handleBackButton()"))
+        assertTrue(text.contains("backButtonAction.accept(KEYCODE_BACK, true)"))
+    }
+
+    @Test
+    fun systemImeStaysEnabledForTheDisplaySurface() {
+        val view = source(
+            "../lorie/src/main/java/com/termux/x11/LorieView.java",
+            "lorie/src/main/java/com/termux/x11/LorieView.java",
+        )
+        assertTrue(view.contains("onCheckIsTextEditor()"))
+        assertTrue(view.contains("return mConnection;"))
+        assertTrue(view.contains("InputType.TYPE_CLASS_TEXT"))
+        assertTrue(view.contains("mIMM.showSoftInput(this, InputMethodManager.SHOW_IMPLICIT)"))
+        assertFalse(view.contains("outAttrs.inputType = InputType.TYPE_NULL"))
+
+        val activity = source(
+            "../lorie/src/main/java/com/termux/x11/MainActivity.java",
+            "lorie/src/main/java/com/termux/x11/MainActivity.java",
+        )
+        assertTrue(activity.contains("registerOnBackInvokedCallback"))
+        assertTrue(activity.contains("public void toggleKeyboardVisibility()"))
+        assertTrue(activity.contains("prefs.enforceCharBasedInput.put(false)"))
+        assertTrue(activity.contains("prefs.showIMEWhileExternalConnected.put(true)"))
+        assertTrue(activity.contains("putInt(\"capturedPointerSpeedFactor\", 120)"))
+    }
+
+    @Test
+    fun nativeDeskSettingsHasARealTermuxInterpreterShebang() {
+        val settings = source(
+            "src/main/assets/nativedesk/nativedesk-settings.py",
+            "app/src/main/assets/nativedesk/nativedesk-settings.py",
+        )
+        assertTrue(settings.startsWith("#!/data/data/com.termux/files/usr/bin/python3\n"))
+        assertFalse(settings.startsWith("#!/usr/bin/env"))
+    }
+
+    @Test
+    fun tx11startStartsAudioSessionAndDisplayWithoutASecondTask() {
+        val launcher = source(
+            "src/main/assets/nativedesk/tx11start",
+            "app/src/main/assets/nativedesk/tx11start",
+        )
+        assertTrue(launcher.contains("nd-session start"))
+        assertTrue(launcher.contains("NATIVEDESK_FORCE_SOFTWARE"))
+        assertTrue(launcher.contains("NATIVEDESK_LEGACY"))
+        assertTrue(launcher.contains("am start --user 0 -n com.termux/com.termux.x11.MainActivity"))
+        assertFalse(launcher.contains("termux-x11 :0"))
+    }
+
+    @Test
+    fun fallbackPageUsesTheSetupVisualLanguage() {
+        val layout = source(
+            "../lorie/src/main/res/layout/main_activity.xml",
+            "lorie/src/main/res/layout/main_activity.xml",
+        )
+        assertTrue(layout.contains("@color/nd_bg"))
+        assertTrue(layout.contains("@drawable/nd_fallback_primary"))
+        assertTrue(layout.contains("@font/nd_poppins_medium"))
+        for (id in listOf("stub", "lorieView", "textView", "start_desktop_button",
+            "preferences_button", "help_button", "exit_button", "mouse_buttons")) {
+            assertTrue("missing $id", layout.contains("@+id/$id"))
+        }
+    }
+
+    @Test
+    fun termuxSettingsUseTheNativeDeskThemeAndCardLayouts() {
+        val manifest = source("src/main/AndroidManifest.xml", "app/src/main/AndroidManifest.xml")
+        assertTrue(manifest.contains("Theme.TermuxApp.NativeDeskSettings"))
+        val styles = source("src/main/res/values/styles.xml", "app/src/main/res/values/styles.xml")
+        assertTrue(styles.contains("preferenceStyle\">@style/Preference.NativeDesk"))
+        assertTrue(styles.contains("@layout/nd_preference_material"))
+        assertTrue(styles.contains("@color/nd_bg"))
+        val root = source("src/main/res/xml/root_preferences.xml", "app/src/main/res/xml/root_preferences.xml")
+        assertTrue(root.contains("@layout/nd_settings_header"))
+        assertTrue(root.contains("<PreferenceCategory"))
     }
 
     @Test

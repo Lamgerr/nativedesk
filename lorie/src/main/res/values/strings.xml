@@ -9,6 +9,9 @@
     <string name="not_connected">Not connected</string>
     <string name="start_desktop">Start desktop</string>
     <string name="desktop_not_running">The desktop is not running. Tap Start desktop.</string>
+    <string name="fallback_detail">Start the desktop to open your Linux apps. If it still does not connect, open Settings and choose Diagnostics.</string>
+    <string name="fallback_actions">Desktop actions</string>
+    <string name="fallback_tip">Your desktop runs locally. Nothing leaves this device.</string>
     <string name="display_component_mismatch">Display component mismatch\nClient: %1$s\nServer: %2$s</string>
     <string name="no_server_signal">X server stalled</string>
     <string name="preferences_button_text">Preferences</string>

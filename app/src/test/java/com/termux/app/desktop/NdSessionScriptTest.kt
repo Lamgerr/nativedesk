@@ -36,15 +36,21 @@ class NdSessionScriptTest {
     }
 
     @Test
-    fun audioAndKeyringStartAfterTheFirstFrame() {
+    fun audioKeyringAndSystemDbusStartBeforeTheSession() {
         assertTrue(script.contains("post-frame"))
-        assertTrue(script.contains("pulseaudio --start"))
+        assertTrue(script.contains("pulseaudio --start --exit-idle-time=-1"))
+        assertTrue(script.contains("module-native-protocol-tcp"))
+        assertTrue(script.contains("module-sles-source"))
+        assertTrue(script.contains("start_system_dbus"))
         assertTrue(script.contains("gnome-keyring-daemon"))
+        val start = script.substringAfter("start)\n    reason=")
+        assertTrue(start.indexOf("start_audio") < start.indexOf("start_x \"\$reason\""))
+        assertTrue(start.indexOf("start_system_dbus") < start.indexOf("start_x \"\$reason\""))
     }
 
     @Test
     fun oldMultiInstanceLaunchersAreGone() {
-        assertFalse(script.contains("tx11start"))
+        assertFalse(script.contains("\$PREFIX/bin/tx11start"))
         assertFalse(script.contains("nativedesk-session \"$@\""))
         assertFalse(script.contains("NATIVEDESK_SESSION_ONLY"))
         assertFalse(script.contains("NATIVEDESK_X_ONLY"))

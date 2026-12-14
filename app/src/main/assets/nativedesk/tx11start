@@ -1,0 +1,65 @@
+#!/data/data/com.termux/files/usr/bin/bash
+# NativeDesk compatibility launcher, shaped after sabamdarif's tx11start.
+# It starts one X server on :0, full PulseAudio, system DBus, the keyring and
+# the desktop session, then brings the display activity to the front.
+set -u
+
+export HOME="${HOME:-/data/data/com.termux/files/home}"
+export PREFIX="${PREFIX:-/data/data/com.termux/files/usr}"
+export TMPDIR="${TMPDIR:-$PREFIX/tmp}"
+export PATH="$PREFIX/bin:$HOME/.local/bin:/system/bin:/system/xbin:$PATH"
+CONFIG="$HOME/.nativedesk/nativedesk-minimal.conf"
+if [ -f "$CONFIG" ]; then
+    # shellcheck disable=SC1090
+    . "$CONFIG"
+fi
+
+use_debug=0
+while [ "$#" -ge 1 ]; do
+    case "$1" in
+    --help|-h)
+        cat <<'HELP'
+tx11start                         start NativeDesk (X11, audio, session)
+tx11start --nogpu                 force software rendering
+tx11start --legacy                use -legacy-drawing
+tx11start --debug                 print the session log after startup
+tx11start --xstartup "name"       launch another desktop environment
+HELP
+        exit 0
+        ;;
+    --xstartup|-xstartup)
+        shift
+        [ -n "${1:-}" ] || { echo "tx11start: --xstartup needs a value" >&2; exit 2; }
+        export NATIVEDESK_DE_STARTUP="$1"
+        ;;
+    --nogpu|--no-gpu) export NATIVEDESK_FORCE_SOFTWARE=1 ;;
+    --legacy) export NATIVEDESK_LEGACY=1 ;;
+    --debug) use_debug=1 ;;
+    *) echo "tx11start: invalid option: $1" >&2; exit 2 ;;
+    esac
+    shift
+done
+
+TRACER_PID=$(awk '/TracerPid:/ {print $2}' "/proc/$$/status" 2>/dev/null || echo 0)
+if [ "${TRACER_PID:-0}" != 0 ] && [ -r "/proc/$TRACER_PID/comm" ] &&
+    grep -q '^proot$' "/proc/$TRACER_PID/comm" 2>/dev/null; then
+    echo "tx11start: do not run this inside PRoot." >&2
+    exit 1
+fi
+
+export XDG_RUNTIME_DIR="$TMPDIR"
+export DISPLAY=":0"
+mkdir -p "$XDG_RUNTIME_DIR" "$HOME/.nativedesk/logs" 2>/dev/null || true
+command -v termux-wake-lock >/dev/null 2>&1 && termux-wake-lock || true
+
+nd-session stop "tx11start restart" >/dev/null 2>&1 || true
+nd-session start "tx11start" || exit $?
+
+# The activity only attaches a surface; the service and script own X/session.
+am start --user 0 -n com.termux/com.termux.x11.MainActivity >/dev/null 2>&1 ||
+    echo "tx11start: display activity could not be opened; open NativeDesk manually." >&2
+
+if [ "$use_debug" = 1 ]; then
+    echo "--- ~/.nativedesk/logs/session.log ---"
+    tail -n 120 "$HOME/.nativedesk/logs/session.log" 2>/dev/null || true
+fi

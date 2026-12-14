@@ -14,4 +14,57 @@
         <item name="android:textColor">@color/white</item>
     </style>
 
+    <!-- NativeDesk settings: cards and typography shared with the setup flow. -->
+    <style name="Preference.NativeDesk" parent="Preference.Material">
+        <item name="android:layout">@layout/nd_preference_material</item>
+    </style>
+    <style name="Preference.SwitchPreferenceCompat.NativeDesk" parent="Preference.SwitchPreferenceCompat.Material">
+        <item name="android:layout">@layout/nd_preference_material</item>
+    </style>
+    <style name="Preference.CheckBoxPreference.NativeDesk" parent="Preference.CheckBoxPreference.Material">
+        <item name="android:layout">@layout/nd_preference_material</item>
+    </style>
+    <style name="Preference.DialogPreference.NativeDesk" parent="Preference.DialogPreference.Material">
+        <item name="android:layout">@layout/nd_preference_material</item>
+    </style>
+    <style name="Preference.DialogPreference.EditTextPreference.NativeDesk" parent="Preference.DialogPreference.EditTextPreference.Material">
+        <item name="android:layout">@layout/nd_preference_material</item>
+    </style>
+    <style name="Preference.DropDown.NativeDesk" parent="Preference.DropDown.Material">
+        <item name="android:layout">@layout/nd_preference_material</item>
+    </style>
+    <style name="Preference.SeekBarPreference.NativeDesk" parent="Preference.SeekBarPreference.Material">
+        <item name="android:layout">@layout/nd_preference_seekbar</item>
+    </style>
+    <style name="Preference.Category.NativeDesk" parent="Preference.Category.Material">
+        <item name="android:layout">@layout/nd_preference_category</item>
+    </style>
+
+    <style name="Theme.TermuxApp.NativeDeskSettings" parent="Theme.TermuxApp.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/nd_primary</item>
+        <item name="colorPrimaryVariant">@color/nd_card</item>
+        <item name="colorPrimaryDark">@color/nd_bg</item>
+        <item name="colorOnPrimary">@color/nd_on_primary</item>
+        <item name="colorSecondary">@color/nd_primary</item>
+        <item name="colorSurface">@color/nd_card</item>
+        <item name="colorOnSurface">@color/nd_text</item>
+        <item name="android:colorAccent">@color/nd_primary</item>
+        <item name="colorControlNormal">@color/nd_text2</item>
+        <item name="colorControlActivated">@color/nd_primary</item>
+        <item name="android:textColorPrimary">@color/nd_text</item>
+        <item name="android:textColorSecondary">@color/nd_text2</item>
+        <item name="android:windowBackground">@color/nd_bg</item>
+        <item name="android:statusBarColor">@color/nd_bg</item>
+        <item name="android:navigationBarColor">@color/nd_bg</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="preferenceStyle">@style/Preference.NativeDesk</item>
+        <item name="switchPreferenceCompatStyle">@style/Preference.SwitchPreferenceCompat.NativeDesk</item>
+        <item name="switchPreferenceStyle">@style/Preference.SwitchPreferenceCompat.NativeDesk</item>
+        <item name="checkBoxPreferenceStyle">@style/Preference.CheckBoxPreference.NativeDesk</item>
+        <item name="dialogPreferenceStyle">@style/Preference.DialogPreference.NativeDesk</item>
+        <item name="editTextPreferenceStyle">@style/Preference.DialogPreference.EditTextPreference.NativeDesk</item>
+        <item name="dropdownPreferenceStyle">@style/Preference.DropDown.NativeDesk</item>
+        <item name="seekBarPreferenceStyle">@style/Preference.SeekBarPreference.NativeDesk</item>
+        <item name="preferenceCategoryStyle">@style/Preference.Category.NativeDesk</item>
+    </style>
 </resources>
