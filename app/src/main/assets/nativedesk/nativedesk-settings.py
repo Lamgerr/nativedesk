@@ -381,11 +381,14 @@ def pactl_default(kind):
 
 
 def sync_android_audio_defaults():
-    """Point PulseAudio defaults at the AAudio sink/source after Android routing."""
+    """Point PulseAudio defaults at the Android sink/source after routing."""
     changed = False
     for kind, setter in (("sink", "set-default-sink"), ("source", "set-default-source")):
-        for row in pactl_rows(kind):
-            if "aaudio" in row["name"].lower():
+        rows = pactl_rows(kind)
+        rows.sort(key=lambda row: 0 if "aaudio" in row["name"].lower() else 1)
+        for row in rows:
+            name = row["name"].lower()
+            if "aaudio" in name or "sles" in name:
                 rc, _ = run_cmd(["pactl", setter, row["name"]])
                 changed = changed or rc == 0
                 break
