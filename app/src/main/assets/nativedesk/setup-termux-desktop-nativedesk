@@ -1021,8 +1021,11 @@ log "render.env generated: backend=${termux_hw_answer:-unset} hw=${enable_hw_acc
 progress "Verifying audio and rendering"
 pactl info | awk '/Server String/{found=1} END{exit !found}' || fail "PulseAudio has no Server String."
 pactl list short sinks | awk 'NF >= 2 { found=1 } END { exit !found }' || fail "PulseAudio sink disappeared after setup."
-if [ "${enable_mic:-n}" = y ]; then
-    pactl list short sources | awk '$2 !~ /\.monitor$/ { found=1 } END { exit !found }' || fail "PulseAudio microphone source disappeared after setup."
+if [ "${enable_mic:-n}" = y ] && ! pactl list short sources | awk '$2 !~ /\.monitor$/ { found=1 } END { exit !found }'; then
+    # Microphone access depends on an Android runtime permission that cannot
+    # be granted while setup runs with the screen off. Audio output is still
+    # usable; the source appears after the permission is granted.
+    log "WARNING: microphone source is not available yet; setup will continue. Grant microphone permission in NativeDesk Settings and reopen the desktop."
 fi
 if [ "${enable_hw_acc:-y}" = y ]; then
     command -v glxinfo >/dev/null 2>&1 || fail "glxinfo is missing; install mesa-demos."

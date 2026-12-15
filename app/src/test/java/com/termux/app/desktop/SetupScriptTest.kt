@@ -93,6 +93,7 @@ class SetupScriptTest {
     @Test
     fun microphonePermissionDoesNotAbortSetup() {
         assertFalse(script.contains("|| fail \"no microphone source after permission request\""))
+        assertFalse(script.contains("PulseAudio microphone source disappeared after setup."))
         assertTrue(script.contains("microphone source is not available yet"))
     }
 
