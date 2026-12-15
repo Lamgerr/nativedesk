@@ -145,6 +145,47 @@ class AptInstallerTest {
     }
 
     @Test
+    fun preflightSkipsOptionalPackagesWhoseDependenciesAreUnavailable() {
+        var sambaRemoved = false
+        val f = fixture { command ->
+            when {
+                command.contains(" -s ") -> when {
+                    !sambaRemoved -> CommandResult(
+                        100,
+                        stderr = "samba : Depends: krb5 but it is not installable\n" +
+                            "E: Unable to correct problems, you have held broken packages.",
+                    )
+                    command.contains("code-oss") -> CommandResult(
+                        100,
+                        stderr = "electron43 : Depends: krb5 but it is not installable\n" +
+                            "E: Unable to correct problems, you have held broken packages.",
+                    )
+                    else -> dryRunWithoutSizes()
+                }
+                command.contains(" remove ") -> {
+                    sambaRemoved = true
+                    CommandResult(0)
+                }
+                else -> CommandResult(0)
+            }
+        }
+        val batches = listOf(
+            AptBatch("base", listOf("xfce4")),
+            AptBatch("extras", listOf("code-oss", "firefox", "vlc")),
+        )
+
+        val result = f.installer.preflight(batches)
+
+        assertTrue(result.ok)
+        assertEquals(
+            listOf("firefox", "vlc"),
+            result.batches?.first { it.name == "extras" }?.packages,
+        )
+        val commands = f.runner.calls.map { it.command.joinToString(" ") }
+        assertTrue(commands.any { it.contains(" remove -y --no-install-recommends samba") })
+    }
+
+    @Test
     fun preflightDoesNotRepairWhenThePackageNameIsUnknown() {
         val f = fixture { command ->
             if (command.contains(" -s ")) {
