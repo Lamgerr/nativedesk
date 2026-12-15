@@ -182,6 +182,7 @@ class DesktopContractTest {
         assertTrue(activity.contains("prefs.enforceCharBasedInput.put(false)"))
         assertTrue(activity.contains("prefs.showIMEWhileExternalConnected.put(true)"))
         assertTrue(activity.contains("putInt(\"capturedPointerSpeedFactor\", 120)"))
+        assertTrue(activity.contains("putInt(\"trackpadPointerSpeed\", 120)"))
         assertTrue(view.contains("EditorInfo.IME_FLAG_NO_EXTRACT_UI"))
         assertTrue(view.contains("outAttrs.initialSelStart = 0"))
         assertTrue(view.contains("keyboardRequested"))

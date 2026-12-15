@@ -66,7 +66,7 @@ object PreferenceRegistry {
         bool("pointerCapture", PreferenceSection.POINTER, false),
         list("transformCapturedPointer", PreferenceSection.POINTER, "no", LorieR.array.transformCapturedPointerEntries, LorieR.array.transformCapturedPointerValues),
         int("capturedPointerSpeedFactor", PreferenceSection.POINTER, 120, 1, 300),
-        int("trackpadPointerSpeed", PreferenceSection.POINTER, 140, 50, 300, 5),
+        int("trackpadPointerSpeed", PreferenceSection.POINTER, 120, 50, 300, 5),
         bool("invertScrolling", PreferenceSection.POINTER, false),
         bool("ignoreGamepadEvents", PreferenceSection.POINTER, false),
         bool("zoomFollowsCursor", PreferenceSection.POINTER, true),

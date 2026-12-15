@@ -48,7 +48,7 @@ public final class InputEventSender {
     public boolean pointerCapture = false;
     public boolean scaleTouchpad = false;
     public float capturedPointerSpeedFactor = 1.2f;
-    public int trackpadPointerSpeed = 140;
+    public int trackpadPointerSpeed = 120;
     public boolean dexMetaKeyCapture = false;
     public boolean pauseKeyInterceptingWithEsc = false;
     public boolean stylusIsMouse = false;
