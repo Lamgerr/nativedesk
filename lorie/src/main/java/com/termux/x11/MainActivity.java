@@ -282,6 +282,9 @@ public class MainActivity extends AppCompatActivity {
         // installs to the NativeDesk pointer speed.
         if (prefs.capturedPointerSpeedFactor.get() == 100)
             prefs.putInt("capturedPointerSpeedFactor", 120);
+        // 140 was too fast on phone-sized trackpads. Keep custom values.
+        if (prefs.trackpadPointerSpeed.get() == 140)
+            prefs.putInt("trackpadPointerSpeed", 120);
         // The display still uses an InputConnection for the system IME. Char
         // based input would set TYPE_NULL and make the IME refuse to open.
         prefs.enforceCharBasedInput.put(false);
