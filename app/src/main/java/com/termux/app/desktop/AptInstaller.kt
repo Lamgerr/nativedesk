@@ -12,6 +12,8 @@ data class AptPreflight(
     val ok: Boolean,
     val message: String,
     val freeBytes: Long = 0L,
+    /** Plan after dropping optional packages that cannot be installed. */
+    val batches: List<AptBatch>? = null,
 )
 
 data class AptInstallResult(
@@ -88,13 +90,53 @@ class AptInstaller(
             }
         }
         if (!result.succeeded) {
+            val filtered = dropUninstallableOptionalPackages(batches)
+            if (filtered != batches) {
+                val filteredPackages = filtered.flatMap { it.packages }.distinct()
+                if (filteredPackages.isEmpty()) {
+                    return AptPreflight(
+                        true,
+                        "Optional packages could not be installed; continuing without them.",
+                        free,
+                        filtered,
+                    )
+                }
+                val retry = simulateInstall(filteredPackages)
+                if (retry.succeeded) {
+                    return AptPreflight(
+                        true,
+                        "Need 5 GB free, have ${gb(free)}. Optional packages skipped.",
+                        free,
+                        filtered,
+                    )
+                }
+                result = retry
+            }
             return AptPreflight(
                 false,
                 "Package check failed (exit ${result.exitCode}).\n${result.combined()}\n${termTail()}",
                 free,
             )
         }
-        return AptPreflight(true, "Need 5 GB free, have ${gb(free)}.", free)
+        return AptPreflight(true, "Need 5 GB free, have ${gb(free)}.", free, batches)
+    }
+
+    private fun dropUninstallableOptionalPackages(batches: List<AptBatch>): List<AptBatch> {
+        if (batches.none { it.name == OPTIONAL_BATCH }) return batches
+        return batches.mapNotNull { batch ->
+            if (batch.name != OPTIONAL_BATCH) return@mapNotNull batch
+            val kept = batch.packages.filter { packageName ->
+                val check = simulateInstall(listOf(packageName))
+                if (check.succeeded) return@filter true
+                val reason = check.combined().lineSequence()
+                    .firstOrNull { it.contains("Depends:") || it.contains("Unable to locate") }
+                    ?.trim()
+                    ?: "apt check failed with exit ${check.exitCode}"
+                log("skipping optional package $packageName: $reason")
+                false
+            }
+            if (kept.isEmpty()) null else batch.copy(packages = kept)
+        }
     }
 
     private fun simulateInstall(packages: List<String>): CommandResult = runner.run(
@@ -286,6 +328,7 @@ class AptInstaller(
 
     private companion object {
         const val TERM_TAIL_LINES = 30
+        const val OPTIONAL_BATCH = "extras"
         val BROKEN_DEPENDENCY = Regex(
             "(?m)^([A-Za-z0-9][A-Za-z0-9.+_-]*)\\s*:\\s*Depends:.*(?:but it is not installable|but it is not installed)",
         )

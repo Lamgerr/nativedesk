@@ -337,6 +337,12 @@ class SetupEngine(
         }
         log("apt plan: ${batches.joinToString { "${it.name}=${it.packages.size}" }}")
         val preflight = apt.preflight(batches)
+        preflight.batches?.let { adjusted ->
+            if (adjusted != batches) {
+                AptPlan.write(paths.aptPlanFile, adjusted)
+                log("apt plan adjusted: ${adjusted.joinToString { "${it.name}=${it.packages.size}" }}")
+            }
+        }
         return if (preflight.ok) {
             CommandResult(0, stdout = preflight.message)
         } else {
