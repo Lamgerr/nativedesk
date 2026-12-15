@@ -142,12 +142,6 @@ class AptInstaller(
             text.contains("but it is not installable", ignoreCase = true)
     }
 
-    private companion object {
-        val BROKEN_DEPENDENCY = Regex(
-            "(?m)^([A-Za-z0-9][A-Za-z0-9.+_-]*)\\s*:\\s*Depends:.*(?:but it is not installable|but it is not installed)",
-        )
-    }
-
     fun fullUpgrade(): CommandResult {
         val command = fullUpgradeCommand()
         val result = runCommand("apt full-upgrade", command, 0)
@@ -292,5 +286,8 @@ class AptInstaller(
 
     private companion object {
         const val TERM_TAIL_LINES = 30
+        val BROKEN_DEPENDENCY = Regex(
+            "(?m)^([A-Za-z0-9][A-Za-z0-9.+_-]*)\\s*:\\s*Depends:.*(?:but it is not installable|but it is not installed)",
+        )
     }
 }
