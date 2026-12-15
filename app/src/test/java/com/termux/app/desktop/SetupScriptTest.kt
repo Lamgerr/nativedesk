@@ -32,6 +32,12 @@ class SetupScriptTest {
     }
 
     @Test
+    fun cinnamonVerificationUsesTheRealSplitSettingsDaemonBinaries() {
+        assertTrue(script.contains("for program in cinnamon-session cinnamon nemo cinnamon-settings csd-xsettings"))
+        assertFalse(script.contains("cinnamon-notification-daemon"))
+    }
+
+    @Test
     fun zedAndYapfastAreMandatory() {
         assertTrue(script.contains("zed desktop-file-utils proot"))
         assertTrue(script.contains("install_zed_menu_entry"))
