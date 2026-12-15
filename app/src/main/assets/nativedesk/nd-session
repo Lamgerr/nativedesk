@@ -174,7 +174,7 @@ desktop_optional() {
         printf '%s\n' '[c]aja' '[m]ate-settings-daemon' '[m]ate-notification-daemon'
         ;;
     cinnamon-session)
-        printf '%s\n' '[n]emo' '[c]innamon-settings-daemon' '[c]innamon-notification-daemon'
+        printf '%s\n' '[n]emo' '[c]sd-xsettings'
         ;;
     gnome-session)
         printf '%s\n' '[n]autilus' '[g]nome-settings-daemon'

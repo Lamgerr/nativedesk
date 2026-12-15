@@ -878,7 +878,7 @@ verify_de_commands() {
         [ -x "$PREFIX/lib/xfce4/notifyd/xfce4-notifyd" ] || command -v xfce4-notifyd >/dev/null 2>&1 || fail "xfce4-notifyd is missing after installing XFCE." ;;
     lxqt) for program in lxqt-session lxqt-panel pcmanfm-qt; do command -v "$program" >/dev/null 2>&1 || fail "$program is missing after installing LXQt."; done ;;
     mate) for program in mate-session marco mate-panel caja mate-settings-daemon mate-notification-daemon; do command -v "$program" >/dev/null 2>&1 || fail "$program is missing after installing MATE."; done ;;
-    cinnamon) for program in cinnamon-session cinnamon nemo cinnamon-settings-daemon cinnamon-notification-daemon; do command -v "$program" >/dev/null 2>&1 || fail "$program is missing after installing Cinnamon."; done ;;
+    cinnamon) for program in cinnamon-session cinnamon nemo cinnamon-settings csd-xsettings; do command -v "$program" >/dev/null 2>&1 || fail "$program is missing after installing Cinnamon."; done ;;
     plasma) for program in startplasma-x11 plasmashell; do command -v "$program" >/dev/null 2>&1 || fail "$program is missing after installing Plasma."; done ;;
     gnome) for program in gnome-session gnome-shell nautilus gnome-settings-daemon; do command -v "$program" >/dev/null 2>&1 || fail "$program is missing after installing GNOME."; done ;;
     openbox) for program in openbox-session openbox; do command -v "$program" >/dev/null 2>&1 || fail "$program is missing after installing Openbox."; done ;;

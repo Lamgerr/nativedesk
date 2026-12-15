@@ -69,6 +69,13 @@ class NdSessionScriptTest {
     }
 
     @Test
+    fun cinnamonOptionalProcessesMatchTheInstalledBinaries() {
+        assertTrue(script.contains("[c]sd-xsettings"))
+        assertFalse(script.contains("[c]innamon-settings-daemon"))
+        assertFalse(script.contains("[c]innamon-notification-daemon"))
+    }
+
+    @Test
     fun verifyPollsCoreComponentsAndTreatsNotifydAsOptional() {
         assertTrue(script.contains("NATIVEDESK_SESSION_SETTLE_SECONDS:-8"))
         assertTrue(script.contains("sleep 0.5"))
