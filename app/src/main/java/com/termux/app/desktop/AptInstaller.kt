@@ -79,7 +79,13 @@ class AptInstaller(
             // apt refuse every transaction. Repair it non-interactively once,
             // then check the desktop packages again.
             log("package check found broken installed packages; repairing them before setup")
-            if (repairBrokenInstalledPackages()) result = simulateInstall(packages)
+            repairBrokenInstalledPackages()
+            result = simulateInstall(packages)
+            if (!result.succeeded && hasBrokenInstalledPackages(result)) {
+                if (removePackagesWithUnavailableDependencies(result, packages)) {
+                    result = simulateInstall(packages)
+                }
+            }
         }
         if (!result.succeeded) {
             return AptPreflight(
@@ -110,11 +116,36 @@ class AptInstaller(
         return fix.succeeded
     }
 
+    private fun removePackagesWithUnavailableDependencies(
+        result: CommandResult,
+        requested: List<String>,
+    ): Boolean {
+        val blockers = BROKEN_DEPENDENCY.findAll(result.combined())
+            .map { it.groupValues[1] }
+            .filterNot { it in requested }
+            .distinct()
+            .toList()
+        if (blockers.isEmpty()) return false
+        log("removing packages with unavailable dependencies: ${blockers.joinToString(" ")}")
+        val removal = runCommand(
+            "apt-get remove ${blockers.joinToString(" ")}",
+            listOf(paths.aptGet.absolutePath, "remove", "-y", "--no-install-recommends") + blockers,
+            0,
+        )
+        return removal.succeeded
+    }
+
     private fun hasBrokenInstalledPackages(result: CommandResult): Boolean {
         val text = result.combined()
         return text.contains("held broken packages", ignoreCase = true) ||
             text.contains("unmet dependencies", ignoreCase = true) ||
             text.contains("but it is not installable", ignoreCase = true)
+    }
+
+    private companion object {
+        val BROKEN_DEPENDENCY = Regex(
+            "(?m)^([A-Za-z0-9][A-Za-z0-9.+_-]*)\\s*:\\s*Depends:.*(?:but it is not installable|but it is not installed)",
+        )
     }
 
     fun fullUpgrade(): CommandResult {

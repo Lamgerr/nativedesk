@@ -92,6 +92,59 @@ class AptInstallerTest {
     }
 
     @Test
+    fun preflightRemovesAnUnrelatedPackageWithUnavailableDependencies() {
+        var simulations = 0
+        val f = fixture { command ->
+            when {
+                command.contains(" -s ") -> {
+                    simulations++
+                    if (simulations < 3) {
+                        CommandResult(
+                            100,
+                            stderr = "samba : Depends: krb5 but it is not installable\n" +
+                                "E: Unable to correct problems, you have held broken packages.",
+                        )
+                    } else {
+                        dryRunWithoutSizes()
+                    }
+                }
+                command.contains(" --configure ") -> CommandResult(0)
+                command.contains(" -f install ") -> CommandResult(0)
+                command.contains(" remove ") -> CommandResult(0)
+                else -> CommandResult(0)
+            }
+        }
+
+        val result = f.installer.preflight(listOf(AptBatch("desktop", listOf("cinnamon"))))
+
+        assertTrue(result.ok)
+        assertEquals(3, simulations)
+        val commands = f.runner.calls.map { it.command.joinToString(" ") }
+        assertTrue(commands.any { it.contains(" remove -y --no-install-recommends samba") })
+    }
+
+    @Test
+    fun preflightNeverRemovesARequestedPackage() {
+        val f = fixture { command ->
+            if (command.contains(" -s ")) {
+                CommandResult(
+                    100,
+                    stderr = "cinnamon : Depends: krb5 but it is not installable\n" +
+                        "E: Unable to correct problems, you have held broken packages.",
+                )
+            } else {
+                CommandResult(0)
+            }
+        }
+
+        val result = f.installer.preflight(listOf(AptBatch("desktop", listOf("cinnamon"))))
+
+        assertFalse(result.ok)
+        val commands = f.runner.calls.map { it.command.joinToString(" ") }
+        assertTrue(commands.none { it.contains(" remove ") })
+    }
+
+    @Test
     fun preflightDoesNotRepairWhenThePackageNameIsUnknown() {
         val f = fixture { command ->
             if (command.contains(" -s ")) {
