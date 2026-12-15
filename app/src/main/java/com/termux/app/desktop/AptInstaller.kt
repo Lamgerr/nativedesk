@@ -72,12 +72,15 @@ class AptInstaller(
         }
         val packages = batches.flatMap { it.packages }.distinct()
         if (packages.isEmpty()) return AptPreflight(ok = true, message = "No packages to install.", freeBytes = free)
-        val result = runner.run(
-            listOf(paths.aptGet.absolutePath, "-s", "--no-install-recommends", "install") + packages,
-            paths.environment(),
-            paths.home,
-            30_000,
-        )
+        var result = simulateInstall(packages)
+        if (!result.succeeded && hasBrokenInstalledPackages(result)) {
+            // An unrelated package left in a broken state (for example samba
+            // depending on a package the repository no longer carries) makes
+            // apt refuse every transaction. Repair it non-interactively once,
+            // then check the desktop packages again.
+            log("package check found broken installed packages; repairing them before setup")
+            if (repairBrokenInstalledPackages()) result = simulateInstall(packages)
+        }
         if (!result.succeeded) {
             return AptPreflight(
                 false,
@@ -86,6 +89,32 @@ class AptInstaller(
             )
         }
         return AptPreflight(true, "Need 5 GB free, have ${gb(free)}.", free)
+    }
+
+    private fun simulateInstall(packages: List<String>): CommandResult = runner.run(
+        listOf(paths.aptGet.absolutePath, "-s", "--no-install-recommends", "install") + packages,
+        paths.environment(),
+        paths.home,
+        30_000,
+    )
+
+    private fun repairBrokenInstalledPackages(): Boolean {
+        // Configure first, but let apt remove packages whose dependencies the
+        // repositories no longer provide even if a post-install script failed.
+        runCommand("dpkg --configure -a", listOf(paths.dpkg.absolutePath, "--configure", "-a"), 0)
+        val fix = runCommand(
+            "apt-get -f install -y",
+            listOf(paths.aptGet.absolutePath, "-f", "install", "-y", "--no-install-recommends"),
+            0,
+        )
+        return fix.succeeded
+    }
+
+    private fun hasBrokenInstalledPackages(result: CommandResult): Boolean {
+        val text = result.combined()
+        return text.contains("held broken packages", ignoreCase = true) ||
+            text.contains("unmet dependencies", ignoreCase = true) ||
+            text.contains("but it is not installable", ignoreCase = true)
     }
 
     fun fullUpgrade(): CommandResult {
