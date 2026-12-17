@@ -132,7 +132,7 @@ jobs:
 
       - name: Publish GitHub release
         if: env.RELEASE_TAG != ''
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           name: NativeDesk ${{ env.RELEASE_TAG }}
           tag_name: ${{ env.RELEASE_TAG }}
